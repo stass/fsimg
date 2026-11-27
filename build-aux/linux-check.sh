@@ -2,12 +2,15 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Stanislav Sedov <stas@deglitch.com>
 #
-# Runs a command over a committed revision in an Ubuntu 24.04 container that
-# mirrors the CI Linux job, from a macOS (or any Docker) host:
+# Runs a command over a committed revision in a Linux container, from a macOS
+# (or any Docker) host:
 #
-#   build-aux/linux-check.sh [-r REV] [COMMAND]
+#   build-aux/linux-check.sh [-b BASE] [-r REV] [COMMAND]
 #
-# REV defaults to HEAD. COMMAND is one shell string, run in the configured
+# BASE selects the container's distribution: ubuntu:24.04 (the default, which
+# mirrors the CI Linux job), or ubuntu:22.04 or debian:12 to check confinement
+# on glibc 2.35 and 2.36 (build-aux/linux-check/Dockerfile says how). REV
+# defaults to HEAD. COMMAND is one shell string, run in the configured
 # out-of-tree build directory; it defaults to "make -j8 check" plus a check
 # that the specification suite passed rather than skipped. Pass
 # "sh ../build-aux/ci-check.sh" to run the full CI list. When the build or
@@ -26,14 +29,16 @@
 set -eu
 
 usage() {
-	echo "usage: $0 [-r rev] [command]" >&2
+	echo "usage: $0 [-b base] [-r rev] [command]" >&2
 	exit 2
 }
 
 default_command="make -j8 check && grep -q '^:test-result: PASS' test/spec.sh.trs"
+base=ubuntu:24.04
 rev=HEAD
-while getopts r: opt; do
+while getopts b:r: opt; do
 	case $opt in
+	b) base=$OPTARG ;;
 	r) rev=$OPTARG ;;
 	*) usage ;;
 	esac
@@ -41,6 +46,14 @@ done
 shift $((OPTIND - 1))
 test $# -le 1 || usage
 check_command=${1:-$default_command}
+# The Dockerfile's case on BASE accepts the same three.
+case $base in
+ubuntu:24.04 | ubuntu:22.04 | debian:12) ;;
+*)
+	echo "$0: unsupported base $base" >&2
+	exit 2
+	;;
+esac
 top=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 if ! commit=$(git -C "$top" rev-parse -q --verify --end-of-options \
     "$rev^{commit}"); then
@@ -106,7 +119,8 @@ cp "$top/build-aux/build-msan-zlib.sh" "$rundir/image/"
 git -C "$top" show "$commit:test/spec/Gemfile" >"$rundir/image/Gemfile"
 git -C "$top" show "$commit:test/spec/Gemfile.lock" \
     >"$rundir/image/Gemfile.lock"
-docker build --iidfile "$rundir/iid" "$rundir/image" >&2
+docker build --build-arg BASE="$base" --iidfile "$rundir/iid" \
+    "$rundir/image" >&2
 
 # The archive goes to a file first so that a failure to produce it stops here
 # rather than surfacing as a tar error inside the container.

@@ -1268,9 +1268,10 @@ FUZZ_CC=/usr/local/opt/llvm/bin/clang \
     FUZZ_CXX=/usr/local/opt/llvm/bin/clang++ make -j32 check-fuzz
 ```
 
-From a macOS development host, `build-aux/linux-check.sh [-r REV] [COMMAND]`
-checks a committed revision, `HEAD` by default, on Linux. It builds an Ubuntu
-24.04 image from `build-aux/linux-check/Dockerfile` (the CI Linux job's
+From a macOS development host,
+`build-aux/linux-check.sh [-b BASE] [-r REV] [COMMAND]` checks a committed
+revision, `HEAD` by default, on Linux. It builds an image of BASE, Ubuntu
+24.04 by default, from `build-aux/linux-check/Dockerfile` (the CI Linux job's
 packages with their recommendations, the runner tools the tests use as
 oracles, a UTF-8 locale, and the revision's spec gems), feeds the revision in
 as an archive, configures it out of tree with clang, and runs COMMAND, a
@@ -1284,9 +1285,10 @@ checked, and nothing built on Linux lands in the working tree. Each image
 rebuild leaves the previous image behind; `docker image prune` reclaims them.
 Docker caches the base image and the package layer indefinitely, while CI
 installs current packages on every run. When a result differs from CI,
-refresh the toolchain: `docker pull ubuntu:24.04` and
+refresh the toolchain: `docker pull ubuntu:24.04` (or the BASE in use) and
 `docker image prune -a --filter label=fsimg-linux-check` make the next check
 rebuild the image from current packages.
+
 It needs Docker, for example through colima. For the Linux sandbox
 profiles to run rather than skip, the Docker VM's kernel must provide
 Landlock ABI 3 (Linux 6.2 or later), as Ubuntu 24.04's stock 6.8 kernel
@@ -1297,6 +1299,25 @@ Docker's default seccomp profile denies, and configure fails with "cannot
 run C compiled programs". Set it with
 `colima ssh -- sudo sysctl -w vm.mmap_rnd_bits=28`; it lasts until the VM
 restarts.
+
+`-b ubuntu:22.04` and `-b debian:12` check the worker's confinement on glibc
+2.35 and 2.36. glibc 2.33 to 2.38 implement `fstat()` as `newfstatat`, which
+the worker's seccomp filter denies; CI's glibc 2.39 issues `fstat`, which the
+filter allows, so a C library routine that stats a descriptor internally
+never reaches the denied system call there. Both distributions' own kernel
+headers predate Landlock ABI 3 and would compile the Linux backend out, so
+the image takes `linux-libc-dev`, and only that package, from the vendor's
+newer signed suite: Debian's `bookworm-backports`, and for Ubuntu, which
+publishes no newer headers for 22.04, the `noble` (24.04) release pocket. The
+image build stops if the installed `linux/landlock.h` lacks
+`LANDLOCK_ACCESS_FS_TRUNCATE`. Both bases also build Ruby 3.2.11 from its
+checksummed release, as the CI Ruby floor job does, since their own Ruby is
+older than the tests need. Their clang is 14. Debian 12 has no `hfsprogs`, so
+`test/hfsplus-integration.sh` skips its `fsck.hfsplus` and `mkfs.hfsplus` rows
+there. Run the full list with, for example,
+`build-aux/linux-check.sh -b debian:12 -r REV 'sh ../build-aux/ci-check.sh'`;
+`./fsimg --formats -v` in the build directory names the compiled sandbox
+backend, `landlock+seccomp` when confinement is built.
 
 Configure searches the standard system sbin directories for formatter/checker
 tools. Linux runs dosfstools/mtools and exfatprogs interoperability in its
