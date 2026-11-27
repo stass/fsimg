@@ -118,6 +118,13 @@ a driver that sets no image offset never produces the mark.
   then fills the piece with zeros. It never reads storage for it and applies
   no content-domain check, since nothing is read; the source-stability check,
   cancellation and work charging still run, as for the zero tail.
+* Payload verification resolves a zero extent once and steps over it whole,
+  for one unit of work, while delivery fills it: its content is known and its
+  containment is the only check it has. Verification therefore costs what a
+  file stores, not its length, so a few index entries describing a 2^43-byte
+  hole cannot make it run for hours. This relies on resolution depending on
+  the offset alone: every offset inside a returned extent, zero or data,
+  resolves to the same mapping.
 * The extent index keeps its three-field records and stores the same mark in
   a zero record's image offset, so record size and scratch use do not change
   for any format, and a lookup hands the mark to delivery with no translation.

@@ -13,10 +13,9 @@ Blockers:
 * [ ] [High] **A supervision error can cut a record** and **A failed final
   report exits silently** (CLI): `--json` output must never end mid-record,
   and every failure must say why.
-* [ ] [High] Untrusted images that cost hours: **Payload verification fills
-  every zero extent** and **exFAT listing cost with shared allocations**.
-  Fix both, or, as a stopgap the owner decides, give `max_work` a finite
-  default scaled to the image.
+* [ ] [High] Untrusted images that cost hours: **exFAT listing cost with
+  shared allocations**. Fix it, or, as a stopgap the owner decides, give
+  `max_work` a finite default scaled to the image.
 * [ ] [High] **QNX6 verification decodes short scratch records before
   checking length**, and **QNX6 and QNX4 plan rows are trusted when read
   back** (audit which row fields reach a size, offset or copy length).
@@ -656,17 +655,6 @@ Worth doing first if cheap (not blocking):
   count against the output limit, so a sparse volume whose files exceed 16
   times its length needs `-l output` to extract (`test/erofs-integration.rb`
   `output_limit`).
-* [Medium] **Payload verification fills every zero extent**
-  (`lib/read/reader.c` `fsimg_verify_payload`): `W -d` delivers a hole in
-  64 KiB zero-filled batches, one resolve each, while the zero tail past
-  the initialized length is never synthesized. One 4-byte EROFS hole entry
-  makes a 2^43-byte file in a 16 KiB volume, about 2^27 batches per name,
-  a larger index of holes reaches 2^64 bytes, and hard links multiply it; the work and time limits are unset by default.
-  A zero extent has nothing to check beyond its containment, which resolve
-  checks, so verification could step over it in one unit of work. That
-  needs verification to see extents rather than bytes without resolving
-  twice (a held extent decodes on resolve), and the
-  [content design](specs/design-content.md#zero-extents) to say so.
 * [Low] **The extent index stores no zero records** (`lib/meta/extent.c`
   `extent_valid`): the [content design](specs/design-content.md#zero-extents)
   keeps zero extents in the index, coalescing them with each other, while

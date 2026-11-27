@@ -260,7 +260,7 @@ reader_resolve(fsimg_reader_t *reader, uint64_t offset,
 	CHECK(reader->entry.kind == FSIMG_ENTRY_FILE);
 	f->resolves++;
 	if (f->span_mode) {
-		size_t index = offset >= 3 ? 1 : 0;
+		size_t index = offset >= f->spans[1].logical_offset ? 1 : 0;
 
 		if (index == 1 && f->span_failure != FSIMG_OK)
 			return (f->span_failure);
@@ -1926,6 +1926,48 @@ test_zero_extent_delivery(void)
 	reader_fixture_close(&f);
 }
 
+/* Huge zero spans cost one resolve each; a stored tail is still read. */
+static void
+test_terabyte_zero_spans_verify_within_a_small_work_budget(void)
+{
+	const uint64_t size = UINT64_C(1) << 40;
+	reader_fixture_t f;
+	unsigned char bytes[16];
+	unsigned reads;
+	fsimg_status_t status;
+	fsimg_error_t error;
+	fsimg_verify_report_t report;
+
+	for (unsigned mapped_tail = 0; mapped_tail < 2; mapped_tail++) {
+		zero_fixture(&f);
+		f.reader->entry.size = f.reader->initialized = size;
+		f.spans[0].length = size - 3;
+		f.spans[1].logical_offset = size - 3;
+		if (mapped_tail != 0) {
+			f.spans[1].image_offset = 100;
+			bcopy("def", f.image.bytes + 100, 3);
+		}
+		bzero(&report, sizeof(report));
+		CHECK(fsimg_verify_account(f.reader, &report, NULL) == FSIMG_OK);
+		reads = f.image.reads;
+		f.ctx->options.max_work = f.reader->session.progress.work + 8;
+
+		status = fsimg_verify_payload(f.reader, bytes, sizeof(bytes),
+		    &report, &error);
+		if (status != FSIMG_OK)
+			fprintf(stderr, "%s: status %d, resource %d (%s)\n",
+			    __func__, status, error.resource, error.message);
+		CHECK(status == FSIMG_OK);
+		CHECK(f.resolves == 2);
+		CHECK(report.logical_bytes == size);
+		CHECK(report.payload_bytes_read == (mapped_tail ? 3 : 0));
+		CHECK(f.image.reads == reads + mapped_tail);
+		if (mapped_tail != 0)
+			CHECK(bcmp(bytes, "def", 3) == 0);
+		reader_fixture_close(&f);
+	}
+}
+
 static void
 test_held_span_checks_each_span(void)
 {
@@ -2011,5 +2053,6 @@ main(void)
 	test_view_applicability_precedes_driver_open();
 	test_reader_refuses_volume_and_snapshot();
 	test_decoded_link_payload_verification_charges_work();
+	test_terabyte_zero_spans_verify_within_a_small_work_budget();
 	return (held_failures == 0 ? 0 : 1);
 }

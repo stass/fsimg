@@ -1434,8 +1434,8 @@ test_extract_zero_tail(void)
 
 /* Payload-verification hooks: the exFAT resolver, counted, with actions a
  * test arms at a given call: cancel the operation, change the image file,
- * or shrink the entry below its initialized length, the one way to make
- * content delivery end a batch early.
+ * or shrink the entry below its initialized length to break the length
+ * invariant checked at the start of the next piece.
  */
 static exfat_fixture_t *payload_fixture;
 static const fsimg_reader_ops_t *payload_driver;
@@ -1473,10 +1473,10 @@ payload_hooks(exfat_fixture_t *f)
 	payload_change_fd = -1;
 }
 
-/* The common payload helper reads exactly [0, initialized) in batches of
- * at most the buffer capacity, through delivery, counting what it read.
+/* The common payload helper reads exactly [0, initialized) one extent piece
+ * at a time, at most the buffer capacity, counting what it read.
  * Data.bin has eight one-cluster fragments, so each touched cluster is one
- * resolution and one image read, and a 1 KiB buffer spans two clusters.
+ * resolution and one image read, even with a 1 KiB buffer.
  */
 static void
 test_verify_payload(void)
@@ -1502,9 +1502,9 @@ test_verify_payload(void)
 		clusters = (lengths[i] + 511) / 512;
 		CHECK(report.payload_bytes_read == lengths[i]);
 		CHECK(f.calls - calls == clusters && payload_resolves == clusters);
-		/* The buffer holds the last batch, which starts a cluster. */
+		/* The buffer holds the last piece: the last touched cluster. */
 		if (lengths[i] >= 4) {
-			last = (lengths[i] - 1) / capacity * capacity / 512;
+			last = (lengths[i] - 1) / 512;
 			for (unsigned j = 0; j < 4; j++)
 				CHECK(buffer[j] == (unsigned char)(last >> (j * 8)));
 		}
@@ -1521,7 +1521,7 @@ test_verify_payload(void)
 	bzero(&report, sizeof(report));
 	CHECK(fsimg_verify_payload(f.reader, buffer, capacity, &report, NULL) ==
 	    FSIMG_OK);
-	CHECK(report.payload_bytes_read == 513 && buffer[512] == 0x7b);
+	CHECK(report.payload_bytes_read == 513 && buffer[0] == 0x7b);
 
 	/* The counter saturates; progress does not depend on it. */
 	report.payload_bytes_read = UINT64_MAX - 100;
@@ -1571,17 +1571,18 @@ test_verify_payload_failures(void)
 	CHECK(f.calls == calls);
 	f.reader->initialized = f.reader->entry.size;
 
-	/* Delivery ending a batch early is a broken contract, not a retry. */
+	/* A shrunken entry breaks the length invariant before the next piece. */
 	payload_hooks(&f);
 	payload_shrink_at = 1;
 	bzero(&report, sizeof(report));
 	CHECK(fsimg_verify_payload(f.reader, buffer, 512, &report, &error) ==
 	    FSIMG_ESTATE);
 	CHECK(report.payload_bytes_read == 512 && payload_resolves == 1);
-	CHECK(strstr(error.message, "early") != NULL);
+	CHECK(strstr(error.message, "initialized length exceeds the entry size") !=
+	    NULL);
 	fixture_free(&f);
 
-	/* A source change before a later batch keeps the earlier count. */
+	/* A source change before a later piece keeps the earlier count. */
 	fixture_new(&f);
 	make_fragmented_file(&f, 8);
 	fd = openat(f.scratch, "image", O_CREAT | O_EXCL | O_RDWR, 0600);
@@ -1603,8 +1604,8 @@ test_verify_payload_failures(void)
 	CHECK(close(fd) == 0 && unlinkat(f.scratch, "image", 0) == 0);
 	fixture_free(&f);
 
-	/* Through full verification: cancellation in the second batch leaves
-	 * the first batch counted, an incomplete report and a failed reader.
+	/* Through full verification: cancellation in a later piece leaves
+	 * the earlier pieces counted, an incomplete report and a failed reader.
 	 */
 	fixture_new(&f);
 	make_fragmented_file(&f, 8);

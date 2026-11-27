@@ -3015,6 +3015,72 @@ test_zero_size_compressed_file_requires_empty_resource_table(void)
 	}
 }
 
+/* A hole needs only one payload resolve beyond structural verification. */
+static void
+test_all_hole_stream_verifies_within_a_small_work_budget(void)
+{
+	enum { NODE_FLAGS = 32, NODE_NKEYS = 36, NODE_TABLE_SPACE_OFFSET = 40,
+		TOC_VALUE_OFFSET = 4, TOC_VALUE_LENGTH = 6 };
+	const uint64_t size = UINT64_C(1) << 40;
+	apfs_gen_volume_t *volume;
+	fixture_t f;
+	fsimg_reader_t *reader;
+	fsimg_read_options_t options;
+	fsimg_verify_report_t report;
+	fsimg_error_t error;
+	fsimg_status_t status;
+	unsigned char *raw;
+	uint64_t work, leaf;
+	size_t toc, value;
+	size_t length;
+
+	volume = apfs_gen_volume_new();
+	CHECK(volume != NULL);
+	CHECK(apfs_gen_volume_file(volume, 16, 2, "hole", NULL, BLOCK));
+	CHECK(apfs_gen_volume_layout(volume, 1, 0));
+	fixture_init(&f, 1);
+	free(f.bytes);
+	CHECK(apfs_gen_volume_build(volume, &f.bytes, &length));
+	f.length = length;
+	/* Each leaf holds one record. The inode's final extended field is
+	 * its dstream; grow its logical size beyond the generator's data cap.
+	 * With 64 KiB batches, verifying this hole would take 2^24 batches.
+	 */
+	CHECK(apfs_gen_volume_record_block(volume, 16, APFS_GEN_KIND_INODE,
+	    0, &leaf));
+	raw = block_at(&f, leaf);
+	CHECK((fsimg_load_le16(raw + NODE_FLAGS) & GEN_APFS_ROOT) == 0);
+	CHECK(fsimg_load_le32(raw + NODE_NKEYS) == 1);
+	toc = GEN_APFS_NODE_HEADER +
+	    fsimg_load_le16(raw + NODE_TABLE_SPACE_OFFSET);
+	value = BLOCK - fsimg_load_le16(raw + toc + TOC_VALUE_OFFSET);
+	fsimg_store_le64(raw + value +
+	    fsimg_load_le16(raw + toc + TOC_VALUE_LENGTH) - GEN_DSTREAM_BYTES,
+	    size);
+	CHECK(apfs_gen_seal(raw, BLOCK));
+	apfs_gen_volume_free(volume);
+
+	fsimg_read_options_init(&options);
+	options.format = "apfs";
+	CHECK(fsimg_reader_open(f.ctx, f.io, &options, &reader, NULL) == FSIMG_OK);
+	CHECK(fsimg_verify(reader, 0, &report, NULL) == FSIMG_OK);
+	work = reader->session.progress.work;
+	fsimg_reader_free(reader);
+	CHECK(fsimg_reader_open(f.ctx, f.io, &options, &reader, NULL) == FSIMG_OK);
+	f.ctx->options.max_work = work + 32;
+
+	status = fsimg_verify(reader, FSIMG_VERIFY_PAYLOAD, &report, &error);
+	if (status != FSIMG_OK)
+		fprintf(stderr, "%s: status %d, resource %d (%s)\n",
+		    __func__, status, error.resource, error.message);
+	CHECK(status == FSIMG_OK);
+	CHECK(report.complete);
+	CHECK(report.logical_bytes == size);
+	CHECK(report.payload_bytes_read == 0);
+	fsimg_reader_free(reader);
+	fixture_close(&f);
+}
+
 int
 main(void)
 {
@@ -3086,6 +3152,7 @@ main(void)
 	test_tree_footer_counts_differ_from_walk_is_corrupt();
 	test_superblock_counts_differ_from_inode_kinds_is_corrupt();
 	test_clean_namespace_verifies_completely();
+	test_all_hole_stream_verifies_within_a_small_work_budget();
 	test_native_captures();
 	printf("APFS verification: %u checks, %u failures\n", checks, failures);
 	return (failures != 0);

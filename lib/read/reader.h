@@ -303,19 +303,22 @@ fsimg_status_t fsimg_reader_identity(fsimg_reader_t *, bool, const char *,
 fsimg_status_t fsimg_verify_account(fsimg_reader_t *,
     fsimg_verify_report_t *, fsimg_error_t *);
 /* Common content delivery for the current file, without the public entry
- * checks or terminal failure: payload verification reads through it. It
- * reports the bytes transferred and, among them, the bytes stored: read
- * from the image rather than synthesized or decoded.
+ * checks or terminal failure. It reports the bytes transferred and, among
+ * them, the bytes stored: read from the image rather than synthesized or
+ * decoded.
  */
 fsimg_status_t fsimg_reader_content(fsimg_reader_t *, uint64_t, void *, size_t,
     size_t *, size_t *, fsimg_error_t *);
-/* Payload verification of the current object: read its initialized bytes
- * [0, reader->initialized) in order through common content delivery, in
- * batches of at most capacity bytes into the borrowed buffer, adding every
- * confirmed stored byte to report->payload_bytes_read, before a failure
- * too; a decoded link target's bytes are checked but not stored. The
- * zero tail and allocation slack are never read. The driver decides which
- * objects to read; the walker does not move. capacity must be nonzero.
+/* Payload verification of the current object: check its initialized bytes
+ * [0, reader->initialized) in order, one extent at a time, through the same
+ * per-extent step as common content delivery. Stored, held and decoded
+ * bytes move in batches of at most capacity bytes into the borrowed buffer;
+ * a zero extent is stepped over whole for one resolve and one unit of work
+ * and leaves the buffer untouched. Every confirmed stored byte is added to
+ * report->payload_bytes_read, before a failure too; a decoded link target's
+ * bytes are checked but not stored. The zero tail and allocation slack are
+ * never read. The driver decides which objects to read; the walker does not
+ * move. capacity must be nonzero.
  */
 fsimg_status_t fsimg_verify_payload(fsimg_reader_t *, unsigned char *, size_t,
     fsimg_verify_report_t *, fsimg_error_t *);

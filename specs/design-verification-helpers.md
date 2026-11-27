@@ -79,22 +79,35 @@ The helper visits exactly `[0, reader->initialized)` in logical byte offsets:
    initialized length zero.
 2. Set the batch length to the smaller of the remaining initialized bytes and
    buffer capacity, converting to `size_t` only after bounding it by capacity.
-3. Call `fsimg_reader_content()` for that batch. It resolves and checks physical
-   extents, clips reads to the content domain, and uses bounded session I/O.
-4. The content operation returns two counts, transferred and
+3. Deliver one piece through the same per-extent step as
+   `fsimg_reader_content()`: it resolves the extent holding the offset and
+   checks its containment, clips the piece to the batch, the extent and the
+   initialized length, refuses a stored read outside the content domain, and
+   uses bounded session I/O. A
+   [zero extent](design-content.md#zero-extents) is the exception: the piece
+   runs to the end of the extent or the initialized length, whichever is
+   nearer, however long, and writes nothing, since its content is known.
+4. The piece returns two counts, transferred and
    [stored](design-content.md#stored-bytes). Add the stored count to the
    report before testing the return status. On failure, return that status
    and error immediately. No retry starts again
-   at the beginning of the object or the failed batch.
-5. On success, the transferred count equals the batch length. Advance by
-   the transferred count; stop exactly at the initialized end. The stored
-   count never decides progress or completion.
+   at the beginning of the object or the failed piece.
+5. On success, advance by the transferred count; stop exactly at the
+   initialized end. The stored count never decides progress or completion.
 
-The content operation already promises exact completion for a bounded batch.
-An impossible successful short result is an internal contract failure, not a
-new retry protocol; tests of the helper exercise this guard. Adapter short reads
-and interrupted reads are handled by bounded I/O, which retains progress and
-rejects premature EOF or zero progress. No helper loop can spin on zero bytes.
+A successful piece is never empty: the resolved extent holds its offset and
+a stored read transfers exactly its length. Adapter short reads and
+interrupted reads are handled by bounded I/O, which retains progress and
+rejects premature EOF or zero progress, so no helper loop can spin on zero
+bytes. The entry's size must stay at or above its initialized length while
+the helper runs; a driver that lowers `entry.size` during resolution breaks the
+contract, and the next piece fails with `FSIMG_ESTATE`. Tests of the helper
+exercise this guard.
+
+Each piece costs one resolution, so verification of a file costs its
+extents and the batches of its stored, held and decoded bytes, never its
+length: an image of a few index entries can describe a hole of 2^43 bytes
+or more.
 
 The zero tail `[initialized, logical)` and allocation slack are never requested,
 synthesized, or counted. Thus an exFAT file with 6 KiB initialized, 10 KiB logical,
@@ -102,8 +115,8 @@ and 16 KiB allocated contributes 6 KiB of payload reads, while all 16 KiB remain
 subject to structural ownership checks. A zero-initialized preallocated file
 performs structural work but no payload read. A
 [zero extent](design-content.md#zero-extents) inside `[0, initialized)` is
-requested and delivered as zeros but adds nothing to the count, since no
-storage is read for it: a UDF file whose middle is unrecorded reports only
+stepped over whole and adds nothing to the count, since no storage is read
+for it: a UDF file whose middle is unrecorded reports only
 its recorded bytes.
 
 Bytes confirmed by a failing read are still bytes read. This includes a read
@@ -130,7 +143,7 @@ I/O statistics, applied explicitly to this report field; metadata and checksum
 reads still do not contribute to it.
 
 The local offset and remaining length never use this report counter. They use
-checked range arithmetic and the actual count returned for the current batch,
+checked range arithmetic and the actual count returned for the current piece,
 so saturation cannot cause replay, skipped data, or a nonterminating loop. The
 report's logical-byte total retains its exact checked-arithmetic contract, as
 do allocation-domain bounds, stream lengths, and live-resource reservations.
@@ -140,7 +153,7 @@ not a replacement for work, image-size or allocation bounds.
 
 ### Charging and cancellation
 
-The helper introduces no additional charge per batch. Common delivery and
+The helper introduces no additional charge per piece. Common delivery and
 `fsimg_reader_bytes()` retain their existing source checks; session I/O polls
 and charges each adapter call, including short-read retries, and driver
 resolution retains its existing metadata/work charges. Sharing the outer loop
@@ -488,7 +501,7 @@ between two drivers using the same helper is not independent format evidence.
   progress, premature EOF, and an error after earlier extents succeeded. Assert
   only confirmed bytes count and no byte is retried by the helper.
 * Fail the post-read stability check, and cancel or exhaust work on a later
-  batch. Confirm partial counts survive, the report is incomplete, and the
+  piece. Confirm partial counts survive, the report is incomplete, and the
   current snapshot and private resources are released by the common lifecycle.
 * Read omitted files, links, and omitted directory descendants. Verify file/name
   report counts retain their existing semantics while payload bytes count actual
