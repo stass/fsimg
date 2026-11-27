@@ -70,7 +70,10 @@ typedef struct exfat_directory_cursor {
 /* Driver state behind the reader's private pointer, from open to close.
  * Each allocation is a shared extent index over the cluster heap, never a
  * resident chain. current is the current entry's stream, set by replay, and
- * the file index belongs to it.
+ * the file index belongs to it. claimed is the walk's paged cluster bitset,
+ * created when it prepares the root: the root, each directory on descent and
+ * each file and benign allocation as it is exposed claim their clusters, so
+ * shared storage fails the listing at its second owner.
  */
 typedef struct fsimg_exfat_reader fsimg_exfat_reader_t;
 
@@ -81,7 +84,7 @@ struct fsimg_exfat_reader {
 	fsimg_extent_index_t *upcase_index;
 	fsimg_extent_index_t *file;
 	exfat_stream_t	 current;
-	fsimg_bitset_t	*directory_clusters;
+	fsimg_bitset_t	*claimed;
 	fsimg_owner_runs_t *owners;
 	uint16_t	*upcase;
 	uint64_t	 bitmap_length;

@@ -3,6 +3,8 @@
  */
 #include "config.h"
 
+#include <inttypes.h>
+#include <stdio.h>
 #include <string.h>
 #include <strings.h>
 
@@ -26,10 +28,14 @@ static fsimg_status_t benign_allocation(fsimg_reader_t *, const unsigned char *,
     bool, fsimg_error_t *);
 static fsimg_status_t decode_set(exfat_pass_t *, size_t, fsimg_error_t *);
 static fsimg_status_t decode_directory(exfat_pass_t *, fsimg_error_t *);
-static fsimg_status_t mark_directory(fsimg_reader_t *, fsimg_extent_index_t *,
+static fsimg_status_t find_claim(fsimg_reader_t *, uint64_t, uint64_t, bool,
+    uint64_t *, fsimg_error_t *);
+static fsimg_status_t claim_run(fsimg_reader_t *, uint32_t, uint32_t,
     fsimg_error_t *);
-static fsimg_status_t mark_run(fsimg_reader_t *, uint32_t, uint32_t,
+static fsimg_status_t claim_index(fsimg_reader_t *, fsimg_extent_index_t *,
     fsimg_error_t *);
+static fsimg_status_t index_and_claim(fsimg_reader_t *,
+    const exfat_stream_t *, fsimg_extent_index_t **, fsimg_error_t *);
 static fsimg_status_t name_key(const fsimg_reader_t *, const char *,
     unsigned char *, size_t *, fsimg_error_t *);
 
@@ -147,11 +153,14 @@ benign_allocation(fsimg_reader_t *reader, const unsigned char *raw,
 	stream = (exfat_stream_t){ .first = fsimg_load_le32(raw + 20),
 	    .length = fsimg_load_le64(raw + 24), .contiguous = (flags & 2) != 0 };
 	stream.valid_length = stream.length;
-	/* Building the index validates the allocation up to the end of the
-	 * slice and, during full verification, claims what it covers.
+	/* Indexing validates the allocation up to the end of the slice and,
+	 * during full verification, records its owner runs. Under salvage it is
+	 * not claimed, as files are not, so a damaged neighbour cannot cost the
+	 * whole listing.
 	 */
-	status = exfat_index_build(reader, &stream, EXFAT_LENGTH_COVER_DATA,
-	    &index, error);
+	status = reader->salvage.enabled ? exfat_index_build(reader, &stream,
+	    EXFAT_LENGTH_COVER_DATA, &index, error) :
+	    index_and_claim(reader, &stream, &index, error);
 	fsimg_extent_index_free(index);
 	return (status);
 }
@@ -226,35 +235,117 @@ decode_set(exfat_pass_t *pass, size_t set_length, fsimg_error_t *error)
 	    error));
 }
 
+/* Find the first cluster of [from, end) whose claim bit equals set, or end
+ * when there is none. The bits are read in batches and charged as the
+ * bitmap check charges them, so a scan costs a run's bitset bytes rather
+ * than a store access per cluster.
+ */
 static fsimg_status_t
-mark_run(fsimg_reader_t *reader, uint32_t first, uint32_t count,
-    fsimg_error_t *error)
+find_claim(fsimg_reader_t *reader, uint64_t from, uint64_t end, bool set,
+    uint64_t *found, fsimg_error_t *error)
 {
-	bool claimed;
+	fsimg_bitset_t *claimed = exfat_state(reader)->claimed;
+	unsigned char bytes[512];
+	uint64_t bit, byte_offset;
+	size_t batch;
+	unsigned begin_bit, end_bit, hit, low;
 	fsimg_status_t status;
 
-	for (uint32_t i = 0; i < count; i++) {
-		status = fsimg_bitset_test_and_set(exfat_state(reader)->directory_clusters,
-		    (uint64_t)first + i, &claimed, error);
+	for (bit = from; bit < end; bit = (byte_offset + batch) * 8) {
+		byte_offset = bit / 8;
+		batch = (size_t)((end + 7) / 8 - byte_offset);
+		if (batch > sizeof(bytes))
+			batch = sizeof(bytes);
+		status = fsimg_bitset_read(claimed, byte_offset, bytes, batch,
+		    error);
+		if (status == FSIMG_OK)
+			status = fsimg_session_charge(&reader->session, 0, 0,
+			    batch, error);
 		if (status != FSIMG_OK)
 			return (status);
-		if (claimed)
-			return (exfat_corrupt(error, "shared or cyclic exFAT directory allocation"));
+		for (size_t i = 0; i < batch; i++) {
+			begin_bit = i == 0 ? (unsigned)(bit % 8) : 0;
+			end_bit = (byte_offset + i + 1) * 8 > end ?
+			    (unsigned)(end % 8) : 8;
+			hit = (set ? bytes[i] : ~(unsigned)bytes[i]) &
+			    ((1u << end_bit) - 1) & ~((1u << begin_bit) - 1);
+			if (hit == 0)
+				continue;
+			for (low = 0; (hit & (1u << low)) == 0; low++)
+				continue;
+			*found = (byte_offset + i) * 8 + low;
+			return (FSIMG_OK);
+		}
 	}
+	*found = end;
 	return (FSIMG_OK);
 }
 
-/* Claim every indexed cluster of a directory's chain before decoding it, so
- * re-entering claimed storage through a cycle or a shared chain is
- * corruption. The claim is as good as the chain the index was built from; a
- * damaged scratch record that names other heap clusters is caught only by
- * ownership verification.
+/* Claim one run of a heap allocation exposed during the walk. exFAT has no
+ * hard links, so a cluster claimed before is storage two owners share, or a
+ * directory re-entered through a cycle. A run is set only once it scans
+ * clear; otherwise the error names its first claimed cluster through the
+ * claimed clusters after it, in the wording of ownership verification.
  */
 static fsimg_status_t
-mark_directory(fsimg_reader_t *reader, fsimg_extent_index_t *index,
+claim_run(fsimg_reader_t *reader, uint32_t first, uint32_t count,
     fsimg_error_t *error)
 {
-	return (exfat_index_runs(reader, index, mark_run, error));
+	char message[96];
+	uint64_t end, shared, shared_end;
+	bool was_set;
+	fsimg_status_t status;
+
+	end = (uint64_t)first + count;
+	status = find_claim(reader, first, end, true, &shared, error);
+	if (status != FSIMG_OK)
+		return (status);
+	if (shared == end)
+		return (fsimg_bitset_test_and_set_range(
+		    exfat_state(reader)->claimed, first, count, &was_set, error));
+	status = find_claim(reader, shared + 1, end, false, &shared_end, error);
+	if (status != FSIMG_OK)
+		return (status);
+	if (shared_end - shared == 1)
+		snprintf(message, sizeof(message),
+		    "exFAT cluster %" PRIu64 " is claimed by more than one owner",
+		    shared);
+	else
+		snprintf(message, sizeof(message), "exFAT clusters %" PRIu64
+		    "-%" PRIu64 " are claimed by more than one owner", shared,
+		    shared_end - 1);
+	return (exfat_corrupt(error, message));
+}
+
+/* Claim every cluster an index covers. */
+static fsimg_status_t
+claim_index(fsimg_reader_t *reader, fsimg_extent_index_t *index,
+    fsimg_error_t *error)
+{
+	return (exfat_index_runs(reader, index, claim_run, error));
+}
+
+/* Index a file's or benign entry's allocation, which must cover its data,
+ * and claim its clusters, so the second owner of any cluster fails here.
+ * The chains a listing walks then add up to the heap plus the one that
+ * fails rather than to entries times clusters. On failure no index is
+ * returned.
+ */
+static fsimg_status_t
+index_and_claim(fsimg_reader_t *reader, const exfat_stream_t *stream,
+    fsimg_extent_index_t **out, fsimg_error_t *error)
+{
+	fsimg_status_t status;
+
+	status = exfat_index_build(reader, stream, EXFAT_LENGTH_COVER_DATA, out,
+	    error);
+	if (status == FSIMG_OK)
+		status = claim_index(reader, *out, error);
+	if (status != FSIMG_OK) {
+		fsimg_extent_index_free(*out);
+		*out = NULL;
+	}
+	return (status);
 }
 
 /* Decode every entry set of the directory pass->input reads. Volume
@@ -300,8 +391,8 @@ exfat_prepare(fsimg_reader_t *reader, fsimg_directory_build_t *build,
 	index = NULL;
 	if (root) {
 		status = fsimg_bitset_new(&reader->session,
-		    (uint64_t)exfat->geometry.clusters + 2,
-		    &exfat->directory_clusters, error);
+		    (uint64_t)exfat->geometry.clusters + 2, &exfat->claimed,
+		    error);
 		if (status != FSIMG_OK)
 			return (status);
 	} else {
@@ -321,7 +412,13 @@ exfat_prepare(fsimg_reader_t *reader, fsimg_directory_build_t *build,
 	pass->input.reader = reader;
 	pass->input.index = root ? exfat->root : index;
 	pass->input.root = root;
-	status = mark_directory(reader, pass->input.index, error);
+	/* Claim the directory before decoding it, so re-entering claimed
+	 * storage through a cycle or a shared chain is corruption. The claim is
+	 * as good as the chain the index was built from; a damaged scratch
+	 * record that names other heap clusters is caught only by ownership
+	 * verification.
+	 */
+	status = claim_index(reader, pass->input.index, error);
 	if (status == FSIMG_OK)
 		status = decode_directory(pass, error);
 	fsimg_dealloc(pass);
@@ -359,8 +456,7 @@ exfat_replay(fsimg_reader_t *reader, const char *name,
 	if (status != FSIMG_OK || directory)
 		return (status);
 	status = reader->salvage.enabled ? exfat_salvage_index(reader, error) :
-	    exfat_index_build(reader, &exfat->current,
-	    EXFAT_LENGTH_COVER_DATA, &exfat->file, error);
+	    index_and_claim(reader, &exfat->current, &exfat->file, error);
 	if (status == FSIMG_OK)
 		reader->initialized = exfat->current.valid_length;
 	return (status);

@@ -13,8 +13,6 @@ Blockers:
 * [ ] [High] **A supervision error can cut a record** and **A failed final
   report exits silently** (CLI): `--json` output must never end mid-record,
   and every failure must say why.
-* [ ] [High] An untrusted image that costs hours: **exFAT listing cost
-  with shared allocations**. The work limit keeps no default.
 * [ ] [High] An ABI dump of the 0.1.0 shared library, recorded when the
   release is cut, to compare later releases against: libabigail's `abidw`
   (Homebrew `libabigail`; it reads ELF only, so on Linux or FreeBSD), and
@@ -956,14 +954,14 @@ Worth doing first if cheap (not blocking):
   load, the block header's pointer wrap on a 32-bit host, and LZVN `sml_m` and
   `lrg_m` accepting a distance of zero.
 
-* [Medium] **exFAT listing cost with shared allocations** (`exfat_replay` and
-  `benign_allocation`, `lib/formats/exfat/`): files and benign entries index their
-  allocations when listed, without claiming them, so many entries naming one chain
-  or contiguous range cost entries times clusters, with a smaller constant for a
-  range. An intact 8 MiB image took 46 s and read 5.77 GB, about
-  50 minutes extrapolated to 64 MiB, and `max_work` is unlimited by default. Index
-  a file on its first read, as FAT and QNX6's later names do, and give benign
-  allocations a claim.
+* [Medium] **Salvage listing cost with shared allocations** (`exfat_replay`,
+  `benign_allocation`, `lib/formats/exfat/directory.c`): an ordinary listing
+  rejects a cluster's second owner, but under salvage files index up to their
+  first damage and benign allocations index whole, neither claiming, so many
+  entries naming one chain still cost entries times clusters: 3000 files on
+  one 12288-cluster chain of an 8 MiB image is about 37 million FAT reads.
+  Bound salvage indexing by a claim that truncates the later owner instead of
+  rejecting it; check whether FAT salvage has the same shape.
 
 * [Low] **`test-staged-verify` flake** (`test/staged-verify.c:249`): the parent's
   `setpgid(child, child)` allows `EACCES` and `ESRCH`, and failed once in a loaded

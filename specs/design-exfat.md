@@ -124,7 +124,8 @@ Common [logical content](design-content.md) delivery owns reads and ranges.
 The exFAT initialized length is the valid-data length, which never exceeds the
 logical length. The logical tail is ZERO and its backing clusters are never read.
 The driver validates each regular file's allocation when the entry is exposed,
-so listing reports corrupt file allocation. That pass builds the shared extent
+so listing reports corrupt file allocation, including allocation another heap
+owner the walk exposed already claims. That pass builds the shared extent
 index used to resolve offsets. Allocated clusters beyond valid
 data remain owned and are structurally checked. Payload verification visits
 only logical file bytes and never treats uninitialized physical storage as user
@@ -140,8 +141,15 @@ length. Unknown benign
 entries are skipped only according to their template, with associated allocation
 validated and retained for ownership checks. Unknown critical sets are unsupported.
 Deleted entries and the end marker cannot interrupt a live entry set. Directory
-allocation is checked even after the first terminator. A paged directory-owner
-bitset rejects cycles and sharing independently of depth limits.
+allocation is checked even after the first terminator. A paged cluster-owner
+bitset rejects cycles and sharing independently of depth limits: the root, each
+directory on descent and each regular file and benign allocation once
+validated claim their clusters, and a cluster claimed twice fails the listing
+in the wording of ownership verification, naming the first overlap the walk
+meets. exFAT has no hard links, so this rejects only corruption, and it bounds
+a listing's chain walks by the heap rather than by entries times clusters.
+Under salvage files are indexed only up to their first damage, and neither
+they nor benign allocations claim.
 
 Full verification records metadata, directory, contiguous-file and chain extents,
 sorts ownership runs externally and merges them with a sequential bitmap/FAT

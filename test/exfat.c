@@ -49,7 +49,9 @@ typedef struct exfat_fixture {
 	char		 directory[64];
 } exfat_fixture_t;
 
+static void make_truncated_contiguous_files(exfat_fixture_t *, unsigned);
 static void test_truncated_contiguous_work_bound(void);
+static void test_truncated_single_contiguous_work_bound(void);
 static void truncated_contiguous_file(exfat_fixture_t *, bool);
 static void check_truncated_contiguous_file(uint64_t, bool);
 static void test_truncated_contiguous_file_read(void);
@@ -112,6 +114,15 @@ static void test_verify_payload(void);
 static void test_verify_payload_failures(void);
 static void test_trailing_duplicate_claim(void);
 static void test_cross_linked_files_name_shared_clusters(void);
+static void test_listing_file_sharing_a_directory_chain_fails_at_second_claim(void);
+static void test_salvage_listing_keeps_files_sharing_one_chain(void);
+static void test_listing_many_files_naming_one_chain_stops_at_second_claim(void);
+static void test_listing_many_contiguous_files_naming_one_range_stops_at_second_claim(void);
+static void test_listing_benign_allocations_naming_one_chain_stop_at_second_claim(void);
+static void make_shared_listing_files(exfat_fixture_t *, uint32_t, unsigned,
+    unsigned, bool);
+static void check_listing_claim(const char *, fsimg_status_t,
+    const fsimg_error_t *, const char *);
 static uint32_t fragment_cluster(unsigned, unsigned);
 static void make_fragmented_file(exfat_fixture_t *, unsigned);
 static void baseline_zero_tail(void);
@@ -1620,7 +1631,7 @@ test_verify_payload_failures(void)
 	fixture_free(&f);
 }
 
-/* The root directory and Data.bin both end in the heap's last cluster. The
+/* The upcase table and Data.bin both end in the heap's last cluster. The
  * allocation scan reaches that cluster inside the first of the two sorted
  * claims and never advances past it, so only the final drain reads the
  * second and rejects the overlap.
@@ -1633,12 +1644,20 @@ test_trailing_duplicate_claim(void)
 	fsimg_verify_report_t report;
 	fsimg_error_t error;
 	char expected[128];
+	const fsimg_entry_t *entry;
 	unsigned char *fat, *bitmap;
 
 	fixture_new(&f);
 	fat = f.image + 24 * 512;
 	bitmap = f.image + cluster_offset(2);
-	put32(fat + ROOT_CLUSTER * 4, last);
+	/* The upcase table's chain ends 257 -> 258; move its last cluster to
+	 * the heap's last.
+	 */
+	bcopy(f.image + cluster_offset(258),
+	    f.image + cluster_offset(last), 512);
+	put32(fat + 257 * 4, last);
+	put32(fat + 258 * 4, 0);
+	bitmap[(258 - 2) / 8] &= (unsigned char)~(1u << ((258 - 2) % 8));
 	put32(fat + FILE_CLUSTER * 4, last);
 	put32(fat + (FILE_CLUSTER + 2) * 4, 0);
 	put32(fat + last * 4, UINT32_MAX);
@@ -1646,7 +1665,19 @@ test_trailing_duplicate_claim(void)
 	    (unsigned char)~(1u << ((FILE_CLUSTER + 2 - 2) % 8));
 	bitmap[(last - 2) / 8] |= (unsigned char)(1u << ((last - 2) % 8));
 	CHECK(fsimg_reader_open(f.ctx, f.io, NULL, &f.reader, NULL) == FSIMG_OK);
+	/* Precondition for reaching the drain: the listing passes because the
+	 * walk claims no metadata allocation such as the upcase table.
+	 */
+	CHECK(fsimg_reader_next(f.reader, &entry, NULL) == FSIMG_OK);
+	CHECK(strcmp(entry->path, "/Data.bin") == 0);
+	CHECK(fsimg_reader_next(f.reader, &entry, NULL) == FSIMG_DONE);
+	fsimg_reader_free(f.reader);
+	f.reader = NULL;
+	CHECK(fsimg_reader_open(f.ctx, f.io, NULL, &f.reader, NULL) == FSIMG_OK);
 	CHECK(fsimg_verify(f.reader, 0, &report, &error) == FSIMG_ECORRUPT);
+	/* Accounting for the whole heap proves the bitmap scan finished. */
+	CHECK(report.allocated_clusters + report.free_clusters +
+	    report.bad_clusters == HEAP_CLUSTERS);
 	snprintf(expected, sizeof(expected),
 	    "exFAT cluster %" PRIu32 " is claimed by more than one owner", last);
 	if (strcmp(error.message, expected) != 0)
@@ -1654,6 +1685,223 @@ test_trailing_duplicate_claim(void)
 		    expected, error.message);
 	CHECK(strcmp(error.message, expected) == 0);
 	CHECK(!report.complete);
+	fixture_free(&f);
+}
+
+static void
+check_listing_claim(const char *scenario, fsimg_status_t status,
+    const fsimg_error_t *error, const char *expected)
+{
+	if (status != FSIMG_ECORRUPT)
+		fprintf(stderr, "%s: expected status %d, actual %d\n",
+		    scenario, FSIMG_ECORRUPT, status);
+	CHECK(status == FSIMG_ECORRUPT);
+	if (strcmp(error->message, expected) != 0)
+		fprintf(stderr, "%s: expected: %s\nactual: %s\n",
+		    scenario, expected, error->message);
+	CHECK(strcmp(error->message, expected) == 0);
+}
+
+/* Four root clusters hold 20 three-slot file sets after the three system
+ * entries. Stage the logical directory before splitting it across clusters,
+ * since a file set may cross a cluster boundary. All names are distinct.
+ * System allocations use 2-258; the root uses 259 and 270-272, and the
+ * original file uses 260 and 262. Thus 300 onward is free for shared files.
+ */
+static void
+make_shared_listing_files(exfat_fixture_t *f, uint32_t first,
+    unsigned clusters, unsigned stride, bool contiguous)
+{
+	static const uint32_t roots[] = { ROOT_CLUSTER, 270, 271, 272 };
+	unsigned char directory[4 * 512], template[96], *fat, *bitmap, *set;
+	uint32_t cluster;
+	char name[9];
+
+	fat = f->image + 24 * 512;
+	bitmap = f->image + cluster_offset(2);
+	bcopy(file_set(f), template, sizeof(template));
+	bzero(directory, sizeof(directory));
+	bcopy(f->image + cluster_offset(ROOT_CLUSTER), directory, 96);
+	for (unsigned i = 0; i < sizeof(roots) / sizeof(roots[0]); i++) {
+		cluster = roots[i];
+		put32(fat + cluster * 4,
+		    i + 1 == sizeof(roots) / sizeof(roots[0]) ? UINT32_MAX : roots[i + 1]);
+		bitmap[(cluster - 2) / 8] |=
+		    (unsigned char)(1u << ((cluster - 2) % 8));
+	}
+	for (unsigned i = 0; i < clusters; i++) {
+		cluster = first + i * stride;
+		CHECK(cluster <= HEAP_CLUSTERS + 1);
+		if (!contiguous)
+			put32(fat + cluster * 4,
+			    i + 1 == clusters ? UINT32_MAX : cluster + stride);
+		bitmap[(cluster - 2) / 8] |=
+		    (unsigned char)(1u << ((cluster - 2) % 8));
+	}
+	for (unsigned i = 0; i < 20; i++) {
+		set = directory + 96 + i * 96;
+		bcopy(template, set, sizeof(template));
+		set[33] = contiguous ? 3 : 1;
+		put64(set + 40, clusters * 512);
+		put32(set + 52, first);
+		put64(set + 56, clusters * 512);
+		snprintf(name, sizeof(name), "F%03u.bin", i);
+		put_name(set, name);
+		fix_set_at(set);
+	}
+	for (unsigned i = 0; i < sizeof(roots) / sizeof(roots[0]); i++)
+		bcopy(directory + i * 512, f->image + cluster_offset(roots[i]), 512);
+}
+
+static void
+test_listing_many_files_naming_one_chain_stops_at_second_claim(void)
+{
+	const unsigned chain_clusters = 64;
+	exfat_fixture_t f;
+	const fsimg_entry_t *entry;
+	fsimg_error_t error = { 0 };
+	fsimg_status_t status;
+	uint64_t before, work, bound;
+	unsigned delivered = 0;
+
+	fixture_new(&f);
+	make_shared_listing_files(&f, 300, chain_clusters, 2, false);
+	CHECK(fsimg_reader_open(f.ctx, f.io, NULL, &f.reader, NULL) == FSIMG_OK);
+	before = f.reader->session.progress.work;
+	do {
+		status = fsimg_reader_next(f.reader, &entry, &error);
+		if (status == FSIMG_OK)
+			delivered++;
+	} while (status == FSIMG_OK);
+	work = f.reader->session.progress.work;
+	/* Listing reads the four root clusters and their 64 slots, walks
+	 * the 64-cluster chain twice (one successful claim, one failing),
+	 * and checks bitmap and claim bytes for those fragments. Sorting
+	 * 20 names adds fixed work: about 1400 units. Listing all 20 files
+	 * costs about 5800, so the bound sits near the middle.
+	 */
+	bound = 3000;
+	work -= before;
+	check_listing_claim("fragmented shared listing", status, &error,
+	    "exFAT cluster 300 is claimed by more than one owner");
+	if (work >= bound)
+		fprintf(stderr, "fragmented shared listing: expected work < %" PRIu64
+		    ", actual %" PRIu64 "\n", bound, work);
+	CHECK(work < bound);
+	if (delivered != 1)
+		fprintf(stderr, "fragmented shared listing: expected 1 entry, actual %u\n",
+		    delivered);
+	CHECK(delivered == 1);
+	fixture_free(&f);
+}
+
+static void
+test_listing_many_contiguous_files_naming_one_range_stops_at_second_claim(void)
+{
+	exfat_fixture_t f;
+	const fsimg_entry_t *entry;
+	fsimg_error_t error = { 0 };
+	fsimg_status_t status;
+	unsigned delivered = 0;
+
+	fixture_new(&f);
+	make_shared_listing_files(&f, 300, 256, 1, true);
+	CHECK(fsimg_reader_open(f.ctx, f.io, NULL, &f.reader, NULL) == FSIMG_OK);
+	do {
+		status = fsimg_reader_next(f.reader, &entry, &error);
+		if (status == FSIMG_OK)
+			delivered++;
+	} while (status == FSIMG_OK);
+	check_listing_claim("contiguous shared listing", status, &error,
+	    "exFAT clusters 300-555 are claimed by more than one owner");
+	/* Bitmap checks charge bytes, so entry delivery is the direct oracle
+	 * for stopping at the second contiguous claim.
+	 */
+	if (delivered != 1)
+		fprintf(stderr, "contiguous shared listing: expected 1 entry, actual %u\n",
+		    delivered);
+	CHECK(delivered == 1);
+	fixture_free(&f);
+}
+
+static void
+test_listing_benign_allocations_naming_one_chain_stop_at_second_claim(void)
+{
+	exfat_fixture_t f;
+	const fsimg_entry_t *entry;
+	fsimg_error_t error = { 0 };
+	fsimg_status_t status;
+	unsigned char *set, *vendor, *fat, *bitmap;
+
+	fixture_new(&f);
+	fat = f.image + 24 * 512;
+	bitmap = f.image + cluster_offset(2);
+	put32(fat + 300 * 4, 302);
+	put32(fat + 302 * 4, UINT32_MAX);
+	for (unsigned cluster = 300; cluster <= 302; cluster += 2)
+		bitmap[(cluster - 2) / 8] |=
+		    (unsigned char)(1u << ((cluster - 2) % 8));
+	set = file_set(&f);
+	set[1] = 4; /* Stream, name, and two Vendor Allocation secondaries. */
+	for (unsigned i = 0; i < 2; i++) {
+		vendor = set + 96 + i * 32;
+		vendor[0] = 0xe1;
+		vendor[1] = 1; /* AllocationPossible, with NoFatChain clear. */
+		put32(vendor + 20, 300);
+		put64(vendor + 24, 2 * 512);
+	}
+	fix_set(&f);
+
+	CHECK(fsimg_reader_open(f.ctx, f.io, NULL, &f.reader, NULL) == FSIMG_OK);
+	status = fsimg_reader_next(f.reader, &entry, &error);
+	check_listing_claim("benign shared listing", status, &error,
+	    "exFAT cluster 300 is claimed by more than one owner");
+	fixture_free(&f);
+}
+
+static void
+test_listing_file_sharing_a_directory_chain_fails_at_second_claim(void)
+{
+	exfat_fixture_t f;
+	fsimg_error_t error = {0};
+	const fsimg_entry_t *entry;
+	fsimg_status_t status;
+	unsigned char *set;
+
+	fixture_new(&f);
+	/* The root's one-cluster chain is claimed before Data.bin is exposed. */
+	set = file_set(&f);
+	put32(set + 52, ROOT_CLUSTER);
+	put64(set + 40, 512);
+	put64(set + 56, 512);
+	fix_set(&f);
+	CHECK(fsimg_reader_open(f.ctx, f.io, NULL, &f.reader, NULL) == FSIMG_OK);
+	status = fsimg_reader_next(f.reader, &entry, &error);
+	check_listing_claim("file sharing root chain", status, &error,
+	    "exFAT cluster 259 is claimed by more than one owner");
+	fixture_free(&f);
+}
+
+static void
+test_salvage_listing_keeps_files_sharing_one_chain(void)
+{
+	exfat_fixture_t f;
+	const fsimg_entry_t *entry;
+	unsigned char *second;
+
+	fixture_new(&f);
+	second = file_set(&f) + 96;
+	bcopy(file_set(&f), second, 96);
+	put_name(second, "Twin.bin");
+	fix_set_at(second);
+	CHECK(fsimg_reader_open(f.ctx, f.io, NULL, &f.reader, NULL) == FSIMG_OK);
+	/* Internal salvage tests enable the walk policy after opening. */
+	f.reader->salvage.enabled = true;
+	CHECK(fsimg_reader_next(f.reader, &entry, NULL) == FSIMG_OK);
+	CHECK(strcmp(entry->path, "/Data.bin") == 0);
+	CHECK(fsimg_reader_next(f.reader, &entry, NULL) == FSIMG_OK);
+	CHECK(strcmp(entry->path, "/Twin.bin") == 0);
+	CHECK(fsimg_reader_next(f.reader, &entry, NULL) == FSIMG_DONE);
 	fixture_free(&f);
 }
 
@@ -1668,6 +1916,8 @@ test_cross_linked_files_name_shared_clusters(void)
 	exfat_fixture_t f;
 	fsimg_verify_report_t report;
 	fsimg_error_t error;
+	const fsimg_entry_t *entry;
+	fsimg_status_t status;
 	unsigned char *fat, *bitmap, *set, *second;
 	char expected[128];
 
@@ -1705,6 +1955,14 @@ test_cross_linked_files_name_shared_clusters(void)
 		    expected, error.message);
 	CHECK(strcmp(error.message, expected) == 0);
 	CHECK(!report.complete);
+	fsimg_reader_free(f.reader);
+	f.reader = NULL;
+	bzero(&error, sizeof(error));
+	CHECK(fsimg_reader_open(f.ctx, f.io, NULL, &f.reader, NULL) == FSIMG_OK);
+	do {
+		status = fsimg_reader_next(f.reader, &entry, &error);
+	} while (status == FSIMG_OK);
+	check_listing_claim("cross-linked listing", status, &error, expected);
 	fixture_free(&f);
 }
 
@@ -2559,34 +2817,27 @@ test_truncated_file_work_bound(void)
 	check_truncated_chain_resource(false, true);
 }
 
-/* Data.bin jumps past EOF and back to stored data. Good.bin is independent.
- * ValidDataLength equals DataLength so missing content cannot become zeros.
- */
-/* All streams share a stored prefix; listing does not claim exclusive
- * ownership. Bitmap work must follow stored clusters, not declared length.
+/* Each stream declares almost 200 MiB but only its first cluster is stored.
+ * Bitmap work follows stored clusters, not declared length. One stream lists
+ * successfully; multiple streams sharing that cluster stop at the second claim.
  */
 static void
-test_truncated_contiguous_work_bound(void)
+make_truncated_contiguous_files(exfat_fixture_t *f, unsigned files)
 {
-	const unsigned files = 128, root_clusters = 26;
+	const unsigned root_clusters = 26;
 	const uint64_t work_limit = 500000;
-	exfat_fixture_t f;
 	fsimg_options_t options;
-	uint64_t work;
 	fsimg_error_t error = {0};
-	const fsimg_entry_t *entry;
-	fsimg_status_t status;
 	unsigned char set[96], *root, *fat;
 	uint32_t heap, clusters, first, root_cluster;
-	unsigned entries = 0;
 
-	truncated_resource_fixture(&f, false);
-	heap = fsimg_load_le32(f.image + 88);
-	clusters = fsimg_load_le32(f.image + 92);
-	root_cluster = fsimg_load_le32(f.image + 96);
+	truncated_resource_fixture(f, false);
+	heap = fsimg_load_le32(f->image + 88);
+	clusters = fsimg_load_le32(f->image + 92);
+	root_cluster = fsimg_load_le32(f->image + 96);
 	first = root_cluster + root_clusters;
-	root = f.image + (heap + root_cluster - 2) * 512;
-	fat = f.image + 24 * 512;
+	root = f->image + (heap + root_cluster - 2) * 512;
+	fat = f->image + 24 * 512;
 	bcopy(root + 64, set, sizeof(set));
 	bzero(root + 64, root_clusters * 512 - 64);
 	for (unsigned c = root_cluster; c < first; c++)
@@ -2604,24 +2855,78 @@ test_truncated_contiguous_work_bound(void)
 		put64(raw + 56, (uint64_t)(clusters + 2 - first) * 512);
 		fix_set_at(raw);
 	}
-	fsimg_io_free(f.io);
-	f.io = NULL;
-	fsimg_ctx_free(f.ctx);
+	fsimg_io_free(f->io);
+	f->io = NULL;
+	fsimg_ctx_free(f->ctx);
 	fsimg_options_init(&options);
-	options.scratch_directory_fd = f.scratch;
+	options.scratch_directory_fd = f->scratch;
 	options.max_work = work_limit;
-	CHECK(fsimg_ctx_new(&options, &f.ctx, NULL) == FSIMG_OK);
-	truncated_view(&f, (uint64_t)(heap + first - 1) * 512);
-	CHECK(fsimg_reader_open(f.ctx, f.io, NULL, &f.reader, &error) == FSIMG_OK);
+	CHECK(fsimg_ctx_new(&options, &f->ctx, NULL) == FSIMG_OK);
+	truncated_view(f, (uint64_t)(heap + first - 1) * 512);
+	CHECK(fsimg_reader_open(f->ctx, f->io, NULL, &f->reader, &error) == FSIMG_OK);
+}
+
+static void
+test_truncated_contiguous_work_bound(void)
+{
+	exfat_fixture_t f;
+	fsimg_error_t error = {0};
+	const fsimg_entry_t *entry;
+	fsimg_status_t status;
+	uint64_t before, work;
+	char expected[128];
+	unsigned entries = 0;
+
+	make_truncated_contiguous_files(&f, 128);
+	before = f.reader->session.progress.work;
 	while ((status = fsimg_reader_next(f.reader, &entry, &error)) == FSIMG_OK)
 		entries++;
-	work = f.reader->session.progress.work;
+	work = f.reader->session.progress.work - before;
+	snprintf(expected, sizeof(expected),
+	    "exFAT cluster %" PRIu32 " is claimed by more than one owner",
+	    fsimg_load_le32(f.image + 96) + 26);
+	check_listing_claim("truncated contiguous listing", status, &error,
+	    expected);
+	CHECK(entries == 1);
+	/* Reading the 26 root clusters and the two stored-cluster claims costs
+	 * about 4300 units; two declared-heap scans would cost about 98000.
+	 */
+	if (work >= 10000)
+		fprintf(stderr, "truncated contiguous listing: expected work < "
+		    "10000, actual %" PRIu64 "\n", work);
+	CHECK(work < 10000);
+	fixture_free(&f);
+}
+
+static void
+test_truncated_single_contiguous_work_bound(void)
+{
+	const uint64_t work_bound = 3000;
+	exfat_fixture_t f;
+	fsimg_error_t error = {0};
+	const fsimg_entry_t *entry;
+	fsimg_status_t status;
+	uint64_t before, work;
+	unsigned entries = 0;
+
+	make_truncated_contiguous_files(&f, 1);
+	before = f.reader->session.progress.work;
+	while ((status = fsimg_reader_next(f.reader, &entry, &error)) == FSIMG_OK)
+		entries++;
+	work = f.reader->session.progress.work - before;
 	if (status != FSIMG_DONE)
-		fprintf(stderr, "contiguous listing: %s; work=%" PRIu64 "\n",
-		    error.message, work);
+		fprintf(stderr, "single truncated contiguous listing: %s\n",
+		    error.message);
 	CHECK(status == FSIMG_DONE);
-	CHECK(entries == files);
-	CHECK(work <= work_limit);
+	CHECK(entries == 1);
+	/* Only one stored file cluster needs bitmap and claim checks. A scan
+	 * of the declared heap instead costs about 393214 / 8 = 49152 units.
+	 */
+	if (work >= work_bound)
+		fprintf(stderr, "single truncated contiguous listing: "
+		    "expected work < %" PRIu64 ", actual %" PRIu64 "\n",
+		    work_bound, work);
+	CHECK(work < work_bound);
 	fixture_free(&f);
 }
 
@@ -3605,6 +3910,7 @@ main(int argc, char **argv)
 	}
 	CHECK(argc == 1);
 	test_truncated_contiguous_work_bound();
+	test_truncated_single_contiguous_work_bound();
 	test_truncated_contiguous_file_read();
 	test_truncated_contiguous_file_seek();
 	test_truncated_contiguous_file_absent();
@@ -3667,6 +3973,11 @@ main(int argc, char **argv)
 	test_verify_payload_failures();
 	test_trailing_duplicate_claim();
 	test_cross_linked_files_name_shared_clusters();
+	test_listing_file_sharing_a_directory_chain_fails_at_second_claim();
+	test_salvage_listing_keeps_files_sharing_one_chain();
+	test_listing_many_files_naming_one_chain_stops_at_second_claim();
+	test_listing_many_contiguous_files_naming_one_range_stops_at_second_claim();
+	test_listing_benign_allocations_naming_one_chain_stop_at_second_claim();
 	test_content_guard("changed");
 	test_content_guard("changed-range");
 	test_content_guard("cancel");
