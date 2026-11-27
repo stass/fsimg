@@ -37,6 +37,14 @@
  * check, never fall through to a raw-disk read.
  */
 
+/*
+ * Keep test cases out of line: inlining their dmg_spec_t locals into main
+ * combines their stack frames under AddressSanitizer's use-after-scope
+ * instrumentation and can exceed the default 8 MiB stack.
+ * Every test_* case called by main must carry TEST_NOINLINE.
+ */
+#define TEST_NOINLINE __attribute__((noinline))
+
 #define KIB		UINT64_C(1024)
 #define MIB		(UINT64_C(1024) * 1024)
 #define SECTOR		512u
@@ -965,7 +973,7 @@ expect_payload_fails(memory_file_t file, bool read_fails, const char *message,
 }
 
 /* The oracle's CRC is the standard one: its check value proves it. */
-static void
+static TEST_NOINLINE void
 test_crc_oracle(void)
 {
 	CHECK(crc32_update(0, (const unsigned char *)"123456789", 9) ==
@@ -974,7 +982,7 @@ test_crc_oracle(void)
 	    (const unsigned char *)"56789", 5) == 0xcbf43926u);
 }
 
-static void
+static TEST_NOINLINE void
 test_registered_layer_names_fit_error_layer(void)
 {
 	fsimg_error_t error;
@@ -987,7 +995,7 @@ test_registered_layer_names_fit_error_layer(void)
 	}
 }
 
-static void
+static TEST_NOINLINE void
 test_dmg_content_failure_preserves_layer_and_entry_path(void)
 {
 	unsigned char *disk = calloc(2048, SECTOR), *root;
@@ -1079,7 +1087,7 @@ test_dmg_content_failure_preserves_layer_and_entry_path(void)
  * byte, and verifies structurally and with read-through. A forced dmg slot
  * opens it the same way.
  */
-static void
+static TEST_NOINLINE void
 test_dmg_read(void)
 {
 	unsigned char *disk = disk_new(MIB);
@@ -1133,7 +1141,7 @@ test_dmg_read(void)
 /* Older hdiutil writes a legacy resource fork between the plist and koly,
  * which the reader skips.
  */
-static void
+static TEST_NOINLINE void
 test_dmg_legacy_resource_fork(void)
 {
 	unsigned char *disk = disk_new(MIB);
@@ -1176,7 +1184,7 @@ test_dmg_legacy_resource_fork(void)
 /* The plist and resource fork lie before the trailer, and the fork overlaps
  * neither the data fork nor the plist.
  */
-static void
+static TEST_NOINLINE void
 test_dmg_resource_fork_failures(void)
 {
 	unsigned char *disk = disk_new(MIB);
@@ -1268,7 +1276,7 @@ test_dmg_resource_fork_failures(void)
 }
 
 /* Signature bytes between the plist and koly do not change the disk. */
-static void
+static TEST_NOINLINE void
 test_dmg_code_signature_read(void)
 {
 	unsigned char *disk = disk_new(MIB);
@@ -1300,7 +1308,7 @@ test_dmg_code_signature_read(void)
 /* A signature ending at koly claims the image even when its range is
  * corrupt. A resource-fork tie must also preserve overlap validation.
  */
-static void
+static TEST_NOINLINE void
 test_dmg_code_signature_overlap(void)
 {
 	unsigned char *disk = disk_new(MIB);
@@ -1338,7 +1346,7 @@ test_dmg_code_signature_overlap(void)
 /* A gap after the plist requires a nonempty signature ending at koly.
  * An absent signature's offset has no bearing on container identity.
  */
-static void
+static TEST_NOINLINE void
 test_dmg_code_signature_requires_trailer_tie(void)
 {
 	unsigned char *disk = disk_new(MIB);
@@ -1385,7 +1393,7 @@ test_dmg_code_signature_requires_trailer_tie(void)
 /* Older hdiutil ends a table with a zero-sector Ignore run before the
  * terminator, which covers nothing.
  */
-static void
+static TEST_NOINLINE void
 test_dmg_empty_ignore_run(void)
 {
 	unsigned char *disk = disk_new(MIB);
@@ -1437,7 +1445,7 @@ test_dmg_empty_ignore_run(void)
 }
 
 /* An empty zero-fill run covers nothing at the start, middle or end. */
-static void
+static TEST_NOINLINE void
 test_dmg_empty_zero_run(void)
 {
 	unsigned char *disk = disk_new(MIB);
@@ -1478,7 +1486,7 @@ test_dmg_empty_zero_run(void)
 }
 
 /* Only empty zero-fill and Ignore runs may cover zero sectors. */
-static void
+static TEST_NOINLINE void
 test_dmg_empty_run_failures(void)
 {
 	unsigned char *disk = disk_new(MIB);
@@ -1514,7 +1522,7 @@ test_dmg_empty_run_failures(void)
  * listed in any order, and a table of free space alone, whose checksum is
  * the empty CRC.
  */
-static void
+static TEST_NOINLINE void
 test_dmg_table_shapes(void)
 {
 	unsigned char *disk = disk_new(MIB);
@@ -1544,7 +1552,7 @@ test_dmg_table_shapes(void)
 }
 
 /* Each seeded table, run or trailer fault fails the open with its check. */
-static void
+static TEST_NOINLINE void
 test_dmg_seeded_failures(void)
 {
 	unsigned char *disk = disk_new(MIB), *large;
@@ -1645,7 +1653,7 @@ test_dmg_seeded_failures(void)
  * key longer than 4 KiB is beyond the subset, and an entity XML does not
  * predefine is malformed.
  */
-static void
+static TEST_NOINLINE void
 test_dmg_plist_limits(void)
 {
 	unsigned char *disk = disk_new(MIB);
@@ -1739,7 +1747,7 @@ test_dmg_plist_limits(void)
  * a table checksum, which only decoded bytes can confirm, under
  * read-through alone.
  */
-static void
+static TEST_NOINLINE void
 test_dmg_checksums(void)
 {
 	unsigned char *disk = disk_new(MIB);
@@ -1793,7 +1801,7 @@ verify_read_bytes(fixture_t *f)
  * chunk into its CRC32 arithmetically: the bytes it reads follow the
  * stored data, not the 64 MiB of declared zeros.
  */
-static void
+static TEST_NOINLINE void
 test_verify_declared_zeros(void)
 {
 	const uint64_t zeros = 64 * MIB;
@@ -1836,7 +1844,7 @@ test_verify_declared_zeros(void)
  * file's length draws no claim and opens as a bare disk; forcing dmg on it
  * fails as unrecognized.
  */
-static void
+static TEST_NOINLINE void
 test_stray_trailer(void)
 {
 	unsigned char *disk = disk_new(MIB);
@@ -1871,7 +1879,7 @@ test_stray_trailer(void)
  * A fixed VHD is its disk and a footer; the footer's checks and the claim
  * tied to the file length.
  */
-static void
+static TEST_NOINLINE void
 test_vhd(void)
 {
 	unsigned char *disk = disk_new(MIB), footer[512];
@@ -1967,7 +1975,7 @@ simg_sample(unsigned char *disk)
 }
 
 /* RAW, FILL, DONT_CARE and CRC32 chunks expand to the disk. */
-static void
+static TEST_NOINLINE void
 test_simg(void)
 {
 	unsigned char *disk = disk_new(64 * 4096);
@@ -1998,7 +2006,7 @@ test_simg(void)
 /* A raw chunk preserves the bytes a failing backing read confirms,
  * including bytes produced by an earlier zero chunk in the same request.
  */
-static void
+static TEST_NOINLINE void
 test_raw_chunk_partial_error(void)
 {
 	static const size_t prefixes[] = { 0, 31 };
@@ -2041,7 +2049,7 @@ test_raw_chunk_partial_error(void)
 	free(file.bytes);
 }
 
-static void
+static TEST_NOINLINE void
 test_simg_seeded_failures(void)
 {
 	unsigned char *disk = disk_new(64 * 4096);
@@ -2123,7 +2131,7 @@ five_chunk_dmg(uint64_t chunk_bytes, unsigned char **disk_out)
  * cached before the count starts. Rereading any of the last four chunks
  * reads nothing more.
  */
-static void
+static TEST_NOINLINE void
 test_cache_sequential(void)
 {
 	unsigned char *disk = disk_new(MIB), piece[4096];
@@ -2171,7 +2179,7 @@ test_cache_sequential(void)
  * cached, and alternating across all five decodes on every read until the
  * work limit stops it, the decoded bytes counted as work.
  */
-static void
+static TEST_NOINLINE void
 test_cache_alternation(void)
 {
 	unsigned char *disk, byte;
@@ -2215,7 +2223,7 @@ test_cache_alternation(void)
  * A terabyte of zero record after the five chunks costs the image nothing,
  * so it must not raise the bound.
  */
-static void
+static TEST_NOINLINE void
 test_cache_decode_bound(void)
 {
 	uint64_t chunk = 256 * KIB, bound = 64 * 5 * chunk + 1024 * MIB;
@@ -2282,7 +2290,7 @@ test_cache_decode_bound(void)
 /* A memory budget that cannot hold four maximum chunks fails the open,
  * naming the chunk cache.
  */
-static void
+static TEST_NOINLINE void
 test_cache_memory(void)
 {
 	unsigned char *disk;
@@ -2306,7 +2314,7 @@ test_cache_memory(void)
  * sealing fails as changed in scratch instead of inflating past the slot:
  * the zlib stream here decodes to 16 MiB, the slot holds 1 MiB.
  */
-static void
+static TEST_NOINLINE void
 test_tampered_record(void)
 {
 	unsigned char *zeros = disk_new(16 * MIB), *stream, grown[8], byte;
@@ -2462,7 +2470,7 @@ fault_sweep(memory_file_t file)
 }
 
 /* The fault sweeps over a DMG with every run kind and a sparse image. */
-static void
+static TEST_NOINLINE void
 test_fault_sweeps(void)
 {
 	unsigned char *disk = disk_new(MIB), *sparse = disk_new(64 * 4096);
@@ -2577,7 +2585,7 @@ compose_disk(fixture_t *f, const char *name, unsigned char **out,
  * compressed counterpart fails the compose as corrupt, naming the layer,
  * which proves the decode ran.
  */
-static void
+static TEST_NOINLINE void
 test_container_zero_runs(void)
 {
 	memory_file_t files[2];
@@ -2630,7 +2638,7 @@ test_container_zero_runs(void)
  * fails the open or the compose with the store's error and publishes
  * nothing.
  */
-static void
+static TEST_NOINLINE void
 test_container_index_faults(void)
 {
 	memory_file_t file;
@@ -2688,7 +2696,7 @@ test_container_index_faults(void)
  * the same compose with hole knowledge ignored reads every chunk it
  * reaches. A 64 MiB disk of the same kind composes within the limit.
  */
-static void
+static TEST_NOINLINE void
 test_vast_declared_zeros(void)
 {
 	const uint64_t sectors = UINT64_C(1) << 41;
@@ -2754,7 +2762,7 @@ test_vast_declared_zeros(void)
  * less than with hole knowledge ignored. Each record read is a charged
  * unit of work in the index store, which bounds the walk.
  */
-static void
+static TEST_NOINLINE void
 test_many_zero_records(void)
 {
 	static dmg_spec_t spec = { .sectors = 2100, .tables = 1 };
@@ -2822,7 +2830,7 @@ tail_dmg(uint32_t tail, unsigned char **disk)
  * fails with the exact-read premature-end error, FSIMG_EIO, and nothing
  * is published.
  */
-static void
+static TEST_NOINLINE void
 test_truncated_container(void)
 {
 	memory_file_t files[2];
@@ -2966,7 +2974,7 @@ expect_assumed_container(memory_file_t *intact, memory_file_t *damaged,
 	fixture_free(&f);
 }
 
-static void
+static TEST_NOINLINE void
 test_assumed_vhd_cookie(void)
 {
 	unsigned char *disk = disk_new(64 * KIB);
@@ -2987,7 +2995,7 @@ test_assumed_vhd_cookie(void)
 /* An intact open waives nothing. Verification must reject an identity
  * check that fails after the live backing buffer changes.
  */
-static void
+static TEST_NOINLINE void
 test_assumed_vhd_cookie_changed_after_open(void)
 {
 	unsigned char *disk = disk_new(64 * KIB);
@@ -3023,7 +3031,7 @@ test_assumed_vhd_cookie_changed_after_open(void)
 	free(disk);
 }
 
-static void
+static TEST_NOINLINE void
 test_assumed_vhd_size_tie(void)
 {
 	unsigned char *disk = disk_new(64 * KIB);
@@ -3040,7 +3048,7 @@ test_assumed_vhd_size_tie(void)
 	free(disk);
 }
 
-static void
+static TEST_NOINLINE void
 test_assumed_simg_magic(void)
 {
 	unsigned char *disk = disk_new(64 * 4096);
@@ -3056,7 +3064,7 @@ test_assumed_simg_magic(void)
 	free(disk);
 }
 
-static void
+static TEST_NOINLINE void
 test_assumed_dmg_signature(void)
 {
 	unsigned char *disk = disk_new(MIB);
@@ -3074,7 +3082,7 @@ test_assumed_dmg_signature(void)
 	free(disk);
 }
 
-static void
+static TEST_NOINLINE void
 test_assumed_dmg_trailer_tie(void)
 {
 	unsigned char *disk = disk_new(MIB);
@@ -3113,7 +3121,7 @@ expect_assumed_container_refused(memory_file_t *file, const char *layer)
 	fixture_free(&f);
 }
 
-static void
+static TEST_NOINLINE void
 test_assumed_containers_still_validate(void)
 {
 	unsigned char *disk = disk_new(64 * KIB);
@@ -3202,7 +3210,7 @@ bz_dmg(const uint8_t *disk, uint64_t sectors, const uint8_t *code, size_t n)
 /* A lower-layer read error keeps its operation. Bounded I/O reports the
  * failed logical read position; here it is also the encoded run's offset.
  */
-static void
+static TEST_NOINLINE void
 test_dmg_bzip2_lower_read_error(void)
 {
 	uint8_t *disk = disk_new(129 * SECTOR);
@@ -3246,7 +3254,7 @@ bz_dmg_after_prefix(const uint8_t *disk)
 	return (spec);
 }
 
-static void
+static TEST_NOINLINE void
 test_dmg_bzip2_allocation_failures(void)
 {
 	uint8_t *disk = disk_new(129 * SECTOR);
@@ -3294,7 +3302,7 @@ test_dmg_bzip2_allocation_failures(void)
 	free(disk);
 }
 
-static void
+static TEST_NOINLINE void
 test_dmg_bzip2_failed_decode_retry(void)
 {
 	uint8_t *disk = disk_new(129 * SECTOR);
@@ -3344,7 +3352,7 @@ test_dmg_bzip2_failed_decode_retry(void)
 	free(disk);
 }
 
-static void
+static TEST_NOINLINE void
 test_dmg_bzip2_failed_decode_evicts_lru(void)
 {
 	uint8_t *disk = disk_new(133 * SECTOR);
@@ -3401,7 +3409,7 @@ test_dmg_bzip2_failed_decode_evicts_lru(void)
 	free(disk);
 }
 
-static void
+static TEST_NOINLINE void
 test_dmg_bzip2_read(void)
 {
 	uint8_t disk[SECTOR];
@@ -3436,7 +3444,7 @@ test_dmg_bzip2_read(void)
 	CHECK(!"missing sector vector");
 }
 
-static void
+static TEST_NOINLINE void
 test_dmg_bzip2_decoded_lengths(void)
 {
 	uint8_t *disk = disk_new(129 * SECTOR);
@@ -3460,7 +3468,7 @@ test_dmg_bzip2_decoded_lengths(void)
 	free(disk);
 }
 
-static void
+static TEST_NOINLINE void
 test_dmg_bzip2_encoded_lengths(void)
 {
 	uint8_t disk[SECTOR], oversized[4737];
@@ -3476,7 +3484,7 @@ test_dmg_bzip2_encoded_lengths(void)
 	    "DMG bzip2 run length is outside its bound");
 }
 
-static void
+static TEST_NOINLINE void
 test_dmg_bzip2_decoded_limit(void)
 {
 	uint8_t *disk = disk_new(16 * MIB + SECTOR);

@@ -49,6 +49,7 @@ class CliTest < Minitest::Test
 
     # The coordinator can run -V, but neither report relay can spawn.
     _output, errors, status = Open3.capture3(
+      leak_detection_disabled_environment,
       [@executable.to_s, @executable.to_s], "-V",
       chdir: @root.to_s, rlimit_nproc: 1
     )
@@ -73,6 +74,7 @@ class CliTest < Minitest::Test
 
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
       pid = Process.spawn(
+        leak_detection_disabled_environment,
         [@executable.to_s, @executable.to_s], "-V",
         chdir: @root.to_s, rlimit_nproc: 1,
         in: File::NULL, out: File::NULL, err: writer
@@ -97,5 +99,14 @@ class CliTest < Minitest::Test
       reader.read
       reader.close
     end
+  end
+
+  private
+
+  # LeakSanitizer's exit-time tracer is a thread that RLIMIT_NPROC=1 forbids.
+  def leak_detection_disabled_environment
+    %w[ASAN_OPTIONS LSAN_OPTIONS].to_h { |name|
+      [name, [ENV.fetch(name, ""), "detect_leaks=0"].reject(&:empty?).join(":")]
+    }
   end
 end

@@ -774,7 +774,6 @@ block_failed(const fsimg_codec_memory_t *memory, size_t result,
 	case ZSTD_error_memory_allocation:
 		return (block_memory_failed(memory, error));
 	case ZSTD_error_parameter_unsupported:
-	case ZSTD_error_parameter_combination_unsupported:
 	case ZSTD_error_parameter_outOfBound:
 	case ZSTD_error_stage_wrong:
 		snprintf(message, sizeof(message),

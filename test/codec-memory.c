@@ -44,6 +44,7 @@ static void payload_fill(unsigned char *, size_t);
 static size_t compress_payload(fsimg_ctx_t *, const unsigned char *, size_t,
     unsigned char *, size_t);
 static int deflate_start(z_stream *);
+static void end_unstarted_deflate(z_stream *);
 static int inflate_start(z_stream *);
 static void test_init_clears_stale_failure(void);
 static void test_zero_byte_requests_are_distinct_and_charged(void);
@@ -166,6 +167,20 @@ static int
 inflate_start(z_stream *stream)
 {
 	return (inflateInit(stream));
+}
+
+static void
+end_unstarted_deflate(z_stream *stream)
+{
+	int result;
+
+	result = deflateEnd(stream);
+#if ZLIB_VERNUM < 0x12c0
+	/* zlib before 1.2.12 reports Z_DATA_ERROR for an unstarted raw stream. */
+	CHECK(result == Z_OK || result == Z_DATA_ERROR);
+#else
+	CHECK(result == Z_OK);
+#endif
 }
 
 static void
@@ -471,7 +486,10 @@ test_init_ordinals(bool deflating)
 	CHECK(attempt > 1);
 	CHECK(memory.error.status == FSIMG_OK);
 	CHECK(memory_charged(ctx) > baseline);
-	CHECK((deflating ? deflateEnd(&stream) : inflateEnd(&stream)) == Z_OK);
+	if (deflating)
+		end_unstarted_deflate(&stream);
+	else
+		CHECK(inflateEnd(&stream) == Z_OK);
 	CHECK(memory_charged(ctx) == baseline);
 	fsimg_ctx_free(ctx);
 }
@@ -628,7 +646,7 @@ test_fresh_bind_after_failure(void)
 	fsimg_zlib_memory_bind(&memory, ctx, &stream);
 	CHECK(memory.error.status == FSIMG_OK);
 	CHECK(deflate_start(&stream) == Z_OK);
-	CHECK(deflateEnd(&stream) == Z_OK);
+	end_unstarted_deflate(&stream);
 	CHECK(memory.error.status == FSIMG_OK);
 	CHECK(memory_charged(ctx) == baseline);
 	fsimg_ctx_free(ctx);
@@ -659,9 +677,9 @@ test_shared_context(void)
 	fsimg_zlib_memory_bind(&second_memory, ctx, &second);
 	CHECK(deflate_start(&second) == Z_OK);
 	CHECK(memory_charged(ctx) == baseline + 2 * one_stream);
-	CHECK(deflateEnd(&second) == Z_OK);
+	end_unstarted_deflate(&second);
 	CHECK(memory_charged(ctx) == baseline + one_stream);
-	CHECK(deflateEnd(&first) == Z_OK);
+	end_unstarted_deflate(&first);
 	CHECK(memory_charged(ctx) == baseline);
 
 	filler = reserve_all_but(ctx, one_stream + one_stream / 2);
@@ -678,7 +696,7 @@ test_shared_context(void)
 	CHECK(error.observed > BUDGET_BYTES);
 	CHECK(first_memory.error.status == FSIMG_OK);
 	CHECK(memory_charged(ctx) == baseline + one_stream);
-	CHECK(deflateEnd(&first) == Z_OK);
+	end_unstarted_deflate(&first);
 	CHECK(memory_charged(ctx) == baseline);
 	fsimg_dealloc(filler);
 	fsimg_ctx_free(ctx);

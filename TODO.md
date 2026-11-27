@@ -556,27 +556,17 @@ Worth doing first if cheap (not blocking):
 
 ## Bugs by subsystem
 
-* [High] **The zstd layer does not build against libzstd 1.4**
-  (`lib/layers/zstd.c` `block_failed`, `configure.ac` zstd probe):
-  `block_failed` names `ZSTD_error_parameter_combination_unsupported`,
-  which libzstd 1.4.8 (Ubuntu 22.04) lacks, while the configure probe
-  accepts that library, so the default `./configure && make` fails there.
-  Either name the code only where the library defines it, or make the
-  probe require it so such a host builds without zstd.
-* [High] **The relay spawn-failure CLI tests fail under LeakSanitizer**
-  (`test/cli/report_failure_test.rb`, `build-aux/sanitize.sh`): both
-  `RLIMIT_NPROC=1` cases run a `detect_leaks=1` binary in `check-asan` and
-  `check-lsan` on Linux, where LeakSanitizer cannot start its exit-time
-  tracer under the limit, so the command exits 23, and with a full stderr
-  pipe it blocks writing that diagnostic past the 8 s bound. Seen with
-  clang 14 and 18 on glibc 2.36 and 2.39. Disable leak detection for the
-  spawned command, or skip the cases in a leak-checking build.
-* [Medium] **test-containers overflows the stack under clang 14
-  AddressSanitizer** (`test/containers.c` `main`): with the static cases
-  inlined, `main`'s instrumented frame passes the 8 MiB default stack
-  (seen with clang 14 on Debian 12). Keep the cases out of line
-  (`noinline`) or move their large buffers to the heap.
-
+* [High] **liblzma before 5.2.9 crashes when an encoder allocation fails**
+  (`configure.ac` xz probe, `lib/layers/xz.c` `encoder_open`): on Ubuntu
+  22.04 (liblzma 5.2.5) `test-compression` and `test-layer-contracts`
+  segfault in `fsimg_dealloc`, called from liblzma's `lzma_end` cleanup
+  inside `lzma_easy_encoder` with a pointer it never allocated, once an
+  injected allocation failure hits it. xz 5.2.7 fixed that cleanup path
+  and 5.2.9 two similar invalid frees; a budget that runs out during xz
+  output hits the same crash in a real run. The probe accepts any
+  liblzma; requiring `LZMA_VERSION` 5.2.9 or later for xz (so such a host
+  builds without xz) is the likely fix, an owner decision since it raises
+  the supported baseline (`specs/design-compression-libs.md`).
 * [Low] **Directory key scratch lives on the stack** (`lib/read/directory.c`):
   `fsimg_directory_admit`, `fsimg_walk_match` and `prepare_level` hold
   `fsimg_directory_keys_t` and key-record buffers sized by the 4096-byte
