@@ -108,12 +108,15 @@ typedef enum fsimg_capability {
 /* One coordinator-owned ledger spans processing and final reporting; it
  * starts zeroed. Counts describe queued text and confirmed stream bytes, not
  * a sink's durability. stdout_possible also covers the write-to-ack window
- * on failed relays.
+ * on failed relays. stdout_cut records a relay stopped while it held an
+ * unfinished standard-output span, so standard output may end inside a
+ * record; nothing more is written there.
  */
 typedef struct fsimg_output_budget {
 	uint64_t	 text_bytes;
 	uint64_t	 confirmed[2];
 	bool		 stdout_possible;
+	bool		 stdout_cut;
 } fsimg_output_budget_t;
 
 /* Parent descriptors and selection are borrowed for run. No native struct or

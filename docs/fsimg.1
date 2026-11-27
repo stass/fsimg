@@ -2274,6 +2274,13 @@ as codec_version.
 The operation deadline spans processing and successful output.
 Failure reporting has a two-second grace and one further two-second stderr-only
 attempt if stdout is unusable.
+During processing, the deadline or a terminal interrupt, quit or hangup lets
+the record being written finish within a further two-second grace, so stdout
+ends at a record boundary;
+stdout left inside a record, because it failed or stalled, receives nothing
+more, and the failure is reported on stderr.
+When no attempt can report a failure, one fixed line on stderr says the
+report could not be written.
 Neither attempt resumes processing or publication.
 Scratch cleanup removes at most 4096 flat entries, never follows links or
 recurses into worker-created directories, and reports retained objects.

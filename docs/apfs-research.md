@@ -2496,7 +2496,11 @@ In an earlier run of gpt-wide, one of its 5142 `x -O` calls, one per
 nonempty file, delivered the file's four bytes and then exited 1 with no
 diagnostic while the host was also running `apfsck` in Docker. 15300
 repeated calls, 3000 of them under a 96-process CPU load, did not reproduce
-it ([TODO](../TODO.md), the CLI's final report).
+it. The likeliest cause is the final report's output relay outlasting its
+exit grace under load: a relay that confirmed all its output is stopped
+rather than failing the command, and a failure no relay can report leaves a
+fixed line on stderr
+([CLI design](../specs/design-cli.md#output-diagnostics-and-exit-status)).
 
 The independent checkers run on the same outputs: `apfsck` (`b9c4cb4`,
 through `tools/apfs/apfsck-linux.sh` in the `build-aux/linux-check.sh`

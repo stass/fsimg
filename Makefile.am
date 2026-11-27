@@ -686,6 +686,7 @@ EXTRA_DIST = LICENSE README.md NEWS SECURITY.md AGENTS.md CLAUDE.md TODO.md \
 	test/cli/process.rb \
 	test/cli/qnx4_test.rb \
 	test/cli/qnx6_test.rb \
+	test/cli/report_failure_test.rb \
 	test/cli/run.rb \
 	test/cli/sandbox_policy_test.rb \
 	test/cli/tree_at_depth_limit_test.rb \

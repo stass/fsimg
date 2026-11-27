@@ -775,7 +775,17 @@ validation scope, counters, selected limits, metadata-loss, skipped-entry
 and omitted-entry counts and sandbox status. An error emits a bounded error
 record when the
 stream is usable; absence of a successful completion summary means
-incomplete output.
+incomplete output. A terminal's interrupt, quit or hangup and the deadline
+during processing let the record being written finish within the exit
+grace, so the error record
+follows whole records. A stream left inside a record, because its sink
+failed or stalled past the grace, receives nothing more, and the error is
+reported on stderr; nothing is ever appended to a partial record.
+Every final report, success or failure, passes through one path: standard
+output when it is whole, then one bounded stderr-only attempt, and, when no
+relay can report a failed command, one fixed line the coordinator writes to
+stderr itself, a write a timer interrupts after the exit grace. No failure
+exits silently unless a further signal interrupts that line.
 
 Exit status is 0 for complete success, 1 for operational failure and 2 for
 invalid command syntax. Corruption, unsupported required features, partial

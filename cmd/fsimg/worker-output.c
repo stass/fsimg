@@ -136,8 +136,12 @@ fsimg_output_main(void)
 		return (1);
 	if (chdir("/") == -1)
 		return (1);
-	/* Report EPIPE through the status pipe instead of dying before reporting. */
-	if (signal(SIGPIPE, SIG_IGN) == SIG_ERR)
+	/* Report EPIPE through the status pipe instead of dying before reporting.
+	 * A terminal's signals reach the whole process group; the coordinator
+	 * alone decides when the relay stops, so a cancelled record can finish.
+	 */
+	if (signal(SIGPIPE, SIG_IGN) == SIG_ERR || signal(SIGINT, SIG_IGN) == SIG_ERR ||
+	    signal(SIGQUIT, SIG_IGN) == SIG_ERR || signal(SIGHUP, SIG_IGN) == SIG_ERR)
 		return (1);
 	for (;;) {
 		code = read_exact(header, sizeof(header), true);

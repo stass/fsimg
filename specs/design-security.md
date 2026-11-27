@@ -143,10 +143,18 @@ machine. No worker-supplied descriptor or pathname is accepted as new authority.
 The coordinator validates the selected entry before forwarding raw `x -O` bytes to
 a same-executable output relay. That relay receives only its bounded input and
 status channels and the caller's stdout/stderr sinks. It owns potentially blocking sink
-writes; the coordinator supervises and terminates both children on cancellation.
+writes; the coordinator's one direct write is a fixed last-resort line on stderr,
+interrupted by an alarm after the exit grace, when no relay could report a
+failure. The coordinator supervises and terminates both children on
+cancellation; the relay ignores the terminal's group-wide interrupt, quit and
+hangup signals, so only the coordinator stops it.
 Neither child changes borrowed sink flags. Formatted command output and warnings
 use the same relay; warnings are confirmed before parsing is acknowledged.
-Success requires exact confirmed transfer and successful exit of both children.
+Success requires exact confirmed transfer, successful exit of the worker, and
+the relay's final status confirming every byte; a relay that has not exited
+within the exit grace after that status has nothing left to deliver and is
+stopped, while a sanitizer runtime failure it reports by exiting still fails
+the command.
 
 Standard input reaches the worker through the mirror-image input relay, a
 same-executable child holding only the caller's standard input, the write
@@ -182,6 +190,15 @@ are errors. Cancellation and parent death stop new work when the worker's
 periodic poll of its cancellation pipe observes them. An in-flight kernel operation can complete or remain blocked
 according to host behavior. The output relay holds only one bounded record;
 after coordinator death its next status write fails, preventing another record.
+Cancellation and the deadline ask the worker to stop at once, cleanup
+enforcing it, and let the relay
+finish the record it holds within the exit grace, reading no worker input
+meanwhile, so standard output ends where the formatter believes. A relay
+stopped with a standard-output record unfinished, because its sink stalled or
+failed or because it was a final report outlasting its own grace, marks that
+stream cut, and nothing more is written to it. A relay whose coordinator was
+killed while it waits on a stalled sink stays until the sink drains, and its
+next status write then fails.
 
 The lengths a worker reports are checked for consistency with what the
 coordinator knows, and each then bounds the records after it. The partitions

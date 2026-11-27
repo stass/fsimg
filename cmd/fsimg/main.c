@@ -3,6 +3,8 @@
  */
 #include "config.h"
 
+#include <sys/time.h>
+
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -20,6 +22,10 @@ static void catch_signal(int);
 static bool install_signals(void);
 static bool hold_standard_descriptors(void);
 static void output_failure_state(const fsimg_cli_paths_t *, fsimg_error_t *);
+static void last_resort(const char *);
+static fsimg_status_t report_final(const char *, fsimg_cli_options_t *,
+    const fsimg_cli_paths_t *, fsimg_cli_display_t *, fsimg_output_budget_t *,
+    fsimg_status_t, fsimg_error_t *);
 static fsimg_status_t verify_staged(const char *, fsimg_cli_options_t *,
     fsimg_cli_paths_t *, fsimg_cli_display_t *, fsimg_error_t *);
 
@@ -75,6 +81,95 @@ output_failure_state(const fsimg_cli_paths_t *paths, fsimg_error_t *error)
 }
 
 /*
+ * The coordinator's one direct write to a caller's stream, for a failure no
+ * relay could report: one fixed line. A timer, caught without SA_RESTART and
+ * unblocked whatever mask the command inherited, interrupts the write after
+ * the exit grace and every 100 ms after that, so a write that starts late
+ * is interrupted too, and a stalled reader or a competing writer cannot hold
+ * the exit; the process ends right after. A reader that is gone fails the
+ * write instead of raising SIGPIPE, which startup may not have ignored yet.
+ */
+static void
+last_resort(const char *message)
+{
+	const struct itimerval watchdog = { .it_value = { .tv_sec = 2 },
+	    .it_interval = { .tv_usec = 100000 } };
+	const struct itimerval disarmed = { .it_value = { .tv_sec = 0 } };
+	struct sigaction action;
+	sigset_t alarm_set;
+	ssize_t written;
+
+	bzero(&action, sizeof(action));
+	sigemptyset(&action.sa_mask);
+	action.sa_handler = catch_signal;
+	sigemptyset(&alarm_set);
+	sigaddset(&alarm_set, SIGALRM);
+	if (sigaction(SIGALRM, &action, NULL) == -1 ||
+	    signal(SIGPIPE, SIG_IGN) == SIG_ERR ||
+	    sigprocmask(SIG_UNBLOCK, &alarm_set, NULL) == -1 ||
+	    setitimer(ITIMER_REAL, &watchdog, NULL) == -1)
+		return;
+	written = write(STDERR_FILENO, message, strlen(message));
+	(void)written;
+	setitimer(ITIMER_REAL, &disarmed, NULL);
+}
+
+/*
+ * Every final report takes this path, and it returns the command's status.
+ * The report goes to standard output unless an earlier relay left that
+ * stream inside a record. When that attempt fails or is skipped, one
+ * bounded attempt reports the failure on standard error alone, switching
+ * options and display to human text; when that fails too, last_resort says
+ * so, so no failure exits silently.
+ */
+static fsimg_status_t
+report_final(const char *executable, fsimg_cli_options_t *options,
+    const fsimg_cli_paths_t *paths, fsimg_cli_display_t *display,
+    fsimg_output_budget_t *budget, fsimg_status_t status, fsimg_error_t *error)
+{
+	fsimg_error_t output_error;
+	fsimg_status_t output_status;
+	uint64_t deadline;
+
+	deadline = options->request.deadline_milliseconds;
+	if (status != FSIMG_OK) {
+		/* Processing has stopped. Give a failed operation a bounded
+		 * diagnostic opportunity, including when its deadline or first
+		 * signal caused it. A subsequent signal can still interrupt
+		 * this final report.
+		 */
+		display->failure = error;
+		interrupted = 0;
+		deadline = fsimg_host_deadline(2000);
+	}
+	if (!budget->stdout_cut) {
+		output_status = fsimg_output_run(executable, fsimg_cli_final, display,
+		    STDOUT_FILENO, deadline, &interrupted, budget, &output_error);
+		if (output_status == FSIMG_OK)
+			return (status);
+		if (fsimg_cli_job_finished(status)) {
+			status = output_status;
+			*error = output_error;
+			output_failure_state(paths, error);
+		}
+	}
+	/* Standard output cannot carry an error record. One bounded stderr
+	 * attempt uses the same relay with no stdout authority.
+	 */
+	options->json = false;
+	display->failure = error;
+	display->entry_open = false;
+	display->utf8_used = display->utf8_needed = 0;
+	display->phase = FSIMG_CLI_OUTPUT_RECORDS;
+	interrupted = 0;
+	if (fsimg_output_run(executable, fsimg_cli_final, display, -1,
+	    fsimg_host_deadline(2000), &interrupted, budget, &output_error) != FSIMG_OK)
+		last_resort("fsimg: the command failed, and its report could not be "
+		    "written\n");
+	return (status);
+}
+
+/*
  * cW: after the creation worker exits, a second worker under the
  * image-reading profile verifies the staged image before publication. Its
  * events reach the display marked as verification; a failure leaves the
@@ -115,10 +210,10 @@ main(int argc, char **argv)
 	fsimg_cli_display_t display;
 	fsimg_worker_result_t result = { .confinement = FSIMG_CONFINEMENT_UNKNOWN };
 	fsimg_output_budget_t budget;
-	fsimg_error_t error, output_error;
-	fsimg_status_t status, output_status;
+	fsimg_error_t error;
+	fsimg_status_t status;
 	char executable[PATH_MAX];
-	uint64_t now, reporting_deadline;
+	uint64_t now;
 	bool invalid_syntax;
 
 	if (argc == 2 && strcmp(argv[1], "--internal-worker") == 0)
@@ -127,13 +222,18 @@ main(int argc, char **argv)
 		return (fsimg_output_main());
 	if (argc == 2 && strcmp(argv[1], "--internal-input") == 0)
 		return (fsimg_input_main());
-	if (!hold_standard_descriptors())
+	if (!hold_standard_descriptors()) {
+		last_resort("fsimg: closed standard descriptors could not be held\n");
 		return (1);
+	}
 	/* Without a reliable executable identity or signal setup there is no
 	 * supervised output path. Refuse startup instead of writing unsupervised.
 	 */
-	if (fsimg_host_executable(executable, sizeof(executable)) == -1 || !install_signals())
+	if (fsimg_host_executable(executable, sizeof(executable)) == -1 ||
+	    !install_signals()) {
+		last_resort("fsimg: executable identity or signal setup failed\n");
 		return (1);
+	}
 	fsimg_cli_paths_init(&paths);
 	status = fsimg_cli_parse(argc, argv, &options, &error);
 	options.interrupted = &interrupted;
@@ -181,37 +281,8 @@ main(int argc, char **argv)
 			    &error);
 		status = fsimg_cli_cleanup(&options, &paths, status, &error);
 	}
-	if (status != FSIMG_OK)
-		display.failure = &error;
-	reporting_deadline = options.request.deadline_milliseconds;
-	if (status != FSIMG_OK) {
-		/* Processing has stopped. Give a failed operation a bounded diagnostic
-		 * opportunity, including when its deadline or first signal caused it.
-		 * A subsequent signal can still interrupt this final report.
-		 */
-		interrupted = 0;
-		reporting_deadline = fsimg_host_deadline(2000);
-	}
-	output_status = fsimg_output_run(executable, fsimg_cli_final, &display,
-	    STDOUT_FILENO, reporting_deadline, &interrupted, &budget, &output_error);
-	if (output_status != FSIMG_OK) {
-		if (fsimg_cli_job_finished(status)) {
-			status = output_status;
-			error = output_error;
-			output_failure_state(&paths, &error);
-		}
-		/* A broken stdout cannot carry an error record. One bounded stderr
-		 * attempt uses the same relay with no stdout authority.
-		 */
-		options.json = false;
-		display.failure = &error;
-		display.entry_open = false;
-		display.utf8_used = display.utf8_needed = 0;
-		display.phase = FSIMG_CLI_OUTPUT_RECORDS;
-		interrupted = 0;
-		fsimg_output_run(executable, fsimg_cli_final, &display, -1,
-		    fsimg_host_deadline(2000), &interrupted, &budget, &output_error);
-	}
+	status = report_final(executable, &options, &paths, &display, &budget,
+	    status, &error);
 	fsimg_cli_release(&options);
 	return (status == FSIMG_OK ? 0 : invalid_syntax ? 2 : 1);
 }

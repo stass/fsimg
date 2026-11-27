@@ -1315,6 +1315,176 @@ test_output_ledger(void)
 	fixture_close(&fixture);
 }
 
+/* One INFO event emits a span larger than an undrained host pipe. */
+static fsimg_status_t
+output_span_event(void *argument, const fsimg_frame_t *frame,
+    fsimg_worker_text_t *text, fsimg_error_t *error)
+{
+	static unsigned char line[FSIMG_WORKER_TEXT_BYTES];
+
+	(void)argument;
+	(void)error;
+	if (frame->type == FSIMG_FRAME_INFO) {
+		memset(line, 'A', sizeof(line));
+		line[sizeof(line) - 1] = '\n';
+		*text = (fsimg_worker_text_t){ .data = line, .length = sizeof(line) };
+	}
+	return (FSIMG_OK);
+}
+
+static volatile sig_atomic_t output_interrupted;
+static int output_cancel_ack;
+
+/* Release the reader only after the cancellation flag is raised. */
+static void
+interrupt_output(int signo)
+{
+	int saved_errno = errno;
+	ssize_t written;
+
+	output_interrupted = signo;
+	written = write(output_cancel_ack, "C", 1);
+	(void)written;
+	errno = saved_errno;
+}
+
+static size_t
+drain_output(int fd)
+{
+	unsigned char buffer[4096];
+	size_t total = 0;
+	ssize_t count;
+
+	for (;;) {
+		count = read(fd, buffer, sizeof(buffer));
+		if (count == -1 && errno == EINTR)
+			continue;
+		CHECK(count >= 0);
+		if (count == 0)
+			return (total);
+		total += (size_t)count;
+	}
+}
+
+typedef enum output_reader_mode {
+	OUTPUT_DRAIN_ON_CANCEL,
+	OUTPUT_DRAIN_AFTER_RETURN
+} output_reader_mode_t;
+
+static void
+check_output_cancel_span(worker_fixture_t *fixture, output_reader_mode_t mode)
+{
+	fsimg_output_budget_t budget = { 0 };
+	fsimg_error_t error;
+	fsimg_status_t status;
+	struct sigaction action = { 0 };
+	uint64_t started, elapsed;
+	size_t delivered;
+	pid_t reader;
+	int output[2], result[2], release[2], cancelled[2], outcome;
+	unsigned char byte;
+
+	CHECK(pipe(output) == 0);
+	CHECK(pipe(result) == 0);
+	CHECK(pipe(release) == 0);
+	CHECK(pipe(cancelled) == 0);
+	output_interrupted = 0;
+	output_cancel_ack = cancelled[1];
+	action.sa_handler = interrupt_output;
+	CHECK(sigemptyset(&action.sa_mask) == 0);
+	CHECK(sigaction(SIGINT, &action, NULL) == 0);
+	reader = fork();
+	CHECK(reader != -1);
+	if (reader == 0) {
+		CHECK(signal(SIGINT, SIG_IGN) != SIG_ERR);
+		CHECK(close(output[1]) == 0);
+		CHECK(close(result[0]) == 0);
+		CHECK(close(release[1]) == 0);
+		CHECK(close(cancelled[1]) == 0);
+		/* The first byte proves the oversized span is pending. A group
+		 * interrupt reaches the coordinator, worker and output relay.
+		 */
+		CHECK(read(output[0], &byte, 1) == 1 && byte == 'A');
+		CHECK(kill(0, SIGINT) == 0);
+		CHECK(read(cancelled[0], &byte, 1) == 1 && byte == 'C');
+		if (mode == OUTPUT_DRAIN_AFTER_RETURN)
+			CHECK(read(release[0], &byte, 1) == 1);
+		delivered = 1 + drain_output(output[0]);
+		CHECK(write(result[1], &delivered, sizeof(delivered)) ==
+		    sizeof(delivered));
+		_exit(0);
+	}
+	CHECK(close(output[0]) == 0);
+	CHECK(close(result[1]) == 0);
+	CHECK(close(release[0]) == 0);
+	CHECK(close(cancelled[0]) == 0);
+	fixture->request.output_budget = &budget;
+	fixture->request.seconds = 0;
+	fixture->request.deadline_milliseconds = 0;
+	started = coordinator_real_milliseconds();
+	status = fsimg_worker_run(fixture->executable, &fixture->request,
+	    output_span_event, NULL, output[1], &output_interrupted,
+	    &fixture->result, &error);
+	elapsed = coordinator_real_milliseconds() - started;
+	CHECK(close(output[1]) == 0);
+	if (mode == OUTPUT_DRAIN_AFTER_RETURN)
+		CHECK(write(release[1], "R", 1) == 1);
+	CHECK(close(release[1]) == 0);
+	CHECK(read(result[0], &delivered, sizeof(delivered)) == sizeof(delivered));
+	CHECK(close(result[0]) == 0);
+	CHECK(close(cancelled[1]) == 0);
+	CHECK(waitpid(reader, &outcome, 0) == reader);
+	CHECK(WIFEXITED(outcome) && WEXITSTATUS(outcome) == 0);
+
+	CHECK(output_interrupted == SIGINT);
+	CHECK(status == FSIMG_ECANCELLED);
+	CHECK(elapsed < 8000);
+	if (mode == OUTPUT_DRAIN_ON_CANCEL) {
+		CHECK(delivered == FSIMG_WORKER_TEXT_BYTES);
+		CHECK(!budget.stdout_cut);
+	} else {
+		CHECK(delivered > 0 && delivered < FSIMG_WORKER_TEXT_BYTES);
+		CHECK(budget.stdout_cut);
+	}
+}
+
+static void
+test_output_interrupt_finishes_span(worker_fixture_t *fixture)
+{
+	check_output_cancel_span(fixture, OUTPUT_DRAIN_ON_CANCEL);
+}
+
+static void
+test_output_interrupt_marks_cut_span(worker_fixture_t *fixture)
+{
+	check_output_cancel_span(fixture, OUTPUT_DRAIN_AFTER_RETURN);
+}
+
+/* Isolate assertions and bound hangs; the parent owns fixture cleanup. */
+static unsigned
+output_test_case(void (*test)(worker_fixture_t *))
+{
+	worker_fixture_t fixture;
+	pid_t child;
+	int outcome;
+
+	fixture_open(&fixture);
+	child = fork_process_group();
+	if (child == 0) {
+		alarm(9);
+		coordinator_clock_fail_from = 0;
+		count_cancel_reads = false;
+		test(&fixture);
+		_exit(0);
+	}
+	CHECK(waitpid(child, &outcome, 0) == child);
+	CHECK(kill(-child, SIGKILL) == 0 || errno == ESRCH);
+	fixture_close(&fixture);
+	if (!WIFEXITED(outcome))
+		fprintf(stderr, "output regression terminated: status=%d\n", outcome);
+	return (!WIFEXITED(outcome) || WEXITSTATUS(outcome) != 0);
+}
+
 
 /*
  * A confined plan of path, whose descendant path/alias a privileged caller
@@ -3594,7 +3764,9 @@ test_transport(worker_scenario_t mode)
 			CHECK(status == FSIMG_EIO && error.os_error == EPIPE);
 			CHECK(error.output_state == FSIMG_OUTPUT_INCOMPLETE);
 		} else if (mode == SCENARIO_STALLED_RELAY) {
-			CHECK(status == FSIMG_EIO);
+			/* Confirmed output succeeds after the stalled relay is stopped. */
+			CHECK(status == FSIMG_OK);
+			CHECK(fixture.result.raw_bytes == 7);
 		} else if (mode == SCENARIO_SLOW_CONSUMER) {
 			CHECK(status == FSIMG_OK && fixture.result.raw_bytes == 7);
 			CHECK(waitpid(consumer, &outcome, 0) == consumer);
@@ -3637,8 +3809,9 @@ test_transport(worker_scenario_t mode)
 	CHECK(finished && WIFEXITED(outcome) && WEXITSTATUS(outcome) == 0);
 }
 
-/* Consume complete relay records, acknowledge their counts, then deliberately
- * keep the process alive after its valid final record and status EOF.
+/* Consume complete relay records and acknowledge their counts. After its valid
+ * final status, the relay holds its status descriptor open and ignores SIGTERM
+ * until SIGKILL; confirmed output succeeds despite the stalled exit.
  */
 static int
 fake_output(void)
@@ -3681,7 +3854,6 @@ complete:
 	fsimg_store_le64(report + 8, confirmed[1]);
 	fsimg_store_le64(report + 24, 2);
 	CHECK(write(4, report, sizeof(report)) == sizeof(report));
-	CHECK(close(4) == 0);
 	signal(SIGTERM, SIG_IGN);
 	for (;;)
 		pause();
@@ -4334,6 +4506,8 @@ test_coordinator_regressions(void)
 	failures += test_worker_exit_with_blocked_input();
 	failures += test_monotonic_clock_failures();
 	failures += test_spooled_container_disk_limit();
+	failures += output_test_case(test_output_interrupt_finishes_span);
+	failures += output_test_case(test_output_interrupt_marks_cut_span);
 	CHECK(failures == 0);
 }
 

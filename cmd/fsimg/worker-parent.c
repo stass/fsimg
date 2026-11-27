@@ -228,6 +228,7 @@ static fsimg_status_t start_processes(worker_supervisor_t *, const char *, int,
 static fsimg_status_t read_raw(worker_supervisor_t *, fsimg_error_t *);
 static fsimg_status_t write_relay(worker_supervisor_t *, fsimg_error_t *);
 static fsimg_status_t read_relay(worker_supervisor_t *, fsimg_error_t *);
+static void finish_relay_span(worker_supervisor_t *);
 static fsimg_status_t advance_ready(worker_supervisor_t *, fsimg_error_t *);
 static fsimg_status_t observe_process(worker_process_t *, bool,
     fsimg_error_t *);
@@ -1259,14 +1260,8 @@ read_relay(worker_supervisor_t *state, fsimg_error_t *error)
 		return (FSIMG_OK);
 	if (count == -1)
 		return (worker_error(error, "output relay status read failed"));
-	if (count == 0) {
-		if (!relay->final || relay->report_bytes != 0)
-			return (worker_error(error, "output relay ended before completion"));
-		state->processes[PROCESS_OUTPUT].channel_eof = true;
-		return (FSIMG_OK);
-	}
-	if (relay->final)
-		return (worker_error(error, "output relay sent status after completion"));
+	if (count == 0)
+		return (worker_error(error, "output relay ended before completion"));
 	relay->report_bytes += (size_t)count;
 	if (relay->report_bytes != sizeof(relay->report))
 		return (FSIMG_OK);
@@ -1300,7 +1295,16 @@ read_relay(worker_supervisor_t *state, fsimg_error_t *error)
 		    (marker == 2 && state->channels[CHANNEL_OUTPUT][1] != -1))
 			return (worker_error(error, "premature output relay acknowledgement"));
 		relay->phase = RELAY_IDLE;
-		relay->final = marker == 2;
+		/* Nothing may follow the final status, so it ends the relay's
+		 * channel: the status pipe is read no further, and the relay's
+		 * exit grace starts. This is the relay's only channel end, which
+		 * supervise_operation relies on to stop a slow relay and to skip
+		 * its exit status.
+		 */
+		if (marker == 2) {
+			relay->final = true;
+			state->processes[PROCESS_OUTPUT].channel_eof = true;
+		}
 	}
 	return (FSIMG_OK);
 }
@@ -1327,8 +1331,43 @@ advance_ready(worker_supervisor_t *state, fsimg_error_t *error)
 	return (FSIMG_OK);
 }
 
-/* Channel EOF and process exit may arrive in either order. EOF starts the same
- * bounded exit grace for every role. Pending output can delay channel drainage
+/*
+ * Cancellation and the deadline end a worker's supervision, but the display
+ * already counts the span the relay holds as written. The worker is told to
+ * stop at once, and the relay gets the exit grace to finish that one bounded
+ * span, so standard output ends where the display believes and the final
+ * report can follow it. No worker frame, raw byte or producer span is read
+ * meanwhile, and a further signal does not shorten the grace. A relay that
+ * fails or cannot finish in time is stopped by cleanup, and finish_operation
+ * records the cut.
+ */
+static void
+finish_relay_span(worker_supervisor_t *state)
+{
+	worker_relay_t *relay = &state->relay;
+	struct pollfd channels[2];
+	fsimg_error_t ignored;
+	uint64_t grace;
+
+	close_channel(&state->channels[CHANNEL_CANCEL][1]);
+	grace = fsimg_host_deadline(2000);
+	while (relay->phase != RELAY_IDLE && !fsimg_host_expired(grace)) {
+		channels[0] = (struct pollfd){ .fd = relay->phase == RELAY_CONFIRM ?
+		    -1 : state->channels[CHANNEL_OUTPUT][1], .events = POLLOUT };
+		channels[1] = (struct pollfd){
+		    .fd = state->channels[CHANNEL_STATUS][0], .events = POLLIN };
+		if (poll(channels, 2, 100) == -1 && errno != EINTR)
+			return;
+		if (channels[1].revents != 0 && read_relay(state, &ignored) != FSIMG_OK)
+			return;
+		if (channels[0].revents != 0 && write_relay(state, &ignored) != FSIMG_OK)
+			return;
+	}
+}
+
+/* Channel EOF and process exit may arrive in either order. EOF, which for the
+ * output relay is its final status, starts the same bounded exit grace for
+ * every role. Pending output can delay channel drainage
  * after process exit, so exit alone does not start that grace.
  * Queued control errors are drained before final exit status is interpreted.
  * A child that has not both exited and closed its channel when its grace
@@ -1388,9 +1427,16 @@ supervise_operation(worker_supervisor_t *state, fsimg_error_t *error)
 
 	for (;;) {
 		if ((state->interrupted != NULL && *state->interrupted != 0) ||
-		    fsimg_host_expired(state->deadline))
+		    fsimg_host_expired(state->deadline)) {
+			/* An output-only run is itself a final report, already
+			 * bounded by its own grace; a record it cannot finish in
+			 * time is cut.
+			 */
+			if (state->produce == NULL)
+				finish_relay_span(state);
 			return (fsimg_error_set(error, FSIMG_ECANCELLED, 0,
 			    FSIMG_OP_CONTEXT, "worker cancelled or deadline exceeded"));
+		}
 		if (!state->producer_done && relay->phase == RELAY_IDLE) {
 			bzero(&text, sizeof(text));
 			status = state->produce(state->argument, &text, error);
@@ -1426,9 +1472,14 @@ supervise_operation(worker_supervisor_t *state, fsimg_error_t *error)
 		if (state->processes[PROCESS_PARSER].exited)
 			state->processes[PROCESS_INPUT].channel_eof = true;
 		finished = state->raw_eof;
+		/* The output relay's channel ends only with its final status,
+		 * which confirmed every byte it was given, so a relay slow to
+		 * exit after it, as under load, is stopped rather than failing
+		 * the delivered output.
+		 */
 		for (unsigned role = 0; role < PROCESS_COUNT; role++) {
 			status = observe_process(&state->processes[role],
-			    role == PROCESS_INPUT, error);
+			    role != PROCESS_PARSER, error);
 			if (status != FSIMG_OK)
 				return (status);
 			finished = finished && state->processes[role].channel_eof &&
@@ -1509,7 +1560,13 @@ supervise_operation(worker_supervisor_t *state, fsimg_error_t *error)
 	if (!WIFEXITED(state->processes[PROCESS_INPUT].status) ||
 	    WEXITSTATUS(state->processes[PROCESS_INPUT].status) != 0)
 		return (worker_error(error, "standard input could not be relayed"));
+	/* Supervision ends only after the output relay's final status, so the
+	 * relay has nothing left to report but a sanitizer runtime failure,
+	 * which finish_operation checks.
+	 */
 	for (unsigned role = 0; role < PROCESS_COUNT; role++) {
+		if (role == PROCESS_OUTPUT)
+			continue;
 		if (!WIFEXITED(state->processes[role].status) ||
 		    WEXITSTATUS(state->processes[role].status) != 0)
 			return (worker_error(error, "child process exited unsuccessfully"));
@@ -1608,6 +1665,11 @@ finish_operation(worker_supervisor_t *state, fsimg_status_t status,
 	cleanup_operation(state);
 	if (state->relay.forwarded[0] != 0)
 		state->budget->stdout_possible = true;
+	/* The display counted the stopped relay's unfinished span as written;
+	 * standard output may now end inside a record.
+	 */
+	if (state->relay.phase != RELAY_IDLE && !state->relay.text.diagnostic)
+		state->budget->stdout_cut = true;
 	/* An input relay that could not read standard input ended the stream
 	 * early; that, not whatever the worker concluded from the bytes it
 	 * had, is the cause. The relay closes the worker's pipe only by

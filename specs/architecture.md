@@ -207,7 +207,9 @@ Resource exhaustion cannot trigger an unbounded fallback. With scratch
 disabled, an operation either fits in memory or fails with `FSIMG_ELIMIT`.
 
 All CLI text uses the output relay, including commands without a parser worker
-and post-publication summaries. A bounded producer feeds the same queue and
+and post-publication summaries; the one exception is a fixed last-resort line
+on stderr, a timer-bounded direct write, when no relay could report a failure.
+A bounded producer feeds the same queue and
 supervision loop as worker events. An image read from standard input goes
 the other way through an input relay: a child from the same executable
 holding only the standard input descriptor and one pipe to the worker, under
@@ -228,7 +230,8 @@ reported as such. A failure after setup ends supervision as a passed
 deadline when one is set, and ends the grace periods at once, so without
 one the next grace ends supervision; while the clock keeps
 failing, the diagnostic attempts, which have no other bound, end before
-they deliver anything, so the exit status alone reports the failure.
+they deliver anything, so the last-resort line and the exit status report
+the failure.
 The [CLI design](design-cli.md) owns parsing and
 streaming representation. Cleanup of private scratch is descriptor-relative,
 does not follow links or recurse into worker-created directories, and has a
