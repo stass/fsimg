@@ -16,7 +16,10 @@ Blockers:
   `abidiff` against it before each later release decides its
   `-version-info` (libfsimg(3) COMPATIBILITY).
 * [ ] [High] **No check runs confinement on glibc 2.33 to 2.38**: one
-  `ci-check.sh` run each on Ubuntu 22.04 and Debian 12 before the release.
+  `ci-check.sh` run each on Ubuntu 22.04 and Debian 12 before the release,
+  built against kernel headers with Landlock ABI 3 (6.2 or later), since both
+  distributions' stock headers lack `LANDLOCK_ACCESS_FS_TRUNCATE` and compile
+  the backend out, and run on a kernel with ABI 3, or the run checks nothing.
 * [ ] [High] The landing gates of **EROFS reader, verifier and writer**
   (sanitizers, fuzzing, CI, Linux and FreeBSD).
 
@@ -40,6 +43,9 @@ Release tasks:
 
 Worth doing first if cheap (not blocking):
 
+* configure reports the sandbox backend the build will have (a Linux build
+  with older kernel headers silently has none and only warns at run time),
+  and a configure option can require one, which CI and packagers set.
 * **APFS verifier refuses `dissect-apfs-snapshot`**,
   **UFS publication handoff** (or a known issue), **Worker sanitizer exit
   after an error frame is lost**, **Static consumers miss the optional
