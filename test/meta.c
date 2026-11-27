@@ -33,6 +33,7 @@ static void fixture_close(fixture_t *);
 static void test_arrays(void);
 static void test_resident(void);
 static void test_streams(void);
+static void test_stream_fixed_records(void);
 static void test_sparse_and_quotas(void);
 static void test_failures(void);
 static void test_retained_dirty_page(void);
@@ -301,6 +302,59 @@ test_streams(void)
 	CHECK(fsimg_stream_next(stream, &cursor, buffer, sizeof(buffer), &length, NULL) == FSIMG_ECORRUPT);
 	cursor = UINT64_MAX;
 	CHECK(fsimg_stream_next(stream, &cursor, buffer, sizeof(buffer), &length, NULL) == FSIMG_ECORRUPT);
+	fsimg_stream_free(stream);
+	fixture_close(&fixture);
+}
+
+/* Fixed reads accept exactly sized records and advance past their frames.
+ * Short and long records leave the cursor and buffer untouched, so a general
+ * read can skip them and reach the next record. End of stream leaves the
+ * cursor unchanged, and a NULL buffer is rejected.
+ */
+static void
+test_stream_fixed_records(void)
+{
+	const unsigned char sentinel[4] = { 0xa5, 0xa5, 0xa5, 0xa5 };
+	fixture_t fixture;
+	fsimg_stream_t *stream;
+	unsigned char buffer[4], skipped[5];
+	uint64_t cursor, short_offset, long_offset, last_offset, end;
+	size_t length;
+
+	fixture_open(&fixture, 1, 1024 * 1024, 4);
+	CHECK(fsimg_stream_new(&fixture.session, sizeof(skipped), &stream, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_append(stream, "abcd", 4, NULL, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_append(stream, "abc", 3, &short_offset, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_append(stream, "abcde", 5, &long_offset, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_append(stream, "wxyz", 4, &last_offset, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_seal(stream, NULL) == FSIMG_OK);
+	end = stream->end;
+	cursor = 0;
+	CHECK(fsimg_stream_next_fixed(stream, &cursor, NULL, 4, NULL) == FSIMG_EINVAL);
+	CHECK(cursor == 0);
+	CHECK(fsimg_stream_next_fixed(stream, &cursor, buffer, 4, NULL) == FSIMG_OK);
+	CHECK(bcmp(buffer, "abcd", sizeof(buffer)) == 0);
+	CHECK(cursor == short_offset);
+
+	bcopy(sentinel, buffer, sizeof(buffer));
+	CHECK(fsimg_stream_next_fixed(stream, &cursor, buffer, 4, NULL) == FSIMG_ECORRUPT);
+	CHECK(cursor == short_offset);
+	CHECK(bcmp(buffer, sentinel, sizeof(buffer)) == 0);
+	CHECK(fsimg_stream_next(stream, &cursor, skipped, sizeof(skipped), &length, NULL) == FSIMG_OK);
+	CHECK(length == 3 && cursor == long_offset);
+
+	bcopy(sentinel, buffer, sizeof(buffer));
+	CHECK(fsimg_stream_next_fixed(stream, &cursor, buffer, 4, NULL) == FSIMG_ECORRUPT);
+	CHECK(cursor == long_offset);
+	CHECK(bcmp(buffer, sentinel, sizeof(buffer)) == 0);
+	CHECK(fsimg_stream_next(stream, &cursor, skipped, sizeof(skipped), &length, NULL) == FSIMG_OK);
+	CHECK(length == 5 && cursor == last_offset);
+
+	CHECK(fsimg_stream_next_fixed(stream, &cursor, buffer, 4, NULL) == FSIMG_OK);
+	CHECK(bcmp(buffer, "wxyz", sizeof(buffer)) == 0);
+	CHECK(cursor == end);
+	CHECK(fsimg_stream_next_fixed(stream, &cursor, buffer, 4, NULL) == FSIMG_DONE);
+	CHECK(cursor == end);
 	fsimg_stream_free(stream);
 	fixture_close(&fixture);
 }
@@ -1213,6 +1267,7 @@ main(int argc, char **argv)
 	test_arrays();
 	test_resident();
 	test_streams();
+	test_stream_fixed_records();
 	test_stream_stack();
 	test_sparse_and_quotas();
 	test_spilled_growth_host_calls();

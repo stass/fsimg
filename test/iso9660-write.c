@@ -3222,6 +3222,60 @@ test_directory_count_limit(void)
 	}
 }
 
+/* A path record no longer than its header is damaged scratch and is
+ * refused before its ID is used.
+ */
+static void
+test_path_record_lengths(void)
+{
+	static const unsigned char record[] = {
+		7, 0, 0, 0, 0, 0, 0, 0, 1, 0, 'A'
+	};
+	static const size_t invalid_lengths[] = { 0, 9, 10 };
+	fsimg_options_t options;
+	fsimg_ctx_t *ctx;
+	fsimg_session_t session;
+	fsimg_stream_t *stream;
+	fsimg_error_t error;
+	iso_path_t path;
+	unsigned char raw[ISO_PATH_STREAM_MAX];
+	uint64_t cursor;
+
+	fsimg_options_init(&options);
+	CHECK(fsimg_ctx_new(&options, &ctx, NULL) == FSIMG_OK);
+	fsimg_session_init(&session, ctx, "ISO 9660 path records", 0);
+
+	CHECK(fsimg_stream_new(&session, ISO_PATH_STREAM_MAX, &stream,
+	    NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_append(stream, record, sizeof(record), NULL,
+	    NULL) == FSIMG_OK);
+	cursor = 0;
+	CHECK(iso_path_next(stream, &cursor, raw, &path, &error) == FSIMG_OK);
+	CHECK(path.id == 7);
+	CHECK(path.parent == 1);
+	CHECK(path.length == 1);
+	CHECK(path.identifier == raw + ISO_PATH_STREAM_HEADER);
+	CHECK(path.identifier[0] == 'A');
+	CHECK(iso_path_next(stream, &cursor, raw, &path, &error) == FSIMG_DONE);
+	fsimg_stream_free(stream);
+
+	for (size_t i = 0; i < sizeof(invalid_lengths) /
+	    sizeof(invalid_lengths[0]); i++) {
+		CHECK(fsimg_stream_new(&session, ISO_PATH_STREAM_MAX, &stream,
+		    NULL) == FSIMG_OK);
+		CHECK(fsimg_stream_append(stream, record, invalid_lengths[i],
+		    NULL, NULL) == FSIMG_OK);
+		cursor = 0;
+		CHECK(iso_path_next(stream, &cursor, raw, &path, &error) ==
+		    FSIMG_ECORRUPT);
+		CHECK(error.operation == FSIMG_OP_WRITER);
+		CHECK(iso_path_next(stream, &cursor, raw, &path, &error) ==
+		    FSIMG_DONE);
+		fsimg_stream_free(stream);
+	}
+	fsimg_ctx_free(ctx);
+}
+
 /* A row read from scratch must bound a file before section arithmetic. */
 static void
 test_corrupt_plan_size(void)
@@ -4026,6 +4080,7 @@ main(int argc, char **argv)
 	RUN(test_validation);
 	RUN(test_writer_omissions);
 	RUN(test_writer_target_bound);
+	RUN(test_path_record_lengths);
 	RUN(test_corrupt_plan_size);
 	RUN(test_corrupt_continuation_position);
 	RUN(test_multiblock_path_tables);

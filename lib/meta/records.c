@@ -175,11 +175,45 @@ fsimg_stream_seal(fsimg_stream_t *stream, fsimg_error_t *error)
 	return (FSIMG_OK);
 }
 
+/* Find the frame at offset cursor: FSIMG_DONE at the stream's end, otherwise
+ * the payload length its validated header declares. The empty store read
+ * first reports a store that an earlier failure left unusable.
+ */
+static fsimg_status_t
+stream_frame(fsimg_stream_t *stream, uint64_t cursor, uint32_t *length,
+    fsimg_error_t *error)
+{
+	fsimg_status_t status;
+
+	*length = 0;
+	status = fsimg_store_read(stream->store, 0, NULL, 0, error);
+	if (status != FSIMG_OK)
+		return (status);
+	if (cursor == stream->end)
+		return (FSIMG_DONE);
+	return (fsimg_record_length(stream->store, cursor, stream->end,
+	    stream->max_record, length, error));
+}
+
+/* Copy the payload of the frame at *cursor and advance past the frame. */
+static fsimg_status_t
+stream_payload(fsimg_stream_t *stream, uint64_t *cursor, void *buffer,
+    uint32_t length, fsimg_error_t *error)
+{
+	fsimg_status_t status;
+
+	status = fsimg_store_read(stream->store, *cursor + 8, buffer, length,
+	    error);
+	if (status != FSIMG_OK)
+		return (status);
+	*cursor += 8 + (uint64_t)length;
+	return (FSIMG_OK);
+}
+
 fsimg_status_t
 fsimg_stream_next(fsimg_stream_t *stream, uint64_t *cursor, void *buffer,
     size_t capacity, size_t *length, fsimg_error_t *error)
 {
-	uint64_t end;
 	uint32_t record_length;
 	fsimg_status_t status;
 
@@ -188,26 +222,37 @@ fsimg_stream_next(fsimg_stream_t *stream, uint64_t *cursor, void *buffer,
 	if (stream == NULL || cursor == NULL || length == NULL)
 		return (fsimg_error_set(error, FSIMG_EINVAL, 0,
 		    FSIMG_OP_METADATA, "missing stream iteration argument"));
-	status = fsimg_store_read(stream->store, 0, NULL, 0, error);
-	if (status != FSIMG_OK)
-		return (status);
-	end = stream->end;
-	if (*cursor == end)
-		return (FSIMG_DONE);
-	status = fsimg_record_length(stream->store, *cursor, end,
-	    stream->max_record, &record_length, error);
+	status = stream_frame(stream, *cursor, &record_length, error);
 	if (status != FSIMG_OK)
 		return (status);
 	if (record_length > capacity || (record_length != 0 && buffer == NULL))
 		return (fsimg_error_set(error, FSIMG_ERANGE, 0,
 		    FSIMG_OP_METADATA, "record exceeds iteration buffer"));
-	status = fsimg_store_read(stream->store, *cursor + 8, buffer,
-	    record_length, error);
+	status = stream_payload(stream, cursor, buffer, record_length, error);
 	if (status != FSIMG_OK)
 		return (status);
-	*cursor += 8 + (uint64_t)record_length;
 	*length = record_length;
 	return (FSIMG_OK);
+}
+
+fsimg_status_t
+fsimg_stream_next_fixed(fsimg_stream_t *stream, uint64_t *cursor,
+    void *buffer, size_t size, fsimg_error_t *error)
+{
+	uint32_t record_length;
+	fsimg_status_t status;
+
+	if (stream == NULL || cursor == NULL || buffer == NULL)
+		return (fsimg_error_set(error, FSIMG_EINVAL, 0,
+		    FSIMG_OP_METADATA, "missing stream iteration argument"));
+	status = stream_frame(stream, *cursor, &record_length, error);
+	if (status != FSIMG_OK)
+		return (status);
+	if (record_length != size)
+		return (fsimg_error_set(error, FSIMG_ECORRUPT, 0,
+		    FSIMG_OP_METADATA,
+		    "metadata scratch record has the wrong length"));
+	return (stream_payload(stream, cursor, buffer, record_length, error));
 }
 
 fsimg_stream_mark_t

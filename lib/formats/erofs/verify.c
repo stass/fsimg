@@ -680,20 +680,19 @@ reference_next(fsimg_reader_t *reader, fsimg_stream_t *sorted,
     uint64_t *cursor, reference_t *out, bool *more, fsimg_error_t *error)
 {
 	unsigned char record[REFERENCE_BYTES];
-	size_t length;
 	fsimg_status_t status;
 
 	*more = false;
 	status = fsimg_session_charge(&reader->session, 0, 0, 1, error);
 	if (status != FSIMG_OK)
 		return (status);
-	status = fsimg_stream_next(sorted, cursor, record, sizeof(record),
-	    &length, error);
+	status = fsimg_stream_next_fixed(sorted, cursor, record, sizeof(record),
+	    error);
 	if (status == FSIMG_DONE)
 		return (FSIMG_OK);
 	if (status != FSIMG_OK)
 		return (status);
-	if (length != sizeof(record) || record[12] > ROLE_SUBDIRECTORY ||
+	if (record[12] > ROLE_SUBDIRECTORY ||
 	    (record[13] & ~(FLAG_DIRECTORY | FLAG_COMPACT)) != 0 ||
 	    record[14] != 0 || record[15] != 0)
 		return (scratch_corrupt(error, "invalid EROFS reference record"));
@@ -829,23 +828,21 @@ claim_next(fsimg_reader_t *reader, fsimg_stream_t *sorted, uint64_t limit,
 {
 	unsigned char record[CLAIM_BYTES];
 	uint64_t start, length;
-	size_t transferred;
 	fsimg_status_t status;
 
 	*more = false;
 	status = fsimg_session_charge(&reader->session, 0, 0, 1, error);
 	if (status != FSIMG_OK)
 		return (status);
-	status = fsimg_stream_next(sorted, cursor, record, sizeof(record),
-	    &transferred, error);
+	status = fsimg_stream_next_fixed(sorted, cursor, record, sizeof(record),
+	    error);
 	if (status == FSIMG_DONE)
 		return (FSIMG_OK);
 	if (status != FSIMG_OK)
 		return (status);
 	start = fsimg_load_le64(record);
 	length = fsimg_load_le64(record + 8);
-	if (transferred != sizeof(record) || record[24] > EROFS_CLAIM_DATA ||
-	    length == 0 ||
+	if (record[24] > EROFS_CLAIM_DATA || length == 0 ||
 	    !fsimg_range_fits(start, length, limit))
 		return (scratch_corrupt(error, "invalid EROFS claim record"));
 	if (start < previous)

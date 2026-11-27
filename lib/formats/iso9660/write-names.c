@@ -842,19 +842,15 @@ static fsimg_status_t
 next_reservation(reservation_cursor_t *cursor, fsimg_error_t *error)
 {
 	unsigned char raw[16];
-	size_t length;
 	fsimg_status_t status;
 
-	status = fsimg_stream_next(cursor->stream, &cursor->offset, raw,
-	    sizeof(raw), &length, error);
+	status = fsimg_stream_next_fixed(cursor->stream, &cursor->offset, raw,
+	    sizeof(raw), error);
 	cursor->available = status == FSIMG_OK;
 	if (status == FSIMG_DONE)
 		return (FSIMG_OK);
 	if (status != FSIMG_OK)
 		return (status);
-	if (length != sizeof(raw))
-		return (fsimg_error_set(error, FSIMG_ECORRUPT, 0,
-		    FSIMG_OP_WRITER, "invalid ISO 9660 alias reservation"));
 	cursor->parent = fsimg_load_le64(raw);
 	cursor->number = fsimg_load_le64(raw + 8);
 	return (FSIMG_OK);
@@ -886,8 +882,8 @@ assign_aliases(names_pass_t *pass, fsimg_error_t *error)
 	current = UINT64_MAX;
 	candidate = 1;
 	for (;;) {
-		status = fsimg_stream_next(pass->aliases, &cursor, raw,
-		    sizeof(raw), &length, error);
+		status = fsimg_stream_next_fixed(pass->aliases, &cursor, raw,
+		    sizeof(raw), error);
 		if (status == FSIMG_DONE)
 			return (FSIMG_OK);
 		if (status == FSIMG_OK)
@@ -895,9 +891,6 @@ assign_aliases(names_pass_t *pass, fsimg_error_t *error)
 			    1, error);
 		if (status != FSIMG_OK)
 			return (status);
-		if (length != sizeof(raw))
-			return (fsimg_error_set(error, FSIMG_ECORRUPT, 0,
-			    FSIMG_OP_WRITER, "invalid ISO 9660 alias request"));
 		parent = fsimg_load_le64(raw);
 		id = fsimg_load_le64(raw + 8);
 		if (parent != current) {

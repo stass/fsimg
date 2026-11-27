@@ -170,17 +170,16 @@ reference_next(fsimg_stream_t *sorted, uint64_t *cursor, uint64_t *next,
     fsimg_error_t *error)
 {
 	unsigned char record[REFERENCE_BYTES];
-	size_t length;
 	fsimg_status_t status;
 
 	*next = UINT64_MAX;
-	status = fsimg_stream_next(sorted, cursor, record, sizeof(record),
-	    &length, error);
+	status = fsimg_stream_next_fixed(sorted, cursor, record, sizeof(record),
+	    error);
 	if (status == FSIMG_DONE)
 		return (FSIMG_OK);
 	if (status != FSIMG_OK)
 		return (status);
-	if (length != sizeof(record) || fsimg_load_le32(record) == 0)
+	if (fsimg_load_le32(record) == 0)
 		return (qnx4_corrupt(error, "invalid QNX4 reference record"));
 	*next = fsimg_load_le32(record);
 	return (FSIMG_OK);

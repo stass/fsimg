@@ -194,6 +194,14 @@ typedef struct iso_name {
 	iso_name_role_t	 role;
 } iso_name_t;
 
+/* A decoded path-stream record; identifier borrows the record's bytes. */
+typedef struct iso_path {
+	uint64_t	 id;
+	uint16_t	 parent;	/* the parent's path-table number */
+	const unsigned char *identifier;
+	size_t		 length;
+} iso_path_t;
+
 /*
  * The plan. rows holds one row per catalog ID; names[h] is hierarchy h's
  * sorted name stream and paths[h] its directories in path-table order,
@@ -269,9 +277,8 @@ fsimg_status_t iso_row_get(iso_plan_t *, uint64_t, iso_row_t *,
     fsimg_error_t *);
 fsimg_status_t iso_row_set(iso_plan_t *, uint64_t, const iso_row_t *,
     fsimg_error_t *);
-fsimg_status_t iso_name_next(fsimg_stream_t *, uint64_t *, unsigned char *,
-    iso_name_t *, fsimg_error_t *);
-bool iso_name_directory(const iso_name_t *);
+fsimg_status_t iso_path_next(fsimg_stream_t *, uint64_t *, unsigned char *,
+    iso_path_t *, fsimg_error_t *);
 fsimg_status_t iso_catalog_get(iso_plan_t *, uint64_t,
     const fsimg_catalog_entry_t **, fsimg_error_t *);
 uint32_t iso_sections(uint64_t);
@@ -283,6 +290,9 @@ fsimg_status_t iso_check_child_entries(iso_plan_t *, const iso_name_t *,
     const iso_row_t *, size_t *, fsimg_error_t *);
 
 /* write-names.c */
+fsimg_status_t iso_name_next(fsimg_stream_t *, uint64_t *, unsigned char *,
+    iso_name_t *, fsimg_error_t *);
+bool iso_name_directory(const iso_name_t *);
 fsimg_status_t iso_write_names(iso_plan_t *, iso_hierarchy_t,
     fsimg_error_t *);
 fsimg_status_t iso_write_relocated_names(iso_plan_t *, fsimg_error_t *);

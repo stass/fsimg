@@ -740,19 +740,37 @@ Worth doing first if cheap (not blocking):
   info size`, while conversion to raw preserves the disk bytes. Accept the
   geometry-derived size or check the converted length instead.
 
-* [Medium] **Scratch records decoded before their length is checked**
-  (`lib/formats/erofs/verify.c` claim cursor, `lib/layers/chunks.c` index
-  check, `lib/formats/apfs/checkpoint.c` mapping passes,
-  `lib/formats/iso9660/write-plan.c` and `write-emit.c` path passes): each
-  reads a fixed-size record with `fsimg_stream_next` into a local buffer
-  and loads fields before comparing the returned length with the record
-  size, and the APFS and ISO 9660 passes never compare it, so a short
-  record from damaged scratch is decoded from uninitialized bytes.
-  [Binary primitives](specs/design-binary-primitives.md#bounds-belong-to-the-record-boundary)
-  requires the length check first. Consider one fixed-record read in
-  `lib/meta/` that refuses any other length, so the check holds by
-  construction instead of per call site; add short-record regressions
-  before the fix.
+* [High] **Sort comparators decode records before their length is checked**
+  (`lib/meta/sort.c` and the comparators passed to `fsimg_stream_sort`;
+  those found so far are `candidate_compare`, `mapping_address_compare` and
+  `mapping_oid_compare` in `lib/formats/apfs/checkpoint.c`, `claim_compare`
+  and `event_compare` in `lib/formats/apfs/verify.c`, `fact_compare` in
+  `lib/formats/apfs/records.c`, `collision_compare` in
+  `lib/formats/apfs/write-plan.c`, `key_compare` and `reservation_compare`
+  in `lib/formats/fat/write-names.c`, and `pair_compare`, `natural_compare`,
+  `name_compare` and `joliet_order` in `lib/formats/iso9660/write-names.c`):
+  run generation packs record payloads back to back in its arena and hands
+  each comparator a record with its length, but these comparators load
+  fields without comparing it, and the variable-record ones subtract their
+  prefix from an unchecked length. A short record is compared using the next
+  record's bytes, zeroed arena bytes, or, for the last record of a run the
+  memory budget filled, bytes past the arena's end; in the merge phase it is
+  compared with the stale bytes of its record slot. Random damage usually
+  fails a frame header's version check first, so the out-of-bounds case
+  assumes an adversary who can write well-formed frames into the scratch
+  file. A variable-record comparator can do worse: `collision_compare`
+  passes the wrapped size to `memcmp`, `fact_compare` also serves records
+  that carry names, and `joliet_order` needs an identifier of at least two
+  UTF-16 units beyond the prefix. The fixed-record read closes this for
+  readers but not for the sort. Recommended fix, by construction: make the
+  record size a property of a fixed-record stream, set when it is created
+  and inherited by its sorted output, so `fsimg_record_length` refuses a
+  frame of any other length for every consumer, the sort included, and give
+  a variable-record stream a minimum length the same way, so no comparator
+  sees a record shorter than its fixed prefix, with comparators such as
+  `joliet_order` checking their own identifier spans.
+  `fsimg_stream_next_fixed` then becomes an assertion of the stream's size,
+  and HFS Plus verification's name-record minimum moves into its streams.
 
 * [Medium] **Container-plan contract coverage gaps** (`test/ifsboot-write.c`,
   `test/layers-write.c`): the [container-plan design](specs/design-container-plans.md)

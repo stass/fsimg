@@ -328,19 +328,15 @@ fact_next(fsimg_stream_t *stream, uint64_t *offset, fact_t *fact, bool *read,
     fsimg_error_t *error)
 {
 	unsigned char raw[FACT_BYTES];
-	size_t length;
 	fsimg_status_t status;
 
 	*read = false;
-	status = fsimg_stream_next(stream, offset, raw, sizeof(raw), &length,
+	status = fsimg_stream_next_fixed(stream, offset, raw, sizeof(raw),
 	    error);
 	if (status == FSIMG_DONE)
 		return (FSIMG_OK);
 	if (status != FSIMG_OK)
 		return (status);
-	if (length != FACT_BYTES)
-		return (apfs_corrupt(error, ROLE_TREE,
-		    "scratch record has the wrong size"));
 	fact_decode(raw, fact);
 	*read = true;
 	return (FSIMG_OK);

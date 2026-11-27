@@ -1412,19 +1412,15 @@ static fsimg_status_t
 spans_read(spans_t *spans, claim_t *claim, bool *read, fsimg_error_t *error)
 {
 	unsigned char raw[CLAIM_BYTES];
-	size_t length;
 	fsimg_status_t status;
 
 	*read = false;
-	status = fsimg_stream_next(spans->sorted, &spans->offset, raw,
-	    sizeof(raw), &length, error);
+	status = fsimg_stream_next_fixed(spans->sorted, &spans->offset, raw,
+	    sizeof(raw), error);
 	if (status == FSIMG_DONE)
 		return (FSIMG_OK);
 	if (status != FSIMG_OK)
 		return (status);
-	if (length != CLAIM_BYTES)
-		return (apfs_corrupt(error, ROLE_VERIFY,
-		    "reads a claim record of the wrong size"));
 	claim_decode(raw, claim);
 	*read = true;
 	return (FSIMG_OK);
@@ -1673,18 +1669,17 @@ event_next(fsimg_stream_t *events, uint64_t *offset, event_t *event,
     bool *read, fsimg_error_t *error)
 {
 	unsigned char raw[EVENT_BYTES];
-	size_t length;
 	uint32_t u;
 	fsimg_status_t status;
 
 	*read = false;
-	status = fsimg_stream_next(events, offset, raw, sizeof(raw), &length,
+	status = fsimg_stream_next_fixed(events, offset, raw, sizeof(raw),
 	    error);
 	if (status == FSIMG_DONE)
 		return (FSIMG_OK);
 	if (status != FSIMG_OK)
 		return (status);
-	if (length != EVENT_BYTES || raw[16] > EVENT_CLOSE)
+	if (raw[16] > EVENT_CLOSE)
 		return (apfs_corrupt(error, ROLE_VERIFY,
 		    "finds a malformed scratch record"));
 	event->position = fsimg_load_le64(raw);
@@ -1730,20 +1725,16 @@ extents_bound(verify_t *v, fsimg_error_t *error)
 	unsigned char raw[APFS_FEXT_CLAIM_BYTES];
 	apfs_fext_claim_t extent;
 	uint64_t at = 0;
-	size_t length;
 	fsimg_status_t status;
 
 	status = fsimg_stream_seal(v->file_extents, error);
 	while (status == FSIMG_OK) {
-		status = fsimg_stream_next(v->file_extents, &at, raw,
-		    sizeof(raw), &length, error);
+		status = fsimg_stream_next_fixed(v->file_extents, &at, raw,
+		    sizeof(raw), error);
 		if (status == FSIMG_DONE)
 			return (FSIMG_OK);
 		if (status != FSIMG_OK)
 			break;
-		if (length != APFS_FEXT_CLAIM_BYTES)
-			return (apfs_corrupt(error, ROLE_VERIFY,
-			    "finds a malformed scratch record"));
 		apfs_fext_claim_decode(raw, &extent);
 		status = span_add(v->extent_events, extent.volume,
 		    extent.first, extent.count, 0, EVENT_START, EVENT_END,
@@ -1864,7 +1855,6 @@ shared_load(verify_t *v, fsimg_array_t **array, uint64_t *count,
 {
 	unsigned char raw[SHARED_BYTES];
 	uint64_t at = 0, previous = 0;
-	size_t length;
 	fsimg_status_t status;
 
 	*array = NULL;
@@ -1876,17 +1866,18 @@ shared_load(verify_t *v, fsimg_array_t **array, uint64_t *count,
 		status = fsimg_array_new(&v->reader->session, SHARED_BYTES,
 		    *count, array, error);
 	for (uint64_t i = 0; status == FSIMG_OK && i < *count; i++) {
-		status = fsimg_stream_next(v->shared, &at, raw, 8, &length,
-		    error);
-		if (status == FSIMG_DONE || (status == FSIMG_OK &&
-		    (length != 8 || (i > 0 && fsimg_load_le64(raw) <=
-		    previous))))
+		status = fsimg_stream_next_fixed(v->shared, &at, raw, 8, error);
+		if (status == FSIMG_DONE)
+			return (apfs_corrupt(error, ROLE_VERIFY,
+			    "finds its list of linked inodes short"));
+		if (status != FSIMG_OK)
+			break;
+		if (i > 0 && fsimg_load_le64(raw) <= previous)
 			return (apfs_corrupt(error, ROLE_VERIFY,
 			    "finds its list of linked inodes out of order"));
 		previous = fsimg_load_le64(raw);
 		raw[8] = 0;
-		if (status == FSIMG_OK)
-			status = fsimg_array_set(*array, i, raw, error);
+		status = fsimg_array_set(*array, i, raw, error);
 	}
 	return (status);
 }

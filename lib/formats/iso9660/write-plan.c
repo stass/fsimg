@@ -309,6 +309,32 @@ encode_labels(iso_plan_t *plan)
  * Rows.
  */
 
+/* Decode the path-stream record at *cursor into path, borrowing raw, which
+ * holds ISO_PATH_STREAM_MAX bytes, and advance the cursor. Every directory,
+ * the root included, has an identifier of at least one byte, so a record
+ * no longer than its header is damaged scratch.
+ */
+fsimg_status_t
+iso_path_next(fsimg_stream_t *stream, uint64_t *cursor, unsigned char *raw,
+    iso_path_t *path, fsimg_error_t *error)
+{
+	size_t length;
+	fsimg_status_t status;
+
+	status = fsimg_stream_next(stream, cursor, raw, ISO_PATH_STREAM_MAX,
+	    &length, error);
+	if (status != FSIMG_OK)
+		return (status);
+	if (length <= ISO_PATH_STREAM_HEADER)
+		return (fsimg_error_set(error, FSIMG_ECORRUPT, 0,
+		    FSIMG_OP_WRITER, "invalid ISO 9660 path record"));
+	path->id = fsimg_load_le64(raw);
+	path->parent = fsimg_load_le16(raw + 8);
+	path->identifier = raw + ISO_PATH_STREAM_HEADER;
+	path->length = length - ISO_PATH_STREAM_HEADER;
+	return (FSIMG_OK);
+}
+
 /* The physical hierarchy may add one metadata-only directory. Every
  * driver lookup goes through this boundary; source operations continue
  * to use only the frozen catalog's IDs.
@@ -997,12 +1023,13 @@ number_directories(iso_plan_t *plan, iso_hierarchy_t hierarchy,
     fsimg_error_t *error)
 {
 	fsimg_session_t *session = &plan->common.writer->session;
-	unsigned char path[ISO_PATH_STREAM_MAX], raw[ISO_NAME_RECORD_MAX];
+	unsigned char staged[ISO_PATH_STREAM_MAX], path_raw[ISO_PATH_STREAM_MAX];
+	unsigned char name_raw[ISO_NAME_RECORD_MAX];
 	fsimg_stream_t *paths;
 	iso_name_t name;
+	iso_path_t directory;
 	iso_row_t row, child;
-	uint64_t cursor, names, id, bytes;
-	size_t length;
+	uint64_t cursor, names, bytes;
 	uint32_t number, count;
 	fsimg_status_t status;
 
@@ -1011,10 +1038,10 @@ number_directories(iso_plan_t *plan, iso_hierarchy_t hierarchy,
 	if (status != FSIMG_OK)
 		return (status);
 	paths = plan->paths[hierarchy];
-	fsimg_store_le64(path, 0);
-	fsimg_store_le16(path + 8, 1);
-	path[ISO_PATH_STREAM_HEADER] = 0;
-	status = fsimg_stream_append(paths, path, ISO_PATH_STREAM_HEADER + 1,
+	fsimg_store_le64(staged, 0);
+	fsimg_store_le16(staged + 8, 1);
+	staged[ISO_PATH_STREAM_HEADER] = 0;
+	status = fsimg_stream_append(paths, staged, ISO_PATH_STREAM_HEADER + 1,
 	    NULL, error);
 	if (status == FSIMG_OK)
 		status = iso_row_get(plan, 0, &row, error);
@@ -1029,22 +1056,21 @@ number_directories(iso_plan_t *plan, iso_hierarchy_t hierarchy,
 
 	cursor = 0;
 	for (number = 1;; number++) {
-		status = fsimg_stream_next(paths, &cursor, path, sizeof(path),
-		    &length, error);
+		status = iso_path_next(paths, &cursor, path_raw, &directory,
+		    error);
 		if (status == FSIMG_DONE)
 			break;
 		if (status == FSIMG_OK)
 			status = fsimg_session_charge(session, 0, 0, 1, error);
 		if (status != FSIMG_OK)
 			return (status);
-		id = fsimg_load_le64(path);
-		status = iso_row_get(plan, id, &row, error);
+		status = iso_row_get(plan, directory.id, &row, error);
 		if (status != FSIMG_OK)
 			return (status);
 		names = row.group[hierarchy];
 		for (uint32_t i = 0; i < row.children[hierarchy]; i++) {
 			status = iso_name_next(plan->names[hierarchy], &names,
-			    raw, &name, error);
+			    name_raw, &name, error);
 			if (status != FSIMG_OK)
 				return (status == FSIMG_DONE ? FSIMG_ECORRUPT :
 				    status);
@@ -1056,11 +1082,11 @@ number_directories(iso_plan_t *plan, iso_hierarchy_t hierarchy,
 				    "ISO 9660 hierarchy has more than 65535 "
 				    "directories"));
 			count++;
-			fsimg_store_le64(path, name.id);
-			fsimg_store_le16(path + 8, (uint16_t)number);
-			bcopy(name.identifier, path + ISO_PATH_STREAM_HEADER,
+			fsimg_store_le64(staged, name.id);
+			fsimg_store_le16(staged + 8, (uint16_t)number);
+			bcopy(name.identifier, staged + ISO_PATH_STREAM_HEADER,
 			    name.length);
-			status = fsimg_stream_append(paths, path,
+			status = fsimg_stream_append(paths, staged,
 			    ISO_PATH_STREAM_HEADER + name.length, NULL, error);
 			if (status == FSIMG_OK)
 				status = iso_row_get(plan, name.id, &child,
@@ -1240,21 +1266,20 @@ static fsimg_status_t
 size_directories(iso_plan_t *plan, iso_hierarchy_t hierarchy,
     fsimg_error_t *error)
 {
-	unsigned char path[ISO_PATH_STREAM_MAX];
+	unsigned char raw[ISO_PATH_STREAM_MAX];
+	iso_path_t path;
 	uint64_t cursor;
-	size_t length;
 	fsimg_status_t status;
 
 	cursor = 0;
 	for (;;) {
-		status = fsimg_stream_next(plan->paths[hierarchy], &cursor,
-		    path, sizeof(path), &length, error);
+		status = iso_path_next(plan->paths[hierarchy], &cursor, raw,
+		    &path, error);
 		if (status == FSIMG_DONE)
 			return (FSIMG_OK);
 		if (status != FSIMG_OK)
 			return (status);
-		status = size_directory(plan, hierarchy, fsimg_load_le64(path),
-		    error);
+		status = size_directory(plan, hierarchy, path.id, error);
 		if (status != FSIMG_OK)
 			return (status);
 	}
@@ -1280,29 +1305,28 @@ static fsimg_status_t
 place_directories(iso_plan_t *plan, iso_hierarchy_t hierarchy,
     uint64_t *next, fsimg_error_t *error)
 {
-	unsigned char path[ISO_PATH_STREAM_MAX];
+	unsigned char raw[ISO_PATH_STREAM_MAX];
+	iso_path_t path;
 	iso_row_t row;
-	uint64_t cursor, id;
-	size_t length;
+	uint64_t cursor;
 	fsimg_status_t status;
 
 	cursor = 0;
 	for (;;) {
-		status = fsimg_stream_next(plan->paths[hierarchy], &cursor,
-		    path, sizeof(path), &length, error);
+		status = iso_path_next(plan->paths[hierarchy], &cursor, raw,
+		    &path, error);
 		if (status == FSIMG_DONE)
 			return (FSIMG_OK);
 		if (status != FSIMG_OK)
 			return (status);
-		id = fsimg_load_le64(path);
-		status = iso_row_get(plan, id, &row, error);
+		status = iso_row_get(plan, path.id, &row, error);
 		if (status != FSIMG_OK)
 			return (status);
 		row.block[hierarchy] = (uint32_t)*next;
 		status = advance(next, row.bytes[hierarchy] / ISO_BLOCK_BYTES,
 		    error);
 		if (status == FSIMG_OK)
-			status = iso_row_set(plan, id, &row, error);
+			status = iso_row_set(plan, path.id, &row, error);
 		if (status != FSIMG_OK)
 			return (status);
 	}

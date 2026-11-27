@@ -129,20 +129,17 @@ owner_next(fsimg_reader_t *reader, qnx6_owner_cursor_t *owners,
 {
 	unsigned char record[OWNER_RECORD_BYTES];
 	uint32_t blocks, first, count;
-	size_t length;
 	fsimg_status_t status;
 
 	blocks = qnx6_state(reader)->geometry.blocks;
-	status = fsimg_stream_next(owners->stream, &owners->cursor, record,
-	    sizeof(record), &length, error);
+	status = fsimg_stream_next_fixed(owners->stream, &owners->cursor,
+	    record, sizeof(record), error);
 	if (status == FSIMG_DONE) {
 		owners->exhausted = true;
 		return (FSIMG_OK);
 	}
 	if (status != FSIMG_OK)
 		return (status);
-	if (length != sizeof(record))
-		return (qnx6_corrupt(error, "invalid QNX6 ownership record"));
 	first = fsimg_load_le32(record);
 	count = fsimg_load_le32(record + 4);
 	if (first >= blocks || count == 0 || count > blocks - first)
@@ -234,18 +231,15 @@ reference_next(fsimg_stream_t *sorted, uint64_t *cursor, uint32_t *next,
 {
 	unsigned char record[4];
 	uint32_t reference;
-	size_t length;
 	fsimg_status_t status;
 
 	*next = 0;
-	status = fsimg_stream_next(sorted, cursor, record, sizeof(record),
-	    &length, error);
+	status = fsimg_stream_next_fixed(sorted, cursor, record, sizeof(record),
+	    error);
 	if (status == FSIMG_DONE)
 		return (FSIMG_OK);
 	if (status != FSIMG_OK)
 		return (status);
-	if (length != sizeof(record))
-		return (qnx6_corrupt(error, "invalid QNX6 reference record"));
 	reference = fsimg_load_le32(record);
 	if (reference == 0)
 		return (qnx6_corrupt(error, "invalid QNX6 reference record"));

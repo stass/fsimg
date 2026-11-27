@@ -243,17 +243,16 @@ static fsimg_status_t
 next_reservation(fat_alias_cursor_t *cursor, fsimg_error_t *error)
 {
 	unsigned char raw[16];
-	size_t length;
 	fsimg_status_t status;
 
-	status = fsimg_stream_next(cursor->stream, &cursor->offset, raw,
-	    sizeof(raw), &length, error);
+	status = fsimg_stream_next_fixed(cursor->stream, &cursor->offset, raw,
+	    sizeof(raw), error);
 	cursor->available = status == FSIMG_OK;
 	if (status == FSIMG_DONE)
 		return (FSIMG_OK);
 	if (status != FSIMG_OK)
 		return (status);
-	if (length != sizeof(raw) || fsimg_load_le64(raw + 8) > 0x0fffffff)
+	if (fsimg_load_le64(raw + 8) > 0x0fffffff)
 		return (fsimg_error_set(error, FSIMG_ECORRUPT, 0,
 		    FSIMG_OP_WRITER, "invalid FAT alias reservation"));
 	cursor->parent_id = fsimg_load_le64(raw);

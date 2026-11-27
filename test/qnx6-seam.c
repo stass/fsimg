@@ -96,7 +96,7 @@ open_reader(fsimg_ctx_t *ctx, memory_image_t *image, fsimg_io_t **io,
 	CHECK(fsimg_reader_open(ctx, *io, NULL, reader, NULL) == FSIMG_OK);
 }
 
-/* One sealed scratch record, with the decoder's full record capacity. */
+/* One sealed scratch record, with capacity for the supplied record. */
 static fsimg_stream_t *
 record_stream(fsimg_reader_t *reader, uint32_t capacity, const void *record,
     size_t length)
@@ -110,13 +110,14 @@ record_stream(fsimg_reader_t *reader, uint32_t capacity, const void *record,
 	return (stream);
 }
 
-/* A complete reference is decoded; a short reference is corrupt and must
+/* A complete reference is decoded; a short or long reference is corrupt and must
  * leave the caller's zero sentinel untouched.
  */
 static void
 test_reference_next(fsimg_reader_t *reader)
 {
 	const unsigned char short_record[] = { 0xff, 0xff };
+	const unsigned char long_record[5] = { 0xff, 0xff, 0xff, 0xff, 0xff };
 	unsigned char record[4];
 	fsimg_stream_t *stream;
 	uint64_t cursor;
@@ -137,9 +138,17 @@ test_reference_next(fsimg_reader_t *reader)
 	CHECK(reference_next(stream, &cursor, &next, NULL) == FSIMG_ECORRUPT);
 	fsimg_stream_free(stream);
 	CHECK(next == 0);
+
+	stream = record_stream(reader, sizeof(long_record), long_record,
+	    sizeof(long_record));
+	cursor = 0;
+	next = 0;
+	CHECK(reference_next(stream, &cursor, &next, NULL) == FSIMG_ECORRUPT);
+	CHECK(next == 0);
+	fsimg_stream_free(stream);
 }
 
-/* A complete ownership run updates the cursor's decoded fields. A short
+/* A complete ownership run updates the cursor's decoded fields. A short or long
  * run is corrupt and leaves those fields untouched, as required by
  * specs/design-binary-primitives.md, "Bounds belong to the record boundary".
  */
@@ -147,6 +156,7 @@ static void
 test_owner_next(fsimg_reader_t *reader)
 {
 	unsigned char record[OWNER_RECORD_BYTES];
+	unsigned char long_record[OWNER_RECORD_BYTES + 1] = { 0 };
 	qnx6_owner_cursor_t owners;
 
 	fsimg_store_le32(record, 4);
@@ -164,16 +174,24 @@ test_owner_next(fsimg_reader_t *reader)
 	CHECK(owner_next(reader, &owners, NULL) == FSIMG_ECORRUPT);
 	CHECK(owners.first == 1 && owners.end == 3 && owners.owner == 11);
 	fsimg_stream_free(owners.stream);
+
+	owners = (qnx6_owner_cursor_t){ .first = 1, .end = 3, .owner = 11 };
+	owners.stream = record_stream(reader, sizeof(long_record), long_record,
+	    sizeof(long_record));
+	CHECK(owner_next(reader, &owners, NULL) == FSIMG_ECORRUPT);
+	CHECK(owners.first == 1 && owners.end == 3 && owners.owner == 11);
+	fsimg_stream_free(owners.stream);
 }
 
 /* A full record naming allocated system block zero passes the bitmap
- * check; a short record is corrupt. test_owner_next also checks
- * that a short record leaves the decoded cursor untouched.
+ * check; a short or long record is corrupt. test_owner_next also checks
+ * that either wrong length leaves the decoded cursor untouched.
  */
 static void
 test_check_recorded(fsimg_reader_t *reader)
 {
 	const unsigned char short_record[] = { 0xff, 0xff };
+	const unsigned char long_record[5] = { 0xff, 0xff, 0xff, 0xff, 0xff };
 	fsimg_qnx6_reader_t *qnx6 = qnx6_state(reader);
 	unsigned char record[4];
 
@@ -184,6 +202,10 @@ test_check_recorded(fsimg_reader_t *reader)
 	fsimg_stream_free(qnx6->record);
 	qnx6->record = record_stream(reader, sizeof(record), short_record,
 	    sizeof(short_record));
+	CHECK(check_recorded(reader, NULL) == FSIMG_ECORRUPT);
+	fsimg_stream_free(qnx6->record);
+	qnx6->record = record_stream(reader, sizeof(long_record), long_record,
+	    sizeof(long_record));
 	CHECK(check_recorded(reader, NULL) == FSIMG_ECORRUPT);
 	fsimg_stream_free(qnx6->record);
 	qnx6->record = NULL;

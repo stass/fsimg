@@ -350,7 +350,6 @@ tile_records(fsimg_chunk_index_t *index, fsimg_stream_t *sorted,
 	unsigned char raw[CHUNK_RECORD_BYTES];
 	fsimg_chunk_t chunk;
 	uint64_t cursor, expected, record, capacity;
-	size_t length;
 	fsimg_status_t status;
 
 	status = fsimg_store_new(index->session, &index->records, error);
@@ -360,14 +359,14 @@ tile_records(fsimg_chunk_index_t *index, fsimg_stream_t *sorted,
 	expected = 0;
 	capacity = 0;
 	for (record = 0;; record++) {
-		status = fsimg_stream_next(sorted, &cursor, raw, sizeof(raw),
-		    &length, error);
+		status = fsimg_stream_next_fixed(sorted, &cursor, raw,
+		    sizeof(raw), error);
 		if (status == FSIMG_DONE)
 			break;
 		if (status != FSIMG_OK)
 			return (status);
 		record_decode(raw, &chunk);
-		if (length != sizeof(raw) || !chunk_valid(index, &chunk))
+		if (!chunk_valid(index, &chunk))
 			return (chunk_corrupt(index, error,
 			    "record changed in scratch"));
 		if (chunk.disk_offset < expected)

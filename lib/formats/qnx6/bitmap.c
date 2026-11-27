@@ -25,7 +25,6 @@ check_recorded(fsimg_reader_t *reader, fsimg_error_t *error)
 	unsigned char record[4];
 	uint64_t cursor;
 	uint32_t block;
-	size_t length;
 	bool allocated;
 	fsimg_status_t status;
 
@@ -34,14 +33,12 @@ check_recorded(fsimg_reader_t *reader, fsimg_error_t *error)
 		return (status);
 	cursor = 0;
 	for (;;) {
-		status = fsimg_stream_next(qnx6->record, &cursor, record,
-		    sizeof(record), &length, error);
+		status = fsimg_stream_next_fixed(qnx6->record, &cursor, record,
+		    sizeof(record), error);
 		if (status == FSIMG_DONE)
 			return (FSIMG_OK);
 		if (status != FSIMG_OK)
 			return (status);
-		if (length != sizeof(record))
-			return (qnx6_corrupt(error, "invalid QNX6 bitmap record"));
 		block = fsimg_load_le32(record);
 		if (block >= qnx6->geometry.blocks)
 			return (qnx6_corrupt(error, "invalid QNX6 bitmap record"));

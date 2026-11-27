@@ -354,7 +354,6 @@ qnx4_locator_build(fsimg_reader_t *reader, fsimg_extent_index_t *index,
 	fsimg_stream_t *sorted;
 	unsigned char record[LOCATOR_RECORD_BYTES];
 	uint64_t cursor;
-	size_t length;
 	fsimg_status_t status;
 
 	locator->runs = NULL;
@@ -375,10 +374,8 @@ qnx4_locator_build(fsimg_reader_t *reader, fsimg_extent_index_t *index,
 		    fill.count, &locator->runs, error);
 	cursor = 0;
 	while (status == FSIMG_OK && locator->count < fill.count) {
-		status = fsimg_stream_next(sorted, &cursor, record,
-		    sizeof(record), &length, error);
-		if (status == FSIMG_OK && length != sizeof(record))
-			status = qnx4_corrupt(error, "invalid QNX4 locator record");
+		status = fsimg_stream_next_fixed(sorted, &cursor, record,
+		    sizeof(record), error);
 		if (status == FSIMG_OK)
 			status = fsimg_array_set(locator->runs, locator->count,
 			    record, error);

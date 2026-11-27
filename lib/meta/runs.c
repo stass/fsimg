@@ -235,7 +235,6 @@ fsimg_owner_runs_next(fsimg_owner_runs_t *runs, fsimg_owner_run_t *out,
 	unsigned char record[RUN_RECORD_BYTES];
 	char message[sizeof(((fsimg_error_t *)NULL)->message)];
 	uint64_t stream_offset, first, count, shared_end;
-	size_t length;
 	fsimg_status_t status;
 
 	if (out != NULL)
@@ -250,17 +249,14 @@ fsimg_owner_runs_next(fsimg_owner_runs_t *runs, fsimg_owner_run_t *out,
 		    "ownership runs are not ready for reading"));
 
 	stream_offset = runs->stream_offset;
-	status = fsimg_stream_next(runs->stream, &stream_offset, record,
-	    sizeof(record), &length, error);
+	status = fsimg_stream_next_fixed(runs->stream, &stream_offset, record,
+	    sizeof(record), error);
 	if (status == FSIMG_DONE) {
 		runs->state = OWNER_RUNS_EXHAUSTED;
 		return (FSIMG_DONE);
 	}
 	if (status != FSIMG_OK)
 		return (runs_fail(runs, status));
-	if (length != RUN_RECORD_BYTES)
-		return (runs_fail(runs, fsimg_error_set(error, FSIMG_ECORRUPT, 0,
-		    FSIMG_OP_METADATA, "malformed ownership scratch record")));
 	/* Append admitted only valid claims and sealing sorted them, so an
 	 * invalid or out-of-order one here is damaged scratch. An overlap may
 	 * come from the image or scratch.

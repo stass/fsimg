@@ -258,11 +258,8 @@ header_claims(fsimg_reader_t *reader, fsimg_error_t *error)
 }
 
 static fsimg_status_t
-claim_decode(const unsigned char *raw, size_t length, claim_t *claim,
-    fsimg_error_t *error)
+claim_decode(const unsigned char *raw, claim_t *claim, fsimg_error_t *error)
 {
-	if (length != CLAIM_BYTES)
-		return (iso_corrupt(error, "invalid ISO 9660 claim record"));
 	claim->start = fsimg_load_be64(raw);
 	claim->end = fsimg_load_be64(raw + 8);
 	claim->class = raw[16];
@@ -295,7 +292,6 @@ claims_sweep(fsimg_session_t *session, fsimg_stream_t *claims,
 	unsigned char raw[CLAIM_BYTES];
 	claim_t claim = { 0 }, metadata = { 0 };
 	uint64_t cursor, data_end, covered, first, last;
-	size_t length;
 	bool open, have_metadata;
 	fsimg_status_t status;
 
@@ -303,14 +299,14 @@ claims_sweep(fsimg_session_t *session, fsimg_stream_t *claims,
 	cursor = data_end = covered = 0;
 	have_metadata = false;
 	for (;;) {
-		status = fsimg_stream_next(claims, &cursor, raw, sizeof(raw),
-		    &length, error);
+		status = fsimg_stream_next_fixed(claims, &cursor, raw,
+		    sizeof(raw), error);
 		if (status == FSIMG_DONE)
 			return (FSIMG_OK);
 		if (status == FSIMG_OK)
 			status = fsimg_session_charge(session, 0, 0, 1, error);
 		if (status == FSIMG_OK)
-			status = claim_decode(raw, length, &claim, error);
+			status = claim_decode(raw, &claim, error);
 		if (status != FSIMG_OK)
 			return (status);
 		open = have_metadata && metadata.end > claim.start;

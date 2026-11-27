@@ -188,13 +188,14 @@ emit_path_tables(iso_plan_t *plan, iso_hierarchy_t hierarchy,
     fsimg_emit_t *emit, fsimg_error_t *error)
 {
 	unsigned char *buffer = fsimg_emit_buffer(emit);
-	unsigned char path[ISO_PATH_STREAM_MAX];
+	unsigned char raw[ISO_PATH_STREAM_MAX];
 	unsigned char encoded[ISO_PATH_HEADER_BYTES + ISO_JOLIET_IDENTIFIER_MAX];
 	iso_path_record_t record;
+	iso_path_t path;
 	sequence_t tables[2];
 	iso_row_t row;
 	uint64_t cursor, written;
-	size_t length, encoded_length;
+	size_t encoded_length;
 	fsimg_status_t status;
 
 	for (unsigned t = 0; t < 2; t++) {
@@ -207,24 +208,20 @@ emit_path_tables(iso_plan_t *plan, iso_hierarchy_t hierarchy,
 	cursor = 0;
 	written = 0;
 	for (;;) {
-		status = fsimg_stream_next(plan->paths[hierarchy], &cursor,
-		    path, sizeof(path), &length, error);
+		status = iso_path_next(plan->paths[hierarchy], &cursor, raw,
+		    &path, error);
 		if (status == FSIMG_DONE)
 			break;
 		if (status != FSIMG_OK)
 			return (status);
-		if (length <= ISO_PATH_STREAM_HEADER)
-			return (fsimg_error_set(error, FSIMG_ECORRUPT, 0,
-			    FSIMG_OP_WRITER, "invalid ISO 9660 path record"));
-		status = iso_row_get(plan, fsimg_load_le64(path), &row, error);
+		status = iso_row_get(plan, path.id, &row, error);
 		if (status != FSIMG_OK)
 			return (status);
 		bzero(&record, sizeof(record));
 		record.extent = row.block[hierarchy];
-		record.parent = fsimg_load_le16(path + 8);
-		record.length = (uint8_t)(length - ISO_PATH_STREAM_HEADER);
-		bcopy(path + ISO_PATH_STREAM_HEADER, record.identifier,
-		    record.length);
+		record.parent = path.parent;
+		record.length = (uint8_t)path.length;
+		bcopy(path.identifier, record.identifier, record.length);
 		for (unsigned t = 0; t < 2; t++) {
 			encoded_length = iso_path_record_encode(&record, t == 1,
 			    encoded);
@@ -546,21 +543,21 @@ static fsimg_status_t
 emit_directories(iso_plan_t *plan, iso_hierarchy_t hierarchy,
     fsimg_emit_t *emit, fsimg_error_t *error)
 {
-	unsigned char path[ISO_PATH_STREAM_MAX];
+	unsigned char raw[ISO_PATH_STREAM_MAX];
+	iso_path_t path;
 	uint64_t cursor;
-	size_t length;
 	fsimg_status_t status;
 
 	cursor = 0;
 	for (;;) {
-		status = fsimg_stream_next(plan->paths[hierarchy], &cursor,
-		    path, sizeof(path), &length, error);
+		status = iso_path_next(plan->paths[hierarchy], &cursor, raw,
+		    &path, error);
 		if (status == FSIMG_DONE)
 			return (FSIMG_OK);
 		if (status != FSIMG_OK)
 			return (status);
-		status = emit_directory(plan, hierarchy, emit,
-		    fsimg_load_le64(path), error);
+		status = emit_directory(plan, hierarchy, emit, path.id,
+		    error);
 		if (status != FSIMG_OK)
 			return (status);
 	}

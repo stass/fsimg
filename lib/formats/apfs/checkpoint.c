@@ -385,7 +385,6 @@ candidates_select(apfs_container_t *container, fsimg_store_t *slots,
 	slot_t slot;
 	uint64_t cursor = 0, previous = 0;
 	uint32_t index;
-	size_t length;
 	fsimg_status_t status;
 	bool found = false, whole;
 
@@ -395,15 +394,12 @@ candidates_select(apfs_container_t *container, fsimg_store_t *slots,
 		status = fsimg_stream_sort(candidates, candidate_compare, NULL,
 		    NULL, &sorted, error);
 	while (status == FSIMG_OK) {
-		status = fsimg_stream_next(sorted, &cursor, raw, sizeof(raw),
-		    &length, error);
+		status = fsimg_stream_next_fixed(sorted, &cursor, raw,
+		    sizeof(raw), error);
 		if (status == FSIMG_DONE) {
 			status = FSIMG_OK;
 			break;
 		}
-		if (status == FSIMG_OK && length != sizeof(raw))
-			status = apfs_corrupt(error, ROLE_RING,
-			    "candidate record is malformed");
 		if (status != FSIMG_OK)
 			break;
 		index = fsimg_load_le32(raw + 8);
@@ -569,14 +565,13 @@ mappings_check(apfs_container_t *container, fsimg_stream_t *stream,
 	fsimg_stream_t *sorted = NULL;
 	apfs_cpm_t mapping;
 	uint64_t cursor = 0, end = 0;
-	size_t length;
 	fsimg_status_t status;
 
 	status = fsimg_stream_sort(stream, mapping_address_compare, NULL, NULL,
 	    &sorted, error);
 	while (status == FSIMG_OK) {
-		status = fsimg_stream_next(sorted, &cursor, raw, sizeof(raw),
-		    &length, error);
+		status = fsimg_stream_next_fixed(sorted, &cursor, raw,
+		    sizeof(raw), error);
 		if (status == FSIMG_DONE) {
 			status = FSIMG_OK;
 			break;
@@ -607,7 +602,6 @@ mappings_index(apfs_container_t *container, fsimg_stream_t *stream,
 	unsigned char raw[MAPPING_BYTES];
 	fsimg_stream_t *sorted = NULL;
 	uint64_t cursor = 0, previous = 0, count = 0;
-	size_t length;
 	fsimg_status_t status;
 
 	status = fsimg_stream_sort(stream, mapping_oid_compare, NULL, NULL,
@@ -616,8 +610,8 @@ mappings_index(apfs_container_t *container, fsimg_stream_t *stream,
 		status = fsimg_store_new(&container->reader->session,
 		    &container->mappings, error);
 	while (status == FSIMG_OK) {
-		status = fsimg_stream_next(sorted, &cursor, raw, sizeof(raw),
-		    &length, error);
+		status = fsimg_stream_next_fixed(sorted, &cursor, raw,
+		    sizeof(raw), error);
 		if (status == FSIMG_DONE) {
 			status = FSIMG_OK;
 			break;

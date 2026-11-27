@@ -66,6 +66,13 @@ fsimg_status_t fsimg_stream_append(fsimg_stream_t *, const void *, size_t,
 fsimg_status_t fsimg_stream_seal(fsimg_stream_t *, fsimg_error_t *);
 fsimg_status_t fsimg_stream_next(fsimg_stream_t *, uint64_t *, void *, size_t,
     size_t *, fsimg_error_t *);
+/* Read a record that must be exactly the given size, the read every reader
+ * of fixed-size records uses. A record of any other length is damaged
+ * scratch: FSIMG_ECORRUPT, with the buffer and cursor left unchanged, so a
+ * caller never decodes the bytes of a wrong-length record.
+ */
+fsimg_status_t fsimg_stream_next_fixed(fsimg_stream_t *, uint64_t *, void *,
+    size_t, fsimg_error_t *);
 fsimg_stream_mark_t fsimg_stream_mark(const fsimg_stream_t *);
 fsimg_status_t fsimg_stream_rewind(fsimg_stream_t *, fsimg_stream_mark_t,
     fsimg_error_t *);
