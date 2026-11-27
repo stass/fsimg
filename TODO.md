@@ -32,8 +32,6 @@ Release tasks:
 * [ ] [Low] Documentation: label APFS experimental in the `--formats` output
   (the format registry has no field for it; the README and manual say the
   list does not mark it).
-* [ ] [Medium] NEWS: summarize the whole first release and list known
-  issues (UFS publication handoff, holes extracted as zeros, limits).
 * [ ] [Medium] Release candidate gates, once on the tagged tree: `distcheck`
   from the tarball on macOS, Ubuntu 22.04 and 24.04, Debian 12 and 13, and
   FreeBSD 14 and 15, with and without zstd and xz; the full sanitizer and
@@ -52,7 +50,7 @@ Worth doing first if cheap (not blocking):
   with older kernel headers silently has none and only warns at run time),
   and a configure option can require one, which CI and packagers set.
 * **APFS verifier refuses `dissect-apfs-snapshot`**,
-  **UFS publication handoff** (or a known issue), **Worker sanitizer exit
+  **UFS publication handoff**, **Worker sanitizer exit
   after an error frame is lost**, **Static consumers miss the optional
   libraries' dependencies**, **Directory key scratch lives on the stack** (document
   a minimum thread stack), **Encrypted disk images read as unrecognized**,

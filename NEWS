@@ -1,5 +1,101 @@
 fsimg 0.1.0 (unreleased)
 
+Summary
+
+fsimg is a filesystem image tool and an embeddable C11 library, libfsimg,
+under the BSD-2-Clause license. It creates, inspects, lists, verifies and
+extracts filesystem images without mounting them, and needs no root
+privileges, kernel filesystem driver or external filesystem utility for image
+files. The command is shaped like tar (c, t, x, i and W, with -f naming the
+image). It runs on 64-bit FreeBSD, Linux and macOS and needs only libc, the
+host OS APIs and the system zlib; libzstd and liblzma are used when the build
+finds them.
+
+Filesystems. fsimg lists, extracts, verifies and creates: FAT12, FAT16 and
+FAT32; exFAT (ordinary one-FAT volumes); ISO 9660 with Rock Ridge, Joliet and
+El Torito; EROFS (reads LZ4, DEFLATE, MicroLZMA and Zstandard volumes, creates
+uncompressed or LZ4 ones); HFS Plus and HFSX (clean, unjournaled volumes);
+QNX4; QNX6 Power-Safe, in either byte order; and QNX ImageFS (created
+nonbootable). APFS (unencrypted containers) is experimental.
+
+Disk layers. fsimg reads GPT, MBR and Apple Partition Map disks, DMG, fixed
+VHD, Android sparse images, gzip, zstd and xz streams, the QNX boot image
+(ifsboot) and the Harman-Becker hbcifs container. It writes all of these but
+Apple Partition Map and hbcifs: DMG as UDRO or UDZO, ifsboot for qualified
+machine and compression combinations. -F names a stack from the inside out,
+as in fat32/gpt/dmg. fsimg builds new images and reads existing ones; it does
+not edit or repair an image in place.
+
+Building. -M finds the smallest volume, -R makes an image reproducible, cW
+verifies a staged image before publishing it, cn plans without writing, and an
+mtree manifest sets ownership and permissions without touching host files.
+Memory follows a budget (256 MiB by default), not the size of the image or
+the tree; large metadata spills to scratch files.
+
+Safety. Images and source trees are untrusted. Extraction creates one fresh
+private directory (mode 0700) with descriptor-relative, no-follow operations,
+never merges with existing files or overwrites them, and restores no
+privileged metadata; the privacy depends on a filesystem that enforces
+ownership. The CLI confines its worker with an OS sandbox: Landlock with
+seccomp on Linux (x86-64 and AArch64), Capsicum on FreeBSD and Seatbelt on
+macOS. -S auto, the default, warns when no backend is available and
+continues; -S required refuses to run unconfined; -S off disables
+confinement. -l sets resource limits.
+
+Library. libfsimg(3) reads, creates, verifies and extracts through the same
+drivers as the command, accepts callback-backed file content, and neither
+prints, exits, changes process-wide policy nor sandboxes its caller. The
+shared library exports exactly the functions fsimg.h declares. Before 1.0 the
+interface is not stable: a 0.x minor release may change it incompatibly and a
+patch release keeps it (libfsimg(3), COMPATIBILITY).
+
+Known issues
+
+* APFS is experimental. Its verifier has known gaps and refuses at least one
+  image other tools read. Some of its rules are provisional, and fsck_apfs
+  has checked the writer's output only for containers up to 8 GiB.
+  fsimg --formats does not mark APFS as experimental. Extended attributes,
+  which APFS uses for Finder information and resource forks, are neither
+  listed nor extracted, and the writer stores none.
+* Interior holes of a file extract as written zeros. The reader reports a
+  body with interior zero extents as one data range, so extraction writes the
+  zeros. The measured case is the EROFS chunk hole: with the output limit
+  raised, extracting a 3 MB EROFS image holding a 5 GiB chunked file writes
+  5 GiB. Holes count against the
+  output limit, which defaults to 16 times the volume's length, so a sparse
+  volume whose files exceed that needs -l output=BYTES or -l output=unlimited.
+* On FreeBSD with UFS, the kernel can change a published file's ctime after
+  fsimg publishes it, with no change to its bytes. fsimg or libfsimg opening
+  the file immediately can refuse it as changed (FSIMG_ESOURCE_CHANGED). fsimg
+  keeps this conservative check and does not promise an immediate
+  publication-to-reader handoff on UFS.
+* max_work, the limit on processing effort, has no default, and neither do
+  the CLI's -l work and -l seconds, so a hostile image's running time is not
+  bounded by default. Every other limit has a finite default. A program or
+  user processing untrusted images who needs a bound sets max_work (-l
+  work=N) or, in the CLI, -l seconds=N for a deadline.
+* A Linux build on x86-64 or AArch64 whose kernel headers predate Landlock
+  ABI 3 (Linux 6.2; the stock headers of Ubuntu 22.04, for example) has no
+  sandbox backend, and a kernel without ABI 3 gives the same result at run
+  time. The default -S auto warns that confinement is unavailable and
+  continues, and -S required refuses.
+* On macOS, Seatbelt grants follow paths, so another user who can rename a
+  directory on a granted path could move one of the invoking user's private
+  directories into its name, which a compromised worker could then read and,
+  through a writable role, change. Before starting the worker the coordinator
+  checks that no other user can rebind a granted path; the check is a
+  best-effort report, not a guarantee, and a change authorized by an ACL entry
+  since removed can still land. When the check fails or cannot be made,
+  confinement stays active and fsimg warns on stderr before parsing: a
+  warning under both -S auto and -S required. Keep the output,
+  scratch, manifest and source directories under directories no other user
+  has ever been granted rights over.
+* A volume that does not enforce ownership, such as an external APFS or HFS+
+  volume on macOS (mounted noowners) or Linux vfat with a permissive fmask,
+  defeats the private-directory check: other users can read or replace what
+  fsimg writes there. Keep output, staging and scratch off such volumes when
+  other users are not trusted.
+
 APFS containers can be read, verified and created. `fsimg i`, `t`, `x`, `x -O`
 and `W` open an unencrypted APFS container, bare or inside GPT, an Apple
 Partition Map or a DMG. `i` reports one volume with its name as the label, its
@@ -18,17 +114,22 @@ the container and the selected volume structurally: the space manager, the
 object maps, the trees, link and child counts, and sibling names that are equal
 under the volume's comparison. A damaged block-0 magic opens only with
 `--force`, and a truncated container whose missing tail nothing read
-references reports the missing bytes. Encrypted, Fusion and sealed volumes are
-refused as unsupported. `-o snapshot=NAME` opens a snapshot of the selected
-volume by its exact name: `t` and `x` deliver the volume as it stood when the
-snapshot was taken, `i` reports the snapshot's transaction as `read_xid` and
-the snapshot's object counts, and `W` opens the snapshot and then checks the
-live volume. `W` also checks a volume's snapshots: each snapshot's records,
-superblock and extent-reference tree, the object map's snapshot records, and
-every data block's reference count summed over the live and snapshot trees;
-the allocated block count of a volume with snapshots is not checked. A name the volume does not hold is an invalid argument; a
-snapshot with flags set, or one of a volume that keeps dataless snapshots, is
-refused as unsupported.
+references reports the missing bytes. Encrypted and Fusion volumes are refused
+as unsupported, and a sealed volume reads with each filesystem-tree node it
+reads checked against the seal's root hash, a check of the metadata's
+integrity, not of authenticity. File contents and extent maps are not checked
+against the seal. A sealed volume's snapshots, a broken seal and a seal hashed
+other than with SHA-256 are refused as unsupported. `-o snapshot=NAME` opens a
+snapshot of the selected volume by its exact name: `t` and `x` deliver the
+volume as it stood when the snapshot was taken, `i` reports the snapshot's
+transaction as `read_xid` and the snapshot's object counts, and `W` opens the
+snapshot and then checks the live volume. `W` also checks a volume's snapshots:
+each snapshot's records, superblock and extent-reference tree, the object map's
+snapshot records, and every data block's reference count summed over the live
+and snapshot trees; the allocated block count of a volume with snapshots is not
+checked. A name the volume does not hold is an invalid argument; a snapshot
+with flags set, or one of a volume that keeps dataless snapshots, is refused as
+unsupported.
 
 `c -F apfs` creates a container with one volume of 4096-byte blocks, also
 inside `gpt` and `gpt/dmg`. Automatic sizing picks the smallest container that
