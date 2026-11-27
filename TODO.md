@@ -1,5 +1,75 @@
 # Open work
 
+## 0.1 release
+
+The checklist for the first public release, from a triage of every item
+below. An entry names an item elsewhere in this file by its title; a
+release task with no item of its own is described here. Delete an entry
+when its work lands. QNX6 automotive qualification is deferred past 0.1,
+and APFS ships labelled experimental.
+
+Blockers:
+
+* [ ] [High] **A supervision error can cut a record** and **A failed final
+  report exits silently** (CLI): `--json` output must never end mid-record,
+  and every failure must say why.
+* [ ] [High] Untrusted images that cost hours: **Payload verification fills
+  every zero extent** and **exFAT listing cost with shared allocations**.
+  Fix both, or, as a stopgap the owner decides, give `max_work` a finite
+  default scaled to the image.
+* [ ] [High] **QNX6 verification decodes short scratch records before
+  checking length**, and **QNX6 and QNX4 plan rows are trusted when read
+  back** (audit which row fields reach a size, offset or copy length).
+* [ ] [High] An exFAT fuzz target (`fuzz/`): every other on-disk format has
+  one and exFAT has none; the rest of the forced-identity fuzzing item
+  stays post-0.1.
+* [ ] [High] **Shared-library export list**, with an ABI policy for 0.x:
+  what `-version-info` changes mean, the conventions for public structs, and
+  an ABI dump of the release to compare later ones against.
+* [ ] [High] Build portability: **GCC 11 fails the -Werror build**, and
+  `-Werror` moves out of `AM_CFLAGS` into an opt-in configure switch that CI
+  enables, so a release tarball builds on compilers newer than the release.
+* [ ] [High] **No check runs confinement on glibc 2.33 to 2.38**: one
+  `ci-check.sh` run each on Ubuntu 22.04 and Debian 12 before the release.
+* [ ] [High] The landing gates of **EROFS reader, verifier and writer**
+  (sanitizers, fuzzing, CI, Linux and FreeBSD).
+* [ ] [High] The Linux and FreeBSD runs of the split sandbox grants under
+  **Tar-like CLI and image layers**.
+
+Release tasks:
+
+* [ ] [High] Licensing audit: SPDX headers on every shipped file, the
+  `third-party/` licence texts distributed and documented for binary
+  packages, the clean-room records of the LZO1X and NRV2B decoders
+  (`specs/design-codecs.md`), and no oracle tool code in the tarball.
+* [ ] [Medium] Documentation: label APFS experimental in the README, the
+  manual and `--formats`; make the README feature bullet name every
+  supported format; state that a build without Landlock headers, such as a
+  stock Ubuntu 22.04 one, warns that confinement is unavailable, and that
+  `-S required` then refuses.
+* [ ] [Medium] NEWS: summarize the whole first release and list known
+  issues (UFS publication handoff, holes extracted as zeros, limits).
+* [ ] [Medium] A `SECURITY.md` saying how to report a vulnerability.
+* [ ] [Medium] Release candidate gates, once on the tagged tree: `distcheck`
+  from the tarball on macOS, Ubuntu 22.04 and 24.04, Debian 12 and 13, and
+  FreeBSD 14 and 15, with and without zstd and xz; the full sanitizer and
+  fuzz matrix; Seatbelt on the current and previous macOS release.
+* [ ] [Medium] Tag, signed tarball and checksums; `fsimg --version` reports
+  0.1.0. The owner pushes.
+
+Worth doing first if cheap (not blocking):
+
+* **APFS writer large-container paths** (or state the bound in the
+  experimental note), **APFS verifier refuses `dissect-apfs-snapshot`**,
+  **UFS publication handoff** (or a known issue), **Worker sanitizer exit
+  after an error frame is lost**, **Static consumers miss the optional
+  libraries' dependencies**, **Directory key scratch lives on the stack** (document
+  a minimum thread stack), **Encrypted disk images read as unrecognized**,
+  **Automatic selection hides a truncation**, **Reserved FAT entries checked
+  at open**, **FAT volume-label escape**, the misleading `--force` hints, and
+  the CI flakes (worker latency, `test-staged-verify`, spec oracle `EINTR`,
+  spec SIGTERM and load timeouts).
+
 ## Major initiatives
 
 * [Low] **Rule-derived tables and local policy templates** (deferred; the
@@ -234,7 +304,6 @@
     intermediate and spool roles with their Capsicum rights and a stream
     creation's data channel, with its `CAP_FSTAT` right, have likewise run
     only unconfined (`cmd/fsimg/sandbox.c`).
-  The layer read side leaves these open:
   The layer write side leaves these open:
   * [Medium] Hole knowledge tests lack the design's Sandbox and capability
     cases: no test spools and transcodes under the worker's installed
