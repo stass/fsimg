@@ -33,8 +33,6 @@ Blockers:
   `ci-check.sh` run each on Ubuntu 22.04 and Debian 12 before the release.
 * [ ] [High] The landing gates of **EROFS reader, verifier and writer**
   (sanitizers, fuzzing, CI, Linux and FreeBSD).
-* [ ] [High] The Linux and FreeBSD runs of the split sandbox grants under
-  **Tar-like CLI and image layers**.
 
 Release tasks:
 
@@ -295,14 +293,6 @@ Worth doing first if cheap (not blocking):
   and `-f -` reads and writes streams. The
   `hdiutil attach` gate of the container writer settles the layer design's
   DMG-table-split question.
-  Stage 1 leaves these open:
-  * The split staging, destination, scratch and root grants and the
-    destination fixtures have run only on macOS, which has no sandbox
-    backend; run `test-sandbox`, `test-sandbox-setup` and the CLI
-    destination tests on Linux (Landlock) and FreeBSD (Capsicum). The raw
-    intermediate and spool roles with their Capsicum rights and a stream
-    creation's data channel, with its `CAP_FSTAT` right, have likewise run
-    only unconfined (`cmd/fsimg/sandbox.c`).
   The layer write side leaves these open:
   * [Medium] Hole knowledge tests lack the design's Sandbox and capability
     cases: no test spools and transcodes under the worker's installed
