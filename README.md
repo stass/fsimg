@@ -368,5 +368,9 @@ See the command manual for recovery and publication outcomes.
 
 ## License
 
-[BSD-2-Clause](LICENSE). Third-party code and data retain their own notices;
-see the [reference manifest](docs/references.md).
+[BSD-2-Clause](LICENSE). Three third-party components keep their own
+notices, and their license texts in [third-party/](third-party/) are
+installed with the documentation: Apple's LZFSE decoder (BSD-3-Clause), the
+SHA-256 implementation from FreeBSD (BSD-2-Clause) and tables generated from
+Unicode data (Unicode-3.0). The [reference manifest](docs/references.md)
+pins their upstream sources.
