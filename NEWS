@@ -14,9 +14,10 @@ finds them.
 Filesystems. fsimg lists, extracts, verifies and creates: FAT12, FAT16 and
 FAT32; exFAT (ordinary one-FAT volumes); ISO 9660 with Rock Ridge, Joliet and
 El Torito; EROFS (reads LZ4, DEFLATE, MicroLZMA and Zstandard volumes, creates
-uncompressed or LZ4 ones); HFS Plus and HFSX (clean, unjournaled volumes);
-QNX4; QNX6 Power-Safe, in either byte order; and QNX ImageFS (created
-nonbootable). APFS (unencrypted containers) is experimental.
+uncompressed or LZ4 ones); HFS Plus and HFSX (reads volumes whose journal
+holds no transactions, creates clean, unjournaled ones); QNX4; QNX6
+Power-Safe, in either byte order; and QNX ImageFS (created nonbootable).
+APFS (unencrypted containers) is experimental.
 
 Disk layers. fsimg reads GPT, MBR and Apple Partition Map disks, DMG, fixed
 VHD, Android sparse images, gzip, zstd and xz streams, the QNX boot image
