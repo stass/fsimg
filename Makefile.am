@@ -517,7 +517,7 @@ header_c_SOURCES = test/header.c
 header_c_LDADD = libfsimg.la
 header_cxx_SOURCES = test/header_cpp.cc
 header_cxx_LDADD = libfsimg.la
-EXTRA_DIST = LICENSE README.md NEWS SECURITY.md AGENTS.md CLAUDE.md TODO.md \
+EXTRA_DIST = LICENSE README.md NEWS SECURITY.md TODO.md \
 	build-aux/device-check.sh \
 	libfsimg.pc.in docs/examples.md \
 	build-aux/check-ascii.sh build-aux/check-dist.sh build-aux/ci-check.sh \

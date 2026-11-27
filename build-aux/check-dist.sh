@@ -8,9 +8,10 @@
 # directory DISTDIR. Test runners discover their files by listing a
 # directory, so a file left out of EXTRA_DIST would silently drop its tests
 # from release archives and from the sanitizer builds that run from a
-# distdir copy. Two kinds of tracked file stay out on purpose: .gitignore
-# files, and the fsspecs/ research drafts, which are working notes rather
-# than part of the release. Only files git tracks are compared, so a new
+# distdir copy. Three kinds of tracked file stay out on purpose: .gitignore
+# files, the fsspecs/ research drafts, which are working notes rather than
+# part of the release, and the instructions for coding agents (AGENTS.md,
+# CLAUDE.md), which serve development in the repository only. Only files git tracks are compared, so a new
 # file counts once it is staged. A release archive carries no git metadata;
 # there the check has nothing to compare and passes.
 set -eu
@@ -35,7 +36,7 @@ printf '%s\n' "$files" | {
     missing=0
     while IFS= read -r file; do
         case $file in
-        .gitignore | */.gitignore | fsspecs/*)
+        .gitignore | */.gitignore | fsspecs/* | AGENTS.md | CLAUDE.md)
             continue
             ;;
         esac

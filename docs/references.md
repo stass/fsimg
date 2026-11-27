@@ -231,6 +231,15 @@ the last two:
   library must not abort. The assertions state invariants the reading of these
   paths found to hold on hostile input.
 
+## Clean-room codecs
+
+The LZO1X, NRV2B and LZ4 decoders and the LZ4 encoder follow the clean-room
+procedure in [the codec design](../specs/design-codecs.md#clean-room-procedure);
+their commit messages list the sources each was written from. The NRV2B
+describer's facts-only note is kept outside the repository. The owner
+accepted the codecs' provenance on 2026-11-27 on that record, in place of a
+separately recorded provenance review.
+
 ## exFAT reference
 
 The [Microsoft exFAT specification](https://learn.microsoft.com/en-us/windows/win32/fileio/exfat-specification)
