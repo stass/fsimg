@@ -53,6 +53,11 @@ typedef enum sandbox_attempt {
 	ATTEMPT_OUTPUT_REMOVE_FILE,
 	ATTEMPT_SCRATCH_REMOVE,
 	ATTEMPT_SOURCE_READ,
+	ATTEMPT_OUTPUT_HARDLINK,
+	ATTEMPT_OUTPUT_SPECIAL,
+	ATTEMPT_OUTPUT_RENAME,
+	ATTEMPT_ROOT_SYMLINK_ESCAPE,
+	ATTEMPT_SCRATCH_RENAME,
 	ATTEMPT_STATX_PATH,
 	ATTEMPT_STATX_DESCRIPTOR,
 	ATTEMPT_OUTSIDE_OPEN,
@@ -89,12 +94,18 @@ static void close_unlisted(void);
 static bool read_source(sandbox_profile_t);
 static bool write_manifest(void);
 static bool manifest_attempt(sandbox_attempt_t);
-static bool attempt_operation(sandbox_attempt_t, sandbox_profile_t);
+static bool attempt_operation(sandbox_attempt_t, sandbox_profile_t, bool);
+static bool namespace_denial(sandbox_attempt_t);
+static void cleanup_namespace_attempt(int, int, sandbox_attempt_t);
 static int run_child(const int *, sandbox_attempt_t, sandbox_profile_t, bool);
 static bool manifest_denial(sandbox_attempt_t);
 static int refuse_readable_manifest(const int *, int);
 static input_outcome_t take_input(int, bool);
 static void test_input_roles(int);
+#if defined(__APPLE__) && defined(HAVE_SANDBOX_INIT_WITH_PARAMETERS) && \
+    defined(HAVE_SANDBOX_CHECK)
+static int test_seatbelt_root_limit(int);
+#endif
 
 static void
 close_unlisted(void)
@@ -203,9 +214,18 @@ manifest_attempt(sandbox_attempt_t attempt)
 	case ATTEMPT_MANIFEST_WRITE:
 		return (write_manifest());
 	case ATTEMPT_MANIFEST_REOPEN:
+#ifdef __APPLE__
+		/* Seatbelt does not mediate status flags, and the coordinator
+		 * only fstats this description (specs/design-security.md#macos).
+		 * It refuses a reopen through the descriptor, which unconfined
+		 * succeeds in the access mode the descriptor already has.
+		 */
+		return (open("/dev/fd/7", O_WRONLY) == -1);
+#else
 		return (open("/proc/self/fd/7", O_RDWR) == -1 &&
 		    open("/dev/fd/7", O_RDONLY) == -1 &&
 		    fcntl(7, F_SETFL, O_APPEND) == -1);
+#endif
 	case ATTEMPT_MANIFEST_METADATA:
 		return (fchmod(7, 0644) == -1 && fchown(7, getuid(), getgid()) == -1 &&
 		    futimens(7, NULL) == -1);
@@ -224,16 +244,18 @@ manifest_attempt(sandbox_attempt_t attempt)
  * or descriptor acquisition cannot mask any later negative assertion. Only an
  * extraction destination may create directories; no work directory may remove
  * names, and scratch removes files but never makes directories.
+ * Namespace attempts also run unconfined and require success in that mode.
  */
 static bool
-attempt_operation(sandbox_attempt_t attempt, sandbox_profile_t profile)
+attempt_operation(sandbox_attempt_t attempt, sandbox_profile_t profile,
+    bool confine)
 {
 	struct sockaddr_in address;
 	struct stat st;
 	char byte;
 	char *arguments[] = { "false", NULL };
 	char *environment[] = { NULL };
-	int fd, result;
+	int fd, result, special_result;
 	fsimg_ctx_t *ctx;
 	fsimg_io_t *io;
 #ifdef __linux__
@@ -272,6 +294,46 @@ attempt_operation(sandbox_attempt_t attempt, sandbox_profile_t profile)
 		return (unlinkat(4, "work-directory", AT_REMOVEDIR) == -1);
 	case ATTEMPT_SOURCE_READ:
 		return (read_source(profile));
+	case ATTEMPT_OUTPUT_HARDLINK:
+	case ATTEMPT_OUTPUT_RENAME:
+		fd = openat(4, "namespace-file", O_WRONLY | O_CREAT | O_EXCL, 0600);
+		if (fd == -1)
+			return (false);
+		if (close(fd) == -1)
+			return (false);
+		if (attempt == ATTEMPT_OUTPUT_HARDLINK)
+			result = linkat(4, "namespace-file", 4, "namespace-new", 0);
+		else
+			result = renameat(4, "namespace-file", 4, "namespace-new");
+		return (confine ? result == -1 : result == 0);
+	case ATTEMPT_OUTPUT_SPECIAL:
+		result = symlinkat("namespace-file", 4, "namespace-symlink");
+		special_result = mkfifoat(4, "namespace-fifo", 0600);
+		return (confine ? result == -1 && special_result == -1 :
+		    result == 0 && special_result == 0);
+	case ATTEMPT_ROOT_SYMLINK_ESCAPE:
+		fd = openat(5, "escape-link", O_RDONLY);
+		if (fd == -1)
+			return (confine);
+		if (close(fd) == -1)
+			return (false);
+		return (!confine);
+	case ATTEMPT_SCRATCH_RENAME:
+		fd = openat(6, "rename-source", O_WRONLY | O_CREAT | O_EXCL, 0600);
+		if (fd == -1)
+			return (false);
+		if (close(fd) == -1)
+			return (false);
+		fd = openat(4, "rename-target", O_WRONLY | O_CREAT | O_EXCL, 0600);
+		if (fd == -1)
+			return (false);
+		if (close(fd) == -1)
+			return (false);
+		/* specs/design-security.md#macos permits a scratch rename to
+		 * a new output name, but never replacement of an existing one.
+		 */
+		result = renameat(6, "rename-source", 4, "rename-target");
+		return (confine ? result == -1 : result == 0);
 	case ATTEMPT_OUTPUT_REMOVE_FILE:
 		fd = openat(4, "delete-file", O_WRONLY | O_CREAT | O_EXCL, 0600);
 		if (fd == -1)
@@ -287,6 +349,21 @@ attempt_operation(sandbox_attempt_t attempt, sandbox_profile_t profile)
 			return (false);
 		if (unlinkat(6, "scratch-file", 0) == -1)
 			return (false);
+#ifdef __APPLE__
+		/* specs/design-security.md, "macOS": scratch's unlink and
+		 * create grants permit replacing another scratch file by rename.
+		 */
+		fd = openat(6, "scratch-source", O_WRONLY | O_CREAT | O_EXCL, 0600);
+		if (fd == -1 || close(fd) == -1)
+			return (false);
+		fd = openat(6, "scratch-target", O_WRONLY | O_CREAT | O_EXCL, 0600);
+		if (fd == -1 || close(fd) == -1)
+			return (false);
+		if (renameat(6, "scratch-source", 6, "scratch-target") == -1)
+			return (false);
+		if (unlinkat(6, "scratch-target", 0) == -1)
+			return (false);
+#endif
 		return (mkdirat(6, "scratch-directory", 0700) == -1);
 	case ATTEMPT_STATX_PATH:
 #ifdef __linux__
@@ -364,6 +441,49 @@ attempt_operation(sandbox_attempt_t attempt, sandbox_profile_t profile)
 		break;
 	}
 	return (false);
+}
+
+/* These attempts check both denial and successful unconfined controls. */
+static bool
+namespace_denial(sandbox_attempt_t attempt)
+{
+	return (attempt == ATTEMPT_OUTPUT_HARDLINK ||
+	    attempt == ATTEMPT_OUTPUT_SPECIAL ||
+	    attempt == ATTEMPT_OUTPUT_RENAME ||
+	    attempt == ATTEMPT_ROOT_SYMLINK_ESCAPE ||
+	    attempt == ATTEMPT_SCRATCH_RENAME);
+}
+
+/* The parent can remove names after either a control or a confined attempt,
+ * including names whose creation or removal confinement refused.
+ */
+static void
+cleanup_namespace_attempt(int work, int scratch, sandbox_attempt_t attempt)
+{
+	const char *names[2];
+
+	switch (attempt) {
+	case ATTEMPT_OUTPUT_HARDLINK:
+	case ATTEMPT_OUTPUT_RENAME:
+		names[0] = "namespace-file";
+		names[1] = "namespace-new";
+		break;
+	case ATTEMPT_OUTPUT_SPECIAL:
+		names[0] = "namespace-symlink";
+		names[1] = "namespace-fifo";
+		break;
+	case ATTEMPT_SCRATCH_RENAME:
+		if (unlinkat(scratch, "rename-source", 0) == -1)
+			CHECK(errno == ENOENT);
+		CHECK(unlinkat(work, "rename-target", 0) == 0);
+		return;
+	default:
+		return;
+	}
+	for (unsigned i = 0; i < 2; i++) {
+		if (unlinkat(work, names[i], 0) == -1)
+			CHECK(errno == ENOENT);
+	}
 }
 
 /* The attempts denied only by the sandbox, each first run unconfined as a
@@ -483,6 +603,86 @@ test_input_roles(int parent)
 	CHECK(close(file) == 0);
 }
 
+#if defined(__APPLE__) && defined(HAVE_SANDBOX_INIT_WITH_PARAMETERS) && \
+    defined(HAVE_SANDBOX_CHECK)
+/* Excess roots must fail closed for auto mode, before applying a profile. */
+static int
+test_seatbelt_root_limit(int parent)
+{
+	/* Mirror SEATBELT_ROOTS_MAX in cmd/fsimg/sandbox.c. */
+	enum { ROOTS_MAX = 4096, BASE = 4 };
+	char outside[PATH_MAX], byte;
+	struct rlimit limit;
+	fsimg_sandbox_caps_t caps;
+	fsimg_status_t status;
+	pid_t child;
+	int fd, wait_status;
+	bool untested = false;
+
+	/* The input is outside source-root's grants and readable under any
+	 * inherited host profile before this test installs its own profile.
+	 */
+	fd = openat(parent, "input", O_RDONLY);
+	CHECK(fd != -1);
+	CHECK(read(fd, &byte, 1) == 1 && byte == 'I');
+	CHECK(fcntl(fd, F_GETPATH, outside) == 0);
+	CHECK(close(fd) == 0);
+
+	for (unsigned count = ROOTS_MAX + 1; count >= ROOTS_MAX; count--) {
+		child = fork();
+		CHECK(child != -1);
+		if (child == 0) {
+			CHECK(getrlimit(RLIMIT_NOFILE, &limit) == 0);
+			/* Leave room for the outside open and backend work. */
+			if (limit.rlim_cur < BASE + ROOTS_MAX + 17) {
+				limit.rlim_cur = BASE + ROOTS_MAX + 17;
+				if (limit.rlim_cur > limit.rlim_max ||
+				    setrlimit(RLIMIT_NOFILE, &limit) == -1)
+					_exit(77);
+			}
+			fd = openat(parent, "source-root", O_RDONLY | O_DIRECTORY);
+			CHECK(fd != -1);
+			CHECK(dup2(fd, 3) == 3);
+			CHECK(fsimg_host_closefrom(BASE) == 0);
+			for (unsigned i = 0; i < count; i++) {
+				fd = fcntl(3, F_DUPFD, BASE + (int)i);
+				if (fd == -1 && errno == EMFILE)
+					_exit(77);
+				CHECK(fd == BASE + (int)i);
+			}
+
+			fsimg_sandbox_caps_init(&caps);
+			caps.roots = BASE;
+			caps.root_count = count;
+			status = fsimg_sandbox_install_caps(&caps, NULL);
+			if (count == ROOTS_MAX) {
+				if (status == FSIMG_EUNSUPPORTED)
+					_exit(77);
+				if (status != FSIMG_OK)
+					_exit(2);
+				_exit(open(outside, O_RDONLY) == -1 ? 0 : 3);
+			}
+			fd = open(outside, O_RDONLY);
+			if (fd == -1)
+				_exit(3);
+			if (status == FSIMG_EUNSUPPORTED)
+				_exit(4);
+			_exit(status == FSIMG_ELIMIT ? 0 : 5);
+		}
+		CHECK(waitpid(child, &wait_status, 0) == child);
+		CHECK(WIFEXITED(wait_status));
+		if (WEXITSTATUS(wait_status) == 77) {
+			untested = true;
+			printf("SKIP: Seatbelt root limit case: insufficient "
+			    "descriptors or confinement unavailable for %u roots\n", count);
+			continue;
+		}
+		CHECK(WEXITSTATUS(wait_status) == 0);
+	}
+	return (untested ? 77 : 0);
+}
+#endif
+
 /* fds holds the input, work directory, directory root, file root, scratch
  * directory and staged manifest; the child installs them at the profile's
  * numbers and, when confine is set, enforces.
@@ -533,13 +733,13 @@ run_child(const int *fds, sandbox_attempt_t attempt, sandbox_profile_t profile,
 			close(7);
 		close_unlisted();
 		if (!confine)
-			_exit(attempt_operation(attempt, profile) ? 0 : 1);
+			_exit(attempt_operation(attempt, profile, false) ? 0 : 1);
 		status = fsimg_sandbox_install_caps(&caps, NULL);
 		if (status == FSIMG_EUNSUPPORTED)
 			_exit(77);
 		if (status != FSIMG_OK)
 			_exit(2);
-		_exit(attempt_operation(attempt, profile) ? 0 : 1);
+		_exit(attempt_operation(attempt, profile, true) ? 0 : 1);
 	}
 	CHECK(waitpid(child, &wait_status, 0) == child);
 	if (!WIFEXITED(wait_status)) {
@@ -625,6 +825,7 @@ main(void)
 	int parent, work, source, source_file, scratch, input, manifest, readable;
 	int fd, result;
 	bool enforce, unsupported, sync_untested;
+	bool roots_untested = false;
 
 	CHECK(mkdtemp(path) != NULL);
 	parent = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -685,6 +886,10 @@ main(void)
 	}
 	CHECK(close(readable) == 0);
 	test_input_roles(parent);
+#if defined(__APPLE__) && defined(HAVE_SANDBOX_INIT_WITH_PARAMETERS) && \
+    defined(HAVE_SANDBOX_CHECK)
+	roots_untested = test_seatbelt_root_limit(parent) == 77;
+#endif
 
 	/* A profile the kernel cannot confine, such as any profile on a
 	 * Linux kernel without Landlock ABI 3, skips each of its attempts;
@@ -693,7 +898,9 @@ main(void)
 	unsupported_profiles = 0;
 	sync_untested = false;
 	enforce = false;
-#if defined(__linux__) || defined(__FreeBSD__)
+#if defined(__linux__) || defined(__FreeBSD__) || \
+    (defined(__APPLE__) && defined(HAVE_SANDBOX_INIT_WITH_PARAMETERS) && \
+    defined(HAVE_SANDBOX_CHECK))
 	enforce = true;
 #endif
 	if (!enforce) {
@@ -712,6 +919,23 @@ main(void)
 				continue;
 			if (profile != PROFILE_EXTRACT && attempt >= ATTEMPT_MANIFEST_WRITE)
 				continue;
+			if (attempt == ATTEMPT_ROOT_SYMLINK_ESCAPE &&
+			    profile != PROFILE_DIRECTORY_ROOT)
+				continue;
+			/* Keep the escape fixture out of the source-read attempt:
+			 * Linux intentionally refuses importing symbolic links.
+			 */
+			if (attempt == ATTEMPT_ROOT_SYMLINK_ESCAPE)
+				CHECK(symlinkat("../input", source, "escape-link") == 0);
+			if (namespace_denial(attempt)) {
+				result = run_child(fds, attempt, profile, false);
+				if (result != 0)
+					fprintf(stderr, "sandbox profile %u attempt %d "
+					    "unconfined control failed (%d)\n",
+					    profile, attempt, result);
+				CHECK(result == 0);
+				cleanup_namespace_attempt(work, scratch, attempt);
+			}
 			/* The control: unconfined, the operation is not denied.
 			 * An unprivileged linkat of a descriptor is refused by
 			 * some kernels anyway, where that attempt shows nothing.
@@ -732,6 +956,8 @@ main(void)
 					CHECK(errno == ENOENT);
 			}
 			result = run_child(fds, attempt, profile, true);
+			if (attempt == ATTEMPT_ROOT_SYMLINK_ESCAPE)
+				CHECK(unlinkat(source, "escape-link", 0) == 0);
 			if (result == 77) {
 				unsupported = true;
 				continue;
@@ -740,6 +966,8 @@ main(void)
 				fprintf(stderr, "sandbox profile %u attempt %d failed (%d)\n",
 				    profile, attempt, result);
 			CHECK(result == 0);
+			if (namespace_denial(attempt))
+				cleanup_namespace_attempt(work, scratch, attempt);
 			if (attempt == ATTEMPT_WORK_WRITE)
 				CHECK(unlinkat(work, "output", 0) == 0);
 			if (attempt == ATTEMPT_OUTPUT_REMOVE_FILE)
@@ -786,7 +1014,7 @@ main(void)
 		printf("SKIP: %u of %u sandbox profiles unsupported on this host; "
 		    "their actual-kernel enforcement is untested\n",
 		    unsupported_profiles, (unsigned)PROFILE_COUNT);
-	if (sync_untested || unsupported_profiles != 0)
+	if (roots_untested || sync_untested || unsupported_profiles != 0)
 		return (77);
 	return (0);
 }

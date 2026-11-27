@@ -272,10 +272,10 @@ parser runs until confinement policy has been resolved.
 Linux seccomp continues to deny every ioctl. FreeBSD grants the device
 read, seek, fstat and the required flag-query rights, with an empty ioctl
 allowlist and no sync or mutation right. Geometry changes are not handled
-by granting the worker a query service. Neither platform opens another
-device path for the worker. macOS retains its stated standalone policy:
-`auto` reports unavailable confinement and `required` refuses to parse.
-Read-only device support is not a new macOS sandbox backend.
+by granting the worker a query service. macOS Seatbelt's
+`(deny default)` refuses every ioctl and grants the device no path, so the
+worker reads only through the descriptor it holds. No platform opens another
+device path for the worker.
 
 The authorized readable object is the complete opened endpoint, including
 unselected partitions and bytes outside allocated files. A compromised

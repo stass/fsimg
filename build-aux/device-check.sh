@@ -25,11 +25,11 @@ Darwin)
 		echo "SKIP: hdiutil fixture uses 512-byte logical sectors" >&2
 		exit 77
 	fi
-	policy=auto
 	;;
-Linux|FreeBSD) policy=required ;;
+Linux|FreeBSD) ;;
 *) echo "SKIP: no disposable-device fixture for $host" >&2; exit 77 ;;
 esac
+policy=required
 
 as_root() {
 	if test "$(id -u)" -eq 0; then
@@ -116,11 +116,7 @@ check_reads() {
 check_reads "$endpoint"
 native_status=0
 "$native" --native "$endpoint" || native_status=$?
-if test "$host" = Darwin && test "$native_status" -eq 77; then
-	echo "SKIP: macOS device confinement unavailable" >&2
-else
-	test "$native_status" -eq 0
-fi
+test "$native_status" -eq 0
 "$fsimg" x -E -S "$policy" -T - -f "$endpoint" -C "$fixture/out"
 cmp "$fixture/source/payload" "$fixture/out/payload"
 if test "$host" = Darwin; then

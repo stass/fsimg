@@ -345,7 +345,8 @@ After installation, read the manuals with `man fsimg` and `man libfsimg`.
   remaining work.
 
 The CLI uses OS confinement where available; `-S required` refuses to run
-without it. Standalone macOS has no built-in confinement backend.
+without it. The backends are Landlock with seccomp on Linux, Capsicum on
+FreeBSD and Seatbelt on macOS.
 Verification checks supported structures and checksums; it is not a repair
 operation. Failed extraction can leave an explicitly incomplete private tree.
 See the command manual for recovery and publication outcomes.

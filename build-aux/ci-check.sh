@@ -31,7 +31,7 @@ grep -q '^:test-result: PASS' test/iso9660-writer.sh.trs
 # The suite skips the sandbox test where a profile is unsupported; on hosts
 # with a sandbox backend it must run and pass.
 case $(uname -s) in
-Linux | FreeBSD) ./test-sandbox ;;
+Darwin | Linux | FreeBSD) ./test-sandbox ;;
 esac
 "$make" check-asan
 "$make" check-ubsan

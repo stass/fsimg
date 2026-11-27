@@ -354,19 +354,116 @@ FreeBSD import reads links.
 
 ### macOS
 
-The standalone CLI has no claimed equivalent built-in backend. Apple's
-supported [App Sandbox model](https://developer.apple.com/documentation/security/app-sandbox)
-uses entitlements; its
-[helper-tool guidance](https://developer.apple.com/documentation/xcode/embedding-a-helper-tool-in-a-sandboxed-app)
-concerns tools embedded in a sandboxed application. The SDK's `sandbox.h` marks
-`sandbox_init()` unsupported/deprecated. Private profile syntax and
-`sandbox-exec` are not an installation or security dependency.
+Use Seatbelt, the kernel sandbox behind `sandbox-exec(1)` and the App
+Sandbox, through `sandbox_init_with_parameters()` in libSystem. The profile
+starts from `(deny default)`, which removes network access, process creation
+and execution, new Mach service lookups, sysctl, ioctl and every path the
+profile does not name, and grants each worker role the rights its
+[mapping](#coordinator-and-worker) states and nothing more:
 
-Consequently, `auto` warns and operates with validation/path confinement on
-standalone macOS, while `required` refuses. A signed application distribution
-or another supported mechanism can supply a separately reviewed backend; it
-is not inferred from the mere existence of a sandbox-related API. A host
-application's sandbox is not automatically advertised as the fsimg profile.
+| Role | Seatbelt grant beneath the role's directory |
+| --- | --- |
+| staging | read and write data, read metadata; create regular files |
+| destination | read and write data, read metadata; create regular files and directories |
+| scratch | read and write data, read metadata; create and unlink regular files |
+| directory root | read data and metadata, which includes listing and reading links |
+
+A final `(deny file-link)` refuses hard links even within a grant. Symbolic
+links, FIFOs, devices, ownership, mode, timestamp and extended attribute
+changes match no allow rule and are denied. Seatbelt checks a rename as an
+unlink of the source and a create of the target, and it has no separate
+rename right, so the one rename it admits is of a scratch file: within
+scratch, where it may replace another scratch file, or into staging or the
+destination under a new name, never over an existing one. That moves only
+a regular file the worker created, which a create or unlink in the target
+directory already allows; renaming anything else is denied.
+More than 4096 source roots are refused before confinement, since
+libsandbox's profile parser aborts the process on a profile some tens of
+thousands of rules long. Roles that are
+descriptors only (the image input, a file root, the file settings, the
+handed-over files and the staged manifest) and the control channels receive
+no path grant; Seatbelt leaves an open descriptor its existing access, as
+Landlock does, so the role checks before confinement (read-only input,
+write-only manifest, unlinked handed-over files) are what limit them. One
+exception: Seatbelt checks `fstat()` of a descriptor opened without read
+access against the file's path, so the write-only manifest gets
+`file-read-metadata` on exactly its one name, which reopens nothing.
+Mach send rights the worker acquired before confinement stay usable, as
+descriptors do: runtime initialization may already have looked up system
+services through libSystem, and the profile denies only new lookups.
+
+Seatbelt does not mediate `fcntl()`, so a confined worker can change the
+status flags (`O_APPEND`, `O_NONBLOCK`, `O_ASYNC`) of its own open file
+descriptions, which Linux and FreeBSD deny. That buys it nothing: the
+coordinator shares only the manifest's description, which it merely
+`fstat()`s before publishing by name; it verifies a staged image through a
+descriptor it opens afresh; and the flags of a pipe end the worker holds
+affect only that end.
+
+Seatbelt grants follow paths, not descriptors. The worker resolves each
+directory role to its current path with `fcntl(F_GETPATH)` immediately before
+installing the profile and passes the paths as profile parameters. The
+profile text is fixed: paths are never spliced into it, so no name can
+change its meaning. Lookups through a granted directory descriptor are
+checked against the resolved path of the object reached, so `..`, absolute
+names and symbolic links leaving a grant are refused. Because the grant
+names a path, the worker reaches each grant by absolute name as well as
+through its descriptor, and a process that can rename a directory on a
+granted path moves the grant with the name: whatever later holds that path
+receives it. Another user who can write a granted directory's parent could
+rename the directory aside and move one of the invoking user's private
+directories into its name, which needs no access to that directory's
+contents; a compromised worker could then read it, and through a writable
+role change it. A process with the user's credentials is already
+[outside the guarantee](#threat-model-and-guarantees); other users are not.
+
+The coordinator therefore checks, before it starts the worker and so before
+the worker resolves the paths it grants, that no other user can rebind any
+granted path (the output, scratch and manifest
+roles and each directory root). No volume on the path may ignore ownership,
+since one that does reports every object as the user's; every directory on
+the path, and the granted object itself, must be owned by root or the
+invoking user; one that group or others may write must be
+sticky and hold the next component owned by root or the user; no access
+control entry may allow adding, renaming or deleting entries in a directory
+on the path, deleting or renaming a component, or changing a component's
+owner or ACL; and the path must still name the coordinator's descriptor's
+object. Deny entries are ignored, since they only narrow access, so the
+`deny delete` entry macOS puts on home directories passes. The check is a best-effort report on the layout, not a guarantee. It runs
+before the worker starts, so a passing verdict covers the paths the worker
+then resolves unless the layout changes, and only root, the invoking user
+or an owner or ACL right the check refuses can change it, with one
+exception: on macOS a change another user's ACL entry authorized can still
+land after that entry is gone, the race described under
+[safe extraction](#safe-extraction). Keep granted paths, source roots
+included, under directories no other user has ever been granted rights
+over. When the check fails, or cannot be made, confinement is still installed and still
+reported active, and the coordinator warns on stderr, before parsing, that
+isolation could not be verified. That is a report, not a refusal, in every policy:
+the sandbox still denies everything outside the named paths, and volumes
+mounted without ownership, which report every directory as owned by the
+user and often group-writable, such as an external drive's, would
+otherwise have no confined output at all.
+Unlike Landlock, Seatbelt mediates `fstatat()` and `readlinkat()` by the
+resolved path, so a confined macOS import reads symbolic links beneath its
+roots, as a FreeBSD one does.
+
+`sandbox_init_with_parameters()` and the profile language are private,
+unversioned Apple interfaces. Apple has deprecated the public `sandbox_init()`
+but continues to ship and use the mechanism, and Chromium and Firefox confine
+their processes through the same call. fsimg declares it and `sandbox_check()`
+itself, and configure checks that both link; a build without them reports
+the backend as `none`. Seatbelt applies one profile per process, so a worker
+started under a host's profile (an App Sandbox application or a sandboxed
+parent process) cannot install fsimg's. The worker asks `sandbox_check()`
+before trying and reports that case as unavailable: `auto` warns and
+continues under the host's profile alone, and `required` refuses. Any other
+failure to query, compile or apply the profile is an enforcement failure,
+so `auto` never retries unconfined after a profile Apple's sandbox rejects. Each macOS release is
+checked against the [sandbox test](#required-security-evidence) attempts; a
+release that changes an operation's mediation shows as a failed attempt,
+not a silent loss of confinement. A host application's own sandbox is never
+reported as the fsimg profile.
 
 ## Safe extraction
 

@@ -23,6 +23,8 @@
 #include <sys/attr.h>
 #include <sys/disk.h>
 #include <sys/random.h>
+#include <libproc.h>
+#include <stdlib.h>
 
 /* Bulk records contain a u32 length, five returned attribute words, and a
  * name reference. The name offset is relative to that reference, not the record.
@@ -266,6 +268,36 @@ fsimg_host_closefrom(int first FSIMG_UNUSED)
 	return ((int)syscall(__NR_close_range, (unsigned)first, UINT_MAX, 0));
 #elif defined(__FreeBSD__)
 	closefrom(first);
+	return (0);
+#elif defined(__APPLE__)
+	struct proc_fdinfo *fds;
+	int allocated, size, count;
+
+	/* The kernel's own descriptor table, so a lowered resource limit
+	 * cannot hide a live descriptor. A single-threaded caller opens
+	 * nothing between the listing and the closes. One slot of headroom
+	 * shows a table that grew between sizing and listing: a listing that
+	 * fills the buffer may be truncated, and fails.
+	 */
+	size = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, NULL, 0);
+	if (size <= 0)
+		return (-1);
+	allocated = size + (int)sizeof(*fds);
+	fds = malloc((size_t)allocated);
+	if (fds == NULL)
+		return (-1);
+	size = proc_pidinfo(getpid(), PROC_PIDLISTFDS, 0, fds, allocated);
+	if (size <= 0 || size >= allocated) {
+		free(fds);
+		errno = size <= 0 ? errno : EAGAIN;
+		return (-1);
+	}
+	count = size / (int)sizeof(*fds);
+	for (int i = 0; i < count; i++) {
+		if (fds[i].proc_fd >= first)
+			(void)close(fds[i].proc_fd);
+	}
+	free(fds);
 	return (0);
 #else
 	/* Resource limits can be lowered below live descriptors. A loop bounded

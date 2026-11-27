@@ -64,6 +64,13 @@ fsimg_status_t fsimg_sandbox_install_caps(const fsimg_sandbox_caps_t *,
     fsimg_error_t *);
 /* Compile-time backend identity; this does not probe or install confinement. */
 const char *fsimg_sandbox_backend(void);
+/* Whether the backend's grant for a path role's descriptor is bound to that
+ * object. Descriptor-based backends always say true. Seatbelt grants follow
+ * the path, so it reports the advisory layout check fsimg_host_stable_path
+ * makes, false when a query fails; a passing check is not a guarantee. The
+ * coordinator warns that isolation could not be verified otherwise.
+ */
+bool fsimg_sandbox_grant_stable(int);
 
 /* Prototype for a disposable, single-threaded child only. Caller closes all
  * other descriptors first, including stdio, sockets and executable handles.

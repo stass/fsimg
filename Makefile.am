@@ -673,6 +673,7 @@ EXTRA_DIST = LICENSE README.md NEWS AGENTS.md CLAUDE.md TODO.md \
 	test/cli/qnx4_test.rb \
 	test/cli/qnx6_test.rb \
 	test/cli/run.rb \
+	test/cli/sandbox_policy_test.rb \
 	test/cli/tree_at_depth_limit_test.rb \
 	test/cli/verbose_names_test.rb test/cli/xz_test.rb \
 	test/cli/zstd_test.rb test/cli/compress_option_test.rb \

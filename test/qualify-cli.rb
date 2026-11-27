@@ -34,8 +34,7 @@ module CliQualification
     marker = (0..255).to_a.pack("C*") + "!".b
     (source / "MARKER.BIN").binwrite(marker)
     image = (root / "image.img").to_s
-    sandbox = RUBY_PLATFORM.include?("darwin") ? "auto" : "required"
-    common = ["-S", sandbox, "-T", scratch.to_s, "-l", "seconds=600"]
+    common = ["-S", "required", "-T", scratch.to_s, "-l", "seconds=600"]
     commands = [
       ["c", "--json", "-R", "-F", "exfat", "-f", image, *common, "-C", source.to_s, "."],
       ["i", "--json", "-f", image, *common],

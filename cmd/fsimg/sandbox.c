@@ -15,6 +15,7 @@
 
 #include "host.h"
 #include "internal.h"
+#include "private.h"
 #include "sandbox.h"
 
 _Static_assert(FSIMG_SANDBOX_SETTINGS == 2,
@@ -147,6 +148,201 @@ restrict_descriptor(int fd, cap_rights_t *rights, unsigned fcntls)
 		return (-1);
 	return (0);
 }
+#elif defined(__APPLE__) && defined(HAVE_SANDBOX_INIT_WITH_PARAMETERS) && \
+    defined(HAVE_SANDBOX_CHECK)
+#include <sys/param.h>
+
+#include <stdio.h>
+#include <stdlib.h>
+
+#define FSIMG_SEATBELT 1
+
+/* libSystem's Seatbelt entry points. The SDK declares only the deprecated
+ * sandbox_init(); this variant takes the profile's parameters separately,
+ * so no path is ever spliced into profile text. sandbox_check() with no
+ * operation answers whether the process already runs under a profile.
+ */
+int	sandbox_init_with_parameters(const char *, uint64_t,
+	    const char *const[], char **);
+void	sandbox_free_error(char *);
+int	sandbox_check(pid_t, const char *, int, ...);
+
+static fsimg_status_t install_seatbelt(const fsimg_sandbox_caps_t *,
+    fsimg_error_t *);
+
+/*
+ * The fixed profile. Everything is denied, then each present directory role
+ * gets the rights its mapping states, beneath the path its parameter names:
+ * staging creates regular files, the destination regular files and
+ * directories, scratch creates and unlinks regular files, and a directory
+ * root reads, which covers listing and reading links. The final rule
+ * refuses hard links, which file-write-create would otherwise admit within
+ * a grant. The other roles are descriptors and need no rule, except the
+ * manifest's metadata grant below.
+ *
+ * The profile does not touch what the worker already holds: descriptors
+ * keep their access and status flags, and Mach send rights taken before
+ * confinement stay usable (specs/design-security.md#macos).
+ */
+#define SEATBELT_WRITABLE(param) \
+	"(allow file-read-data file-read-metadata file-write-data" \
+	" (subpath (param \"" param "\")))"
+#define SEATBELT_CREATE(param, types) \
+	"(allow file-write-create (require-all (subpath (param \"" param \
+	"\")) (vnode-type " types ")))"
+
+static const char seatbelt_header[] = "(version 1)(deny default)";
+static const char seatbelt_staging[] = SEATBELT_WRITABLE("STAGING")
+	SEATBELT_CREATE("STAGING", "REGULAR-FILE");
+static const char seatbelt_destination[] = SEATBELT_WRITABLE("DESTINATION")
+	SEATBELT_CREATE("DESTINATION", "REGULAR-FILE DIRECTORY");
+static const char seatbelt_scratch[] = SEATBELT_WRITABLE("SCRATCH")
+	"(allow file-write-create file-write-unlink (require-all"
+	" (subpath (param \"SCRATCH\")) (vnode-type REGULAR-FILE)))";
+/* Seatbelt checks fstat of a descriptor opened without read access against
+ * the file's path, so the write-only manifest needs its own metadata grant
+ * on exactly its one name.
+ */
+static const char seatbelt_manifest[] =
+	"(allow file-read-metadata (literal (param \"MANIFEST\")))";
+/* Formatted with the root's index, the only text built at run time.
+ * libsandbox's parser aborts the process on a profile with some tens of
+ * thousands of rules (20000 roots did; 5000 compiled), so more roots
+ * than this are refused before a profile is built.
+ */
+#define SEATBELT_ROOTS_MAX 4096u
+#define SEATBELT_ROOT \
+	"(allow file-read-data file-read-metadata (subpath (param \"R%u\")))"
+static const char seatbelt_trailer[] = "(deny file-link)";
+
+#undef SEATBELT_WRITABLE
+#undef SEATBELT_CREATE
+
+/*
+ * Resolve every path role to its current path and apply the profile.
+ * Seatbelt grants follow paths, so the paths are read last, just before the
+ * profile takes effect. A file root is read through its descriptor alone
+ * and gets no rule. Returns FSIMG_EUNSUPPORTED only for a process already
+ * under a profile, and FSIMG_ELIMIT for too many roots, both
+ * before anything is applied; FSIMG_ENOMEM when the profile cannot be
+ * allocated, and FSIMG_EIO for every other failure. The profile
+ * is applied atomically or not at all.
+ */
+static fsimg_status_t
+install_seatbelt(const fsimg_sandbox_caps_t *caps, fsimg_error_t *error)
+{
+	const struct {
+		int		 fd;
+		const char	*param;
+		const char	*rules;
+	} roles[] = {
+		{ caps->staging, "STAGING", seatbelt_staging },
+		{ caps->destination, "DESTINATION", seatbelt_destination },
+		{ caps->scratch, "SCRATCH", seatbelt_scratch },
+		{ caps->manifest, "MANIFEST", seatbelt_manifest }
+	};
+	enum { ROLES = sizeof(roles) / sizeof(roles[0]), INDEX_NAME = 16 };
+	struct stat st;
+	const char **params;
+	char rule[sizeof(SEATBELT_ROOT) + INDEX_NAME];
+	char *profile, *paths, *names, *message;
+	size_t profile_size;
+	unsigned granted;
+	fsimg_status_t status;
+	int confined;
+
+	/* A property of the request, so checked first: it is never reported
+	 * as an unavailable backend, under a host's profile or not.
+	 */
+	if (caps->root_count > SEATBELT_ROOTS_MAX)
+		return (fsimg_error_set(error, FSIMG_ELIMIT, 0, FSIMG_OP_CONTEXT,
+		    "too many source roots for the Seatbelt profile"));
+	/* Seatbelt applies one profile per process, so under a host's profile
+	 * (an App Sandbox application, a sandboxed parent) fsimg's cannot be
+	 * installed. That is known before trying; a refusal after this point
+	 * is an enforcement failure, never a reason to continue unconfined.
+	 */
+	confined = sandbox_check(getpid(), NULL, 0);
+	if (confined > 0)
+		return (fsimg_error_set(error, FSIMG_EUNSUPPORTED, 0,
+		    FSIMG_OP_CONTEXT, "Seatbelt unavailable: process already sandboxed"));
+	/* sandbox_check() documents no errno. */
+	if (confined < 0)
+		return (fsimg_error_set(error, FSIMG_EIO, 0, FSIMG_OP_CONTEXT,
+		    "sandbox enforcement failed: Seatbelt state unknown"));
+
+	/* One path per possible grant and one name per root; a parameter list is
+	 * name/value pairs ending in NULL.
+	 */
+	profile_size = sizeof(seatbelt_header) + sizeof(seatbelt_staging) +
+	    sizeof(seatbelt_destination) + sizeof(seatbelt_scratch) +
+	    sizeof(seatbelt_manifest) + sizeof(seatbelt_trailer) +
+	    (size_t)caps->root_count * (sizeof(SEATBELT_ROOT) + INDEX_NAME);
+	profile = malloc(profile_size);
+	paths = calloc(ROLES + (size_t)caps->root_count, MAXPATHLEN);
+	names = calloc((size_t)caps->root_count + 1, INDEX_NAME);
+	params = calloc(2 * (ROLES + (size_t)caps->root_count) + 1,
+	    sizeof(*params));
+	if (profile == NULL || paths == NULL || names == NULL || params == NULL) {
+		status = fsimg_error_set(error, FSIMG_ENOMEM, errno,
+		    FSIMG_OP_CONTEXT, "sandbox profile allocation failed");
+		goto out;
+	}
+	(void)strlcpy(profile, seatbelt_header, profile_size);
+	granted = 0;
+	for (unsigned i = 0; i < ROLES; i++) {
+		if (roles[i].fd == -1)
+			continue;
+		if (fcntl(roles[i].fd, F_GETPATH, paths + granted * MAXPATHLEN) == -1)
+			goto fail;
+		params[2 * granted] = roles[i].param;
+		params[2 * granted + 1] = paths + granted * MAXPATHLEN;
+		(void)strlcat(profile, roles[i].rules, profile_size);
+		granted++;
+	}
+	for (unsigned i = 0; i < caps->root_count; i++) {
+		int fd = caps->roots + (int)i;
+		char *name = names + i * INDEX_NAME;
+
+		if (fsimg_host_fstat(fd, &st) == -1)
+			goto fail;
+		if (!S_ISDIR(st.st_mode))
+			continue;
+		if (fcntl(fd, F_GETPATH, paths + granted * MAXPATHLEN) == -1)
+			goto fail;
+		(void)snprintf(name, INDEX_NAME, "R%u", i);
+		params[2 * granted] = name;
+		params[2 * granted + 1] = paths + granted * MAXPATHLEN;
+		(void)snprintf(rule, sizeof(rule), SEATBELT_ROOT, i);
+		(void)strlcat(profile, rule, profile_size);
+		granted++;
+	}
+	/* strlcat reports the length it needed, so truncation anywhere shows. */
+	if (strlcat(profile, seatbelt_trailer, profile_size) >= profile_size) {
+		status = fsimg_error_set(error, FSIMG_EIO, 0, FSIMG_OP_CONTEXT,
+		    "sandbox profile does not fit");
+		goto out;
+	}
+	message = NULL;
+	if (sandbox_init_with_parameters(profile, 0, params, &message) != 0) {
+		if (message != NULL)
+			sandbox_free_error(message);
+		status = fsimg_error_set(error, FSIMG_EIO, 0, FSIMG_OP_CONTEXT,
+		    "sandbox enforcement failed: Seatbelt refused the profile");
+		goto out;
+	}
+	status = FSIMG_OK;
+	goto out;
+fail:
+	status = fsimg_error_set(error, FSIMG_EIO, errno, FSIMG_OP_CONTEXT,
+	    "sandbox enforcement failed");
+out:
+	free(params);
+	free(names);
+	free(paths);
+	free(profile);
+	return (status);
+}
 #endif
 
 void
@@ -210,8 +406,23 @@ fsimg_sandbox_backend(void)
 	return ("landlock+seccomp");
 #elif defined(__FreeBSD__)
 	return ("capsicum");
+#elif defined(FSIMG_SEATBELT)
+	return ("seatbelt");
 #else
 	return ("none");
+#endif
+}
+
+bool
+fsimg_sandbox_grant_stable(int fd)
+{
+#if defined(FSIMG_SEATBELT)
+	bool stable;
+
+	return (fsimg_host_stable_path(fd, &stable) == 0 && stable);
+#else
+	(void)fd;
+	return (true);
 #endif
 }
 
@@ -537,6 +748,8 @@ linux_fail:
 freebsd_fail:
 	return (fsimg_error_set(error, FSIMG_EIO, errno,
 	    FSIMG_OP_CONTEXT, "sandbox enforcement failed"));
+#elif defined(FSIMG_SEATBELT)
+	return (install_seatbelt(caps, error));
 #else
 	return (fsimg_error_set(error, FSIMG_EUNSUPPORTED, 0,
 	    FSIMG_OP_CONTEXT, "no supported standalone sandbox backend"));

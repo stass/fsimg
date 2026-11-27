@@ -210,7 +210,10 @@ qualifications and preserved JSON error fields.
 a sandbox skip is printed explicitly. Automake records exit 77 as SKIP.
 The sandbox harness forks disposable single-threaded children, closes inherited
 handles, disables core dumps, installs the profile, and attempts real forbidden
-operations. It must run on the kernel being qualified. The Linux-only
+operations. It must run on the kernel being qualified. On macOS it must also
+run outside any other Seatbelt profile: under one, such as `sandbox-exec` or
+an agent's sandboxed shell, Seatbelt cannot apply fsimg's profile, the
+harness skips, and `ci-check.sh`, which requires it to pass, fails. The Linux-only
 `test-sandbox-setup` target renames its own setup syscalls to deterministic mocks;
 it checks unavailable initial probes, old ABIs, and every later setup failure.
 The kernel harness also denies file/directory deletion in output and confirms

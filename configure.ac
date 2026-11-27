@@ -18,6 +18,10 @@ AC_CHECK_SIZEOF([void *])
 AS_IF([test "$ac_cv_sizeof_void_p" -lt 8], [AC_MSG_ERROR([64-bit host required])])
 AC_CHECK_FUNCS([pread pwrite ftruncate fsync linkat])
 AC_CHECK_FUNCS([posix_spawn_file_actions_addclosefrom_np])
+# Seatbelt's parameterized entry point and state query
+# (specs/design-security.md#macos); a build without both reports no sandbox
+# backend.
+AC_CHECK_FUNCS([sandbox_init_with_parameters sandbox_check])
 AC_CHECK_DECLS([POSIX_SPAWN_CLOEXEC_DEFAULT], [], [], [[#include <spawn.h>]])
 AS_IF([test "$ac_cv_func_posix_spawn_file_actions_addclosefrom_np" != yes &&
     test "$ac_cv_have_decl_POSIX_SPAWN_CLOEXEC_DEFAULT" != yes],

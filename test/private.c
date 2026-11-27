@@ -8,12 +8,20 @@
 #include <sys/acl.h>
 #endif
 #include <sys/stat.h>
+#ifdef __APPLE__
+#include <sys/mount.h>
+#include <sys/param.h>
+#endif
 #if defined(__linux__)
 #include <sys/xattr.h>
 #endif
 
 #include <errno.h>
 #include <fcntl.h>
+#ifdef __APPLE__
+#include <grp.h>
+#include <membership.h>
+#endif
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,6 +50,16 @@ static void test_populated_replacement(void);
 static void test_remove_other_object(void);
 static void test_link_replacement(void);
 static void test_mode_raced_with_acl(void);
+static void test_stable_path(void);
+#ifdef __APPLE__
+static bool stable_fixture_suitable(void);
+static void test_stable_final_owner(void);
+static void test_stable_parent_modes(bool);
+static void test_stable_file(bool);
+static void test_stable_parent_acl(bool);
+static void test_stable_path_renamed(bool);
+static void test_stable_path_inaccessible(void);
+#endif
 
 /* The parent every case works in, and the directory the hook renames onto
  * the name fsimg just made, as a writer of a parent without the sticky bit
@@ -60,6 +78,12 @@ static const char *planted;
 static bool plant_link;
 static mode_t widened;
 static unsigned widenings;
+#ifdef __APPLE__
+static bool rename_stable_target;
+static bool stable_target_directory;
+static int raced_parent = -1;
+static unsigned raced_parent_queries;
+#endif
 
 /* The other user's chance before an ACL query, modelled as a mode change
  * that completes before the query runs.
@@ -67,6 +91,38 @@ static unsigned widenings;
 static void
 before_acl_query(int fd)
 {
+#ifdef __APPLE__
+	struct stat queried, raced;
+	acl_t empty;
+
+	if (raced_parent != -1) {
+		CHECK(fstat(fd, &queried) == 0);
+		CHECK(fstat(raced_parent, &raced) == 0);
+		if (queried.st_dev == raced.st_dev &&
+		    queried.st_ino == raced.st_ino &&
+		    ++raced_parent_queries == 2) {
+			CHECK(fchmod(fd, 0777) == 0);
+			empty = acl_init(0);
+			CHECK(empty != NULL);
+			CHECK(acl_set_fd_np(fd, empty, ACL_TYPE_EXTENDED) == 0);
+			CHECK(acl_free(empty) == 0);
+			raced_parent = -1;
+		}
+	}
+	if (rename_stable_target) {
+		rename_stable_target = false;
+		CHECK(renameat(parent, "stable-target", parent, "moved") == 0);
+		if (stable_target_directory)
+			CHECK(mkdirat(parent, "stable-target", 0700) == 0);
+		else {
+			int replacement;
+
+			replacement = openat(parent, "stable-target",
+			    O_WRONLY | O_CREAT | O_EXCL, 0600);
+			CHECK(replacement != -1 && close(replacement) == 0);
+		}
+	}
+#endif
 	if (widened != 0) {
 		CHECK(fchmod(fd, widened) == 0);
 		widenings++;
@@ -290,6 +346,321 @@ test_remove_other_object(void)
 	CHECK(unlinkat(parent, "opened", AT_REMOVEDIR) == 0);
 }
 
+#ifdef __APPLE__
+/* Fixture suitability uses only mount flags and plain ancestor metadata,
+ * independently of the path-stability function under test.
+ */
+static bool
+stable_fixture_suitable(void)
+{
+	char path[MAXPATHLEN], *slash;
+	struct statfs volume;
+	struct stat st;
+	bool stable;
+
+	CHECK(fstatfs(parent, &volume) == 0);
+	if ((volume.f_flags & MNT_IGNORE_OWNERSHIP) != 0) {
+		CHECK(fsimg_host_stable_path(parent, &stable) == 0);
+		CHECK(!stable);
+		fprintf(stderr, "stable path: skipping positive cases; "
+		    "fixture volume ignores ownership\n");
+		return (false);
+	}
+	CHECK(fcntl(parent, F_GETPATH, path) == 0);
+	for (;;) {
+		CHECK(lstat(path, &st) == 0 && S_ISDIR(st.st_mode));
+		if ((st.st_mode & (S_IWGRP | S_IWOTH)) != 0 &&
+		    (st.st_mode & S_ISVTX) == 0) {
+			fprintf(stderr, "stable path: skipping positive cases; "
+			    "writable ancestor %s\n", path);
+			return (false);
+		}
+		if (strcmp(path, "/") == 0)
+			return (true);
+		slash = strrchr(path, '/');
+		CHECK(slash != NULL);
+		slash[slash == path ? 1 : 0] = '\0';
+	}
+}
+
+/* Use existing directories so this test needs no privilege to change owners.
+ * Check candidate ancestry independently to isolate the final-owner rule.
+ */
+static void
+test_stable_final_owner(void)
+{
+	static const char *const candidates[] = {
+		"/private/var/db/diagnostics",
+		"/private/var/db/uuidtext",
+		"/private/var/db/analyticsd",
+		"/private/var/db/dslocal",
+		"/private/var/db/ConfigurationProfiles",
+		"/private/var/db/locationd",
+		"/private/var/db/lockdown",
+		"/private/var/empty"
+	};
+	char path[MAXPATHLEN], *slash;
+	struct statfs volume;
+	struct stat st;
+	bool stable, suitable;
+	int fd;
+
+	fd = open("/", O_RDONLY | O_DIRECTORY);
+	CHECK(fd != -1);
+	CHECK(fstat(fd, &st) == 0 && st.st_uid == 0);
+	CHECK(fsimg_host_stable_path(fd, &stable) == 0);
+	CHECK(stable);
+	CHECK(close(fd) == 0);
+
+	for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
+		fd = open(candidates[i], O_RDONLY | O_DIRECTORY);
+		if (fd == -1)
+			continue;
+		CHECK(fstat(fd, &st) == 0);
+		CHECK(fstatfs(fd, &volume) == 0);
+		suitable = st.st_uid != 0 && st.st_uid != geteuid() &&
+		    (volume.f_flags & MNT_IGNORE_OWNERSHIP) == 0;
+		CHECK(fcntl(fd, F_GETPATH, path) == 0);
+		while (suitable && strcmp(path, "/") != 0) {
+			slash = strrchr(path, '/');
+			CHECK(slash != NULL);
+			slash[slash == path ? 1 : 0] = '\0';
+			CHECK(lstat(path, &st) == 0);
+			CHECK(statfs(path, &volume) == 0);
+			suitable = S_ISDIR(st.st_mode) && st.st_uid == 0 &&
+			    (st.st_mode & (S_IWGRP | S_IWOTH)) == 0 &&
+			    (volume.f_flags & MNT_IGNORE_OWNERSHIP) == 0;
+		}
+		if (suitable) {
+			CHECK(fsimg_host_stable_path(fd, &stable) == 0);
+			CHECK(!stable);
+			fprintf(stderr, "stable path: other-account candidate %s\n",
+			    candidates[i]);
+		}
+		CHECK(close(fd) == 0);
+		if (suitable)
+			return;
+	}
+	fprintf(stderr, "stable path: skipping other-account final owner; "
+	    "no suitable readable directory\n");
+}
+
+/* A writable parent permits rebinding unless its sticky bit protects the
+ * user's child. chmod makes these modes independent of the caller's umask.
+ */
+static void
+test_stable_parent_modes(bool ancestors_stable)
+{
+	static const struct {
+		const char	*name;
+		mode_t		 mode;
+		bool		 stable;
+	} cases[] = {
+		{ "private-parent", 0700, true },
+		{ "writable-parent", 0777, false },
+		{ "sticky-parent", 01777, true }
+	};
+	bool stable;
+	int directory, fd;
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		if (cases[i].stable && !ancestors_stable)
+			continue;
+		CHECK(mkdirat(parent, cases[i].name, 0700) == 0);
+		directory = openat(parent, cases[i].name, O_RDONLY | O_DIRECTORY);
+		CHECK(directory != -1);
+		CHECK(mkdirat(directory, "child", 0700) == 0);
+		fd = openat(directory, "child", O_RDONLY | O_DIRECTORY);
+		CHECK(fd != -1);
+		CHECK(fchmod(directory, cases[i].mode) == 0);
+
+		CHECK(fsimg_host_stable_path(fd, &stable) == 0);
+		if (stable != cases[i].stable)
+			fprintf(stderr, "%s: unexpected path stability\n", cases[i].name);
+		CHECK(stable == cases[i].stable);
+
+		CHECK(close(fd) == 0);
+		CHECK(unlinkat(directory, "child", AT_REMOVEDIR) == 0);
+		CHECK(close(directory) == 0);
+		CHECK(unlinkat(parent, cases[i].name, AT_REMOVEDIR) == 0);
+	}
+}
+
+/* An allow entry can admit another writer even with mode 0700. The same
+ * right in a deny entry only narrows access and leaves the path stable.
+ * Neither entry is inherited by the child.
+ */
+static void
+test_stable_parent_acl(bool ancestors_stable)
+{
+	struct group *everyone;
+	acl_entry_t entry;
+	acl_permset_t permissions;
+	uuid_t qualifier;
+	acl_t acl;
+	bool stable;
+	int directory, fd;
+
+	CHECK(mkdirat(parent, "acl-parent", 0700) == 0);
+	directory = openat(parent, "acl-parent", O_RDONLY | O_DIRECTORY);
+	CHECK(directory != -1);
+	CHECK(fchmod(directory, 0700) == 0);
+	CHECK(mkdirat(directory, "child", 0700) == 0);
+	fd = openat(directory, "child", O_RDONLY | O_DIRECTORY);
+	CHECK(fd != -1);
+
+	everyone = getgrnam("everyone");
+	CHECK(everyone != NULL);
+	CHECK(mbr_gid_to_uuid(everyone->gr_gid, qualifier) == 0);
+	acl = acl_init(1);
+	CHECK(acl != NULL);
+	CHECK(acl_create_entry(&acl, &entry) == 0);
+	CHECK(acl_set_tag_type(entry, ACL_EXTENDED_ALLOW) == 0);
+	CHECK(acl_set_qualifier(entry, qualifier) == 0);
+	CHECK(acl_get_permset(entry, &permissions) == 0);
+	CHECK(acl_add_perm(permissions, ACL_ADD_SUBDIRECTORY) == 0);
+	CHECK(acl_set_permset(entry, permissions) == 0);
+	CHECK(acl_set_fd_np(directory, acl, ACL_TYPE_EXTENDED) == 0);
+
+	CHECK(fsimg_host_stable_path(fd, &stable) == 0);
+	CHECK(!stable);
+
+	CHECK(acl_set_tag_type(entry, ACL_EXTENDED_DENY) == 0);
+	CHECK(acl_set_fd_np(directory, acl, ACL_TYPE_EXTENDED) == 0);
+	if (ancestors_stable) {
+		CHECK(fsimg_host_stable_path(fd, &stable) == 0);
+		CHECK(stable);
+	}
+	if (ancestors_stable) {
+		/* The parent's first query checks it as an entry; the second
+		 * checks its directory rights. An ACL-authorized writer then
+		 * widens it and removes the entry. Sampling modes first misses
+		 * the write, since that step sees mode 0700 and an empty ACL.
+		 */
+		CHECK(acl_set_tag_type(entry, ACL_EXTENDED_ALLOW) == 0);
+		CHECK(acl_set_fd_np(directory, acl, ACL_TYPE_EXTENDED) == 0);
+		raced_parent_queries = 0;
+		raced_parent = directory;
+		CHECK(fsimg_host_stable_path(fd, &stable) == 0);
+		CHECK(raced_parent == -1 && raced_parent_queries == 2 && !stable);
+	}
+
+	CHECK(acl_free(acl) == 0);
+	CHECK(close(fd) == 0);
+	CHECK(unlinkat(directory, "child", AT_REMOVEDIR) == 0);
+	CHECK(close(directory) == 0);
+	CHECK(unlinkat(parent, "acl-parent", AT_REMOVEDIR) == 0);
+}
+
+/* A write-only regular file models x --mtree's supplied manifest fd. */
+static void
+test_stable_file(bool ancestors_stable)
+{
+	const mode_t modes[] = { 0700, 0777 };
+	bool stable;
+	int directory, fd;
+
+	CHECK(mkdirat(parent, "file-parent", 0700) == 0);
+	directory = openat(parent, "file-parent", O_RDONLY | O_DIRECTORY);
+	CHECK(directory != -1);
+	fd = openat(directory, "manifest", O_WRONLY | O_CREAT | O_EXCL, 0600);
+	CHECK(fd != -1);
+	for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+		if (modes[i] == 0700 && !ancestors_stable)
+			continue;
+		CHECK(fchmod(directory, modes[i]) == 0);
+		CHECK(fsimg_host_stable_path(fd, &stable) == 0);
+		CHECK(stable == (modes[i] == 0700));
+	}
+	CHECK(close(fd) == 0);
+	CHECK(unlinkat(directory, "manifest", 0) == 0);
+	CHECK(close(directory) == 0);
+	CHECK(unlinkat(parent, "file-parent", AT_REMOVEDIR) == 0);
+}
+
+/* The ACL hook renames the opened target after F_GETPATH captures its name,
+ * before the walk reaches it. A replacement under that name must not pass
+ * as the descriptor's object. Renaming before F_GETPATH would merely give
+ * it the new name and would not exercise the identity check.
+ */
+static void
+test_stable_path_renamed(bool is_directory)
+{
+	bool stable;
+	int fd;
+
+	stable_target_directory = is_directory;
+	if (is_directory)
+		CHECK(mkdirat(parent, "stable-target", 0700) == 0);
+	fd = openat(parent, "stable-target", is_directory ?
+	    O_RDONLY | O_DIRECTORY : O_WRONLY | O_CREAT | O_EXCL, 0600);
+	CHECK(fd != -1);
+	rename_stable_target = true;
+	CHECK(fsimg_host_stable_path(fd, &stable) == 0);
+	CHECK(!rename_stable_target && !stable);
+	CHECK(close(fd) == 0);
+	CHECK(unlinkat(parent, "stable-target",
+	    is_directory ? AT_REMOVEDIR : 0) == 0);
+	CHECK(unlinkat(parent, "moved", is_directory ? AT_REMOVEDIR : 0) == 0);
+}
+
+/* Restore search permission before checking the result so cleanup remains
+ * possible even if the inaccessible-ancestor check fails.
+ */
+static void
+test_stable_path_inaccessible(void)
+{
+	bool stable;
+	int directory, fd, result;
+
+	if (geteuid() == 0) {
+		fprintf(stderr, "stable path: skipping inaccessible ancestor as root\n");
+		return;
+	}
+	CHECK(mkdirat(parent, "inaccessible", 0700) == 0);
+	directory = openat(parent, "inaccessible", O_RDONLY | O_DIRECTORY);
+	CHECK(directory != -1);
+	CHECK(mkdirat(directory, "child", 0700) == 0);
+	fd = openat(directory, "child", O_RDONLY | O_DIRECTORY);
+	CHECK(fd != -1);
+	CHECK(fchmod(directory, 0000) == 0);
+	result = fsimg_host_stable_path(fd, &stable);
+	CHECK(fchmod(directory, 0700) == 0);
+	CHECK(result == -1 && !stable);
+	CHECK(close(fd) == 0);
+	CHECK(unlinkat(directory, "child", AT_REMOVEDIR) == 0);
+	CHECK(close(directory) == 0);
+	CHECK(unlinkat(parent, "inaccessible", AT_REMOVEDIR) == 0);
+}
+#endif
+
+static void
+test_stable_path(void)
+{
+	bool stable;
+
+#ifdef __APPLE__
+	bool suitable = stable_fixture_suitable();
+
+	test_stable_final_owner();
+	if (suitable) {
+		CHECK(fsimg_host_stable_path(parent, &stable) == 0);
+		CHECK(stable);
+	}
+	test_stable_parent_modes(suitable);
+	test_stable_parent_acl(suitable);
+	test_stable_file(suitable);
+	if (suitable) {
+		test_stable_path_renamed(true);
+		test_stable_path_renamed(false);
+		test_stable_path_inaccessible();
+	}
+#else
+	errno = 0;
+	CHECK(fsimg_host_stable_path(parent, &stable) == -1 && errno == ENOTSUP);
+#endif
+}
+
 int
 main(void)
 {
@@ -305,6 +676,7 @@ main(void)
 	test_remove_other_object();
 	test_link_replacement();
 	test_mode_raced_with_acl();
+	test_stable_path();
 	CHECK(close(parent) == 0);
 	CHECK(rmdir(path) == 0);
 	return (0);

@@ -3,6 +3,28 @@
 # Copyright (c) 2026 Stanislav Sedov <stas@deglitch.com>
 
 class CliTest < Minitest::Test
+  def test_required_sandbox_creation_imports_source_symlink_on_macos_and_freebsd
+    unless RUBY_PLATFORM.include?("darwin") || RUBY_PLATFORM.include?("freebsd")
+      skip("source symlink import requires macOS Seatbelt or FreeBSD Capsicum; Linux confined creation refuses links")
+    end
+
+    source = @root / "linked-source"
+    source.mkdir
+    (source / "target").binwrite("data".b)
+    File.symlink("target", source / "link")
+
+    created = invoke(arguments: ["c", "-S", "required", "-F", "erofs",
+      "-f", "linked.img", "-C", source, "."])
+    refute_includes(created.stderr, "sandbox unavailable".b)
+
+    listed = invoke(arguments: ["t", "--json", "-S", "required", "-f", "linked.img"])
+    refute_includes(listed.stderr, "sandbox unavailable".b)
+    entries = completed(listed).select { _1.fetch("type") == "entry" }
+      .to_h { [_1.fetch("path"), _1] }
+    assert_equal("file", entries.fetch("/target").fetch("kind"))
+    assert_equal("symlink", entries.fetch("/link").fetch("kind"))
+  end
+
   def test_posix_metadata_reports_losses_and_rejects_unsupported_links
     image_fixture(name: "fat16.img", format: "fat16")
     root = @root

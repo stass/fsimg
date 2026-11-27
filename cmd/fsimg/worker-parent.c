@@ -4,6 +4,7 @@
 #include "config.h"
 
 #include <sys/types.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 
 #include <errno.h>
@@ -19,6 +20,7 @@
 #include "fsimg-endian.h"
 #include "host.h"
 #include "internal.h"
+#include "sandbox.h"
 #include "worker.h"
 
 typedef enum worker_phase {
@@ -179,6 +181,11 @@ typedef struct worker_supervisor {
 	uint64_t	 selected_slot;	/* From the IMAGE record */
 	uint64_t	 last_partition; /* Slot of the last PARTITION record */
 	bool		 raw_eof;
+	/* The advisory layout check on the paths a path-based sandbox grants,
+	 * made before the worker starts and so before it captures them
+	 * (specs/design-security.md#macos states what it does not cover).
+	 */
+	bool		 grants_stable;
 	bool		 stdout_available;
 	bool		 producer_done;
 } worker_supervisor_t;
@@ -188,6 +195,7 @@ static fsimg_status_t queue_text(worker_supervisor_t *, const fsimg_worker_text_
     bool, fsimg_error_t *);
 static fsimg_status_t deliver_event(worker_supervisor_t *, fsimg_error_t *);
 static bool bound_volume(worker_supervisor_t *);
+static bool judge_grant_stability(const fsimg_worker_request_t *);
 static bool streaming(const fsimg_worker_request_t *);
 static bool reading_stream(const fsimg_worker_request_t *);
 static const char *slot_name(const fsimg_worker_request_t *, fsimg_layer_kind_t);
@@ -231,6 +239,34 @@ static fsimg_status_t finish_operation(worker_supervisor_t *, fsimg_status_t,
 static void stop_process(worker_process_t *);
 static void close_channel(int *);
 static void cleanup_operation(worker_supervisor_t *);
+
+/* Whether every path-granted role the worker holds stays bound to its
+ * object: the output, scratch and manifest descriptors and each directory
+ * root. A file root is read through its descriptor alone. A root whose
+ * type cannot be read counts as unstable.
+ */
+static bool
+judge_grant_stability(const fsimg_worker_request_t *request)
+{
+	const fsimg_capability_t roles[] = { FSIMG_CAPABILITY_OUTPUT,
+	    FSIMG_CAPABILITY_SCRATCH, FSIMG_CAPABILITY_MANIFEST };
+	struct stat st;
+	int fd;
+
+	for (unsigned i = 0; i < sizeof(roles) / sizeof(roles[0]); i++) {
+		fd = fsimg_job_capability_fd(request, roles[i]);
+		if (fd != -1 && !fsimg_sandbox_grant_stable(fd))
+			return (false);
+	}
+	for (uint32_t i = 0; i < request->root_count; i++) {
+		fd = request->root_fds[i];
+		if (fsimg_host_fstat(fd, &st) == -1)
+			return (false);
+		if (S_ISDIR(st.st_mode) && !fsimg_sandbox_grant_stable(fd))
+			return (false);
+	}
+	return (true);
+}
 
 static fsimg_status_t
 worker_error(fsimg_error_t *error, const char *message)
@@ -674,6 +710,10 @@ handle_frame(worker_supervisor_t *state, fsimg_error_t *error)
 		warning.diagnostic = true;
 		if (state->result->confinement == FSIMG_CONFINEMENT_UNAVAILABLE)
 			warning.data = "fsimg: warning: OS sandbox unavailable; continuing without confinement\n";
+		else if (state->result->confinement == FSIMG_CONFINEMENT_ACTIVE &&
+		    !state->grants_stable)
+			warning.data = "fsimg: warning: OS sandbox isolation could not be "
+			    "verified; another user may be able to redirect a sandboxed path\n";
 		else if (state->result->confinement == FSIMG_CONFINEMENT_DISABLED)
 			warning.data = "fsimg: warning: OS sandbox explicitly disabled\n";
 		if (warning.data != NULL)
@@ -1080,6 +1120,8 @@ start_processes(worker_supervisor_t *state, const char *executable, int standard
 		return (fsimg_error_set(error, FSIMG_ERANGE, 0, FSIMG_OP_CONTEXT,
 		    "worker descriptor layout exceeds the descriptor range"));
 	}
+	state->grants_stable = request->sandbox == FSIMG_SANDBOX_OFF ||
+	    judge_grant_stability(request);
 	parser_count = FSIMG_CHILD_ROOTS + request->root_count;
 	parser = calloc(parser_count, sizeof(*parser));
 	if (parser == NULL) {

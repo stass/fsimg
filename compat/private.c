@@ -7,6 +7,10 @@
 #if defined(__APPLE__) || defined(__FreeBSD__)
 #include <sys/acl.h>
 #endif
+#if defined(__APPLE__)
+#include <sys/param.h>
+#include <sys/mount.h>
+#endif
 #include <sys/stat.h>
 #if defined(__linux__)
 #include <sys/xattr.h>
@@ -334,3 +338,186 @@ fsimg_host_private_mkdir(int parent, const char *name, int *fd,
 	errno = saved;
 	return (judged ? FSIMG_HOST_FRESH_REFUSED : FSIMG_HOST_FRESH_FAILED);
 }
+
+#if defined(__APPLE__)
+static int acl_allows(int, const acl_perm_t *, unsigned, bool *);
+static int path_step_guarded(int, const char *, int, struct stat *, bool *);
+
+/* Rights that let another user put a different object under a name: in a
+ * directory, adding, renaming away or deleting entries, or taking over its
+ * mode, ACL or owner; on the entry itself, deleting or renaming it, or
+ * taking over its ACL or owner.
+ */
+static const acl_perm_t directory_rebind[] = { ACL_ADD_FILE,
+    ACL_ADD_SUBDIRECTORY, ACL_DELETE_CHILD, ACL_WRITE_SECURITY,
+    ACL_CHANGE_OWNER };
+static const acl_perm_t entry_rebind[] = { ACL_DELETE, ACL_WRITE_SECURITY,
+    ACL_CHANGE_OWNER };
+
+/* Whether any allow entry of fd's extended ACL grants one of rights. */
+static int
+acl_allows(int fd, const acl_perm_t *rights, unsigned count, bool *allows)
+{
+	acl_entry_t entry;
+	acl_permset_t permset;
+	acl_tag_t tag;
+	acl_t acl;
+	int which, saved;
+
+	*allows = false;
+	acl = acl_get_fd_np(fd, ACL_TYPE_EXTENDED);
+	if (acl == NULL)
+		return (errno == ENOENT || errno == ENOTSUP || errno == EOPNOTSUPP ?
+		    0 : -1);
+	for (which = ACL_FIRST_ENTRY; !*allows &&
+	    acl_get_entry(acl, which, &entry) == 0; which = ACL_NEXT_ENTRY) {
+		if (acl_get_tag_type(entry, &tag) == -1 ||
+		    acl_get_permset(entry, &permset) == -1) {
+			saved = errno;
+			acl_free(acl);
+			errno = saved;
+			return (-1);
+		}
+		if (tag != ACL_EXTENDED_ALLOW)
+			continue;
+		for (unsigned i = 0; i < count; i++) {
+			if (acl_get_perm_np(permset, rights[i]) == 1)
+				*allows = true;
+		}
+	}
+	acl_free(acl);
+	return (0);
+}
+
+/*
+ * Whether only root or the effective user can replace the entry named name
+ * in the opened directory. acl_source is a descriptor of the entry for its
+ * ACL. The ACLs are read before the owners and modes, so a change that an
+ * ACL entry authorized and that completed before its entry was removed
+ * shows in the modes read afterwards. *child is the entry's metadata.
+ */
+static int
+path_step_guarded(int directory, const char *name, int acl_source,
+    struct stat *child, bool *guarded)
+{
+	struct statfs volume;
+	struct stat parent;
+	uid_t self = geteuid();
+	bool allows;
+
+	*guarded = false;
+	if (acl_allows(directory, directory_rebind,
+	    sizeof(directory_rebind) / sizeof(directory_rebind[0]), &allows) == -1)
+		return (-1);
+	if (allows)
+		return (0);
+	if (acl_allows(acl_source, entry_rebind,
+	    sizeof(entry_rebind) / sizeof(entry_rebind[0]), &allows) == -1)
+		return (-1);
+	if (allows)
+		return (0);
+	if (fsimg_host_fstat(directory, &parent) == -1 ||
+	    fstatat(directory, name, child, AT_SYMLINK_NOFOLLOW) == -1 ||
+	    fstatfs(directory, &volume) == -1)
+		return (-1);
+	/* A volume that ignores ownership reports every object as the
+	 * caller's, so no owner it reports protects anything.
+	 */
+	if ((volume.f_flags & MNT_IGNORE_OWNERSHIP) != 0)
+		return (0);
+	if (fstatfs(acl_source, &volume) == -1)
+		return (-1);
+	if ((volume.f_flags & MNT_IGNORE_OWNERSHIP) != 0)
+		return (0);
+	*guarded = parent.st_uid == 0 || parent.st_uid == self;
+	if (*guarded && (parent.st_mode & (S_IWGRP | S_IWOTH)) != 0)
+		*guarded = (parent.st_mode & S_ISVTX) != 0 &&
+		    (child->st_uid == 0 || child->st_uid == self);
+	return (0);
+}
+
+/*
+ * Walk fd's path from the root, judging each step before going further.
+ * Each directory on the path is opened with O_DIRECTORY, so a replacement
+ * that is not a directory is never opened by the unconfined caller. A
+ * final component that is not a directory, the manifest, is never reopened
+ * by name: its ACL comes from fd, and its identity from fstatat.
+ */
+int
+fsimg_host_stable_path(int fd, bool *stable)
+{
+	char path[MAXPATHLEN], *name, *next;
+	struct stat child, target;
+	int directory, entry, saved;
+	bool guarded, last;
+
+	*stable = false;
+	if (fcntl(fd, F_GETPATH, path) == -1 || fsimg_host_fstat(fd, &target) == -1)
+		return (-1);
+	directory = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	if (directory == -1)
+		return (-1);
+	/* The root directory itself, as the path's final object. */
+	if (fsimg_host_fstat(directory, &child) == -1)
+		goto fail;
+	for (name = path; ; name = next) {
+		while (*name == '/')
+			name++;
+		if (*name == '\0')
+			break;
+		next = strchr(name, '/');
+		if (next != NULL)
+			*next++ = '\0';
+		else
+			next = name + strlen(name);
+		while (*next == '/')
+			next++;
+		last = *next == '\0';
+		if (last && !S_ISDIR(target.st_mode)) {
+			if (path_step_guarded(directory, name, fd, &child,
+			    &guarded) == -1)
+				goto fail;
+			if (!guarded)
+				goto done;
+			break;
+		}
+		entry = openat(directory, name, O_RDONLY | O_DIRECTORY |
+		    O_NOFOLLOW | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+		if (entry == -1)
+			goto fail;
+		if (path_step_guarded(directory, name, entry, &child,
+		    &guarded) == -1) {
+			saved = errno;
+			close(entry);
+			errno = saved;
+			goto fail;
+		}
+		close(directory);
+		directory = entry;
+		if (!guarded)
+			goto done;
+	}
+	/* Each directory's owner was judged as the next step's parent; the
+	 * final object's owner could otherwise give itself the right to move
+	 * it later.
+	 */
+	*stable = child.st_dev == target.st_dev && child.st_ino == target.st_ino &&
+	    (child.st_uid == 0 || child.st_uid == geteuid());
+done:
+	close(directory);
+	return (0);
+fail:
+	saved = errno;
+	close(directory);
+	errno = saved;
+	return (-1);
+}
+#else
+int
+fsimg_host_stable_path(int fd FSIMG_UNUSED, bool *stable)
+{
+	*stable = false;
+	errno = ENOTSUP;
+	return (-1);
+}
+#endif

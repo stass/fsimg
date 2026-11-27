@@ -81,7 +81,11 @@ int fsimg_host_spawn_worker(const char *, const int *, unsigned, pid_t *);
 int fsimg_host_spawn_output(const char *, const int *, unsigned, pid_t *);
 int fsimg_host_spawn_input(const char *, const int *, unsigned, pid_t *);
 int fsimg_host_executable(char *, size_t);
-/* Failure is fatal to worker startup; no resource-limit-bounded fallback. */
+/* Failure is fatal to worker startup; no resource-limit-bounded fallback.
+ * On macOS it closes every descriptor the kernel lists, so the caller must
+ * hold no guarded descriptor (libdispatch and libnotify create them): only
+ * a freshly forked, single-threaded child that used neither may call it.
+ */
 int fsimg_host_closefrom(int);
 /* Rename from_dir/from to to_dir/to only if no object has that name, as
  * one atomic operation: Linux renameat2 RENAME_NOREPLACE, macOS

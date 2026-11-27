@@ -82,4 +82,23 @@ const char *fsimg_host_fresh_refusal(fsimg_host_privacy_t);
  */
 bool fsimg_host_remove_directory(int, const char *, int);
 
+/*
+ * Whether the opened object's current path is laid out so that no other
+ * user can make it name a different object: no volume on the path ignores
+ * ownership; every directory on the path, and the object itself, is owned
+ * by root or the effective user; one that group or others may write is sticky and holds
+ * the next component owned by root or the effective user; no access control
+ * entry allows anyone to add, rename or delete entries in a directory on the
+ * path, to delete or rename a component, or to change a component's owner
+ * or ACL; and the path still names fd's object. Deny entries only narrow
+ * access and are ignored; an allow entry is not interpreted further, so one
+ * naming the effective user counts too. Seatbelt grants follow paths, and
+ * the CLI warns when one is not stable (specs/design-security.md#macos).
+ * The verdict is a best-effort report, not a guarantee: a change another
+ * user's ACL entry authorized can land after the check.
+ * macOS only: elsewhere it fails with ENOTSUP. Returns 0 with the verdict,
+ * or -1 with errno when a query fails, which the caller treats as unstable.
+ */
+int fsimg_host_stable_path(int, bool *);
+
 #endif

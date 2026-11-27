@@ -2687,7 +2687,11 @@ test_startup(void)
 	fixture.dirty_event = false;
 	fixture.request.sandbox = FSIMG_SANDBOX_REQUIRED;
 	status = run(&fixture, &error);
-#if defined(__APPLE__)
+#if defined(__APPLE__) && defined(HAVE_SANDBOX_INIT_WITH_PARAMETERS) && \
+    defined(HAVE_SANDBOX_CHECK)
+	CHECK(status == FSIMG_OK);
+	CHECK(fixture.result.confinement == FSIMG_CONFINEMENT_ACTIVE);
+#elif defined(__APPLE__)
 	CHECK(status == FSIMG_EUNSUPPORTED);
 	CHECK(fixture.info == 0);
 #else

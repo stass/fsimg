@@ -375,6 +375,8 @@ described under
 Select sandbox policy.
 Required mode refuses an unavailable backend; off explicitly disables
 confinement.
+The backends are Landlock with seccomp on Linux, Capsicum on FreeBSD and
+Seatbelt on macOS.
 .It Fl T Ar directory|-
 Scratch parent, defaulting to TMPDIR when set, otherwise
 .Pa /tmp .
