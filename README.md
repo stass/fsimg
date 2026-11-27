@@ -311,7 +311,8 @@ The zstd and xz compressions use libzstd and liblzma when configure finds
 them (`libzstd-dev` and `liblzma-dev`, `libzstd-devel` and `xz-devel`,
 Homebrew's `zstd` and `xz`; on FreeBSD the `archivers/zstd` port and the
 base system's liblzma); without one the build is otherwise the same and
-refuses to read or write that compression.
+refuses to read or write that compression. liblzma must be 5.2.9 or later,
+so Ubuntu 22.04's 5.2.5 builds without xz.
 
 ```sh
 git clone https://github.com/stass/fsimg.git

@@ -556,17 +556,6 @@ Worth doing first if cheap (not blocking):
 
 ## Bugs by subsystem
 
-* [High] **liblzma before 5.2.9 crashes when an encoder allocation fails**
-  (`configure.ac` xz probe, `lib/layers/xz.c` `encoder_open`): on Ubuntu
-  22.04 (liblzma 5.2.5) `test-compression` and `test-layer-contracts`
-  segfault in `fsimg_dealloc`, called from liblzma's `lzma_end` cleanup
-  inside `lzma_easy_encoder` with a pointer it never allocated, once an
-  injected allocation failure hits it. xz 5.2.7 fixed that cleanup path
-  and 5.2.9 two similar invalid frees; a budget that runs out during xz
-  output hits the same crash in a real run. The probe accepts any
-  liblzma; requiring `LZMA_VERSION` 5.2.9 or later for xz (so such a host
-  builds without xz) is the likely fix, an owner decision since it raises
-  the supported baseline (`specs/design-compression-libs.md`).
 * [Low] **Directory key scratch lives on the stack** (`lib/read/directory.c`):
   `fsimg_directory_admit`, `fsimg_walk_match` and `prepare_level` hold
   `fsimg_directory_keys_t` and key-record buffers sized by the 4096-byte

@@ -79,8 +79,8 @@ typedef struct xz_encoder {
 
 static void *lzma_alloc_shim(void *, size_t, size_t);
 static void lzma_free_shim(void *, void *);
-static void lzma_bind(fsimg_codec_memory_t *, fsimg_ctx_t *,
-    lzma_allocator *, lzma_stream *);
+static fsimg_status_t lzma_bind(fsimg_codec_memory_t *, fsimg_ctx_t *,
+    lzma_allocator *, lzma_stream *, fsimg_error_t *);
 static void xz_version(char *, size_t);
 static fsimg_status_t xz_probe(const unsigned char *, size_t,
     fsimg_identity_t *, fsimg_error_t *);
@@ -153,18 +153,47 @@ lzma_free_shim(void *opaque FSIMG_UNUSED, void *address)
 }
 
 /*
- * Bind a fresh stream, before its decoder or encoder is initialized, to a
- * fresh adapter: both callbacks and the opaque pointer together.
+ * The liblzma releases whose cleanup after a failed allocation can free,
+ * through the caller's allocator, a pointer it never returned: everything
+ * before 5.2.9 and the 5.3 development releases. configure refuses the same
+ * versions by their headers; this checks the library actually loaded.
  */
-static void
+#define	LIBLZMA_SAFE_MIN	UINT32_C(50020092)	/* 5.2.9 stable */
+#define	LIBLZMA_DEVEL_FIRST	UINT32_C(50030000)	/* 5.3.0 */
+#define	LIBLZMA_DEVEL_END	UINT32_C(50040000)	/* 5.4.0 */
+
+/*
+ * Bind a fresh stream, before its decoder or encoder is initialized, to a
+ * fresh adapter: both callbacks and the opaque pointer together. Every
+ * stream passes here, so it is where a liblzma that would misuse the
+ * adapter is refused. Streams are never reused: before 5.8.4, liblzma
+ * reaches invalid memory when an lzma_alone, lzip, auto or MicroLZMA
+ * decoder is initialized again on a stream whose earlier initialization
+ * failed to allocate.
+ */
+static fsimg_status_t
 lzma_bind(fsimg_codec_memory_t *memory, fsimg_ctx_t *ctx,
-    lzma_allocator *allocator, lzma_stream *stream)
+    lzma_allocator *allocator, lzma_stream *stream, fsimg_error_t *error)
 {
+	uint32_t version = lzma_version_number();
+	char message[128];
+
+	if (version < LIBLZMA_SAFE_MIN || (version >= LIBLZMA_DEVEL_FIRST &&
+	    version < LIBLZMA_DEVEL_END)) {
+		snprintf(message, sizeof(message),
+		    "liblzma %s is unsupported: fsimg requires 5.2.9 or later, "
+		    "not a 5.3 development release", lzma_version_string());
+		fsimg_error_set(error, FSIMG_EUNSUPPORTED, 0, FSIMG_OP_IMAGE,
+		    message);
+		fsimg_error_layer(error, "xz");
+		return (error->status);
+	}
 	fsimg_codec_memory_init(memory, ctx);
 	allocator->alloc = lzma_alloc_shim;
 	allocator->free = lzma_free_shim;
 	allocator->opaque = memory;
 	stream->allocator = allocator;
+	return (FSIMG_OK);
 }
 
 static void
@@ -297,8 +326,9 @@ decoder_start(xz_decoder_t *decoder, fsimg_error_t *error)
 	    error);
 	if (decoder->output == NULL)
 		return (error->status);
-	lzma_bind(&decoder->memory, decoder->source->ctx, &decoder->allocator,
-	    &decoder->stream);
+	if (lzma_bind(&decoder->memory, decoder->source->ctx,
+	    &decoder->allocator, &decoder->stream, error) != FSIMG_OK)
+		return (error->status);
 	code = lzma_stream_decoder(&decoder->stream, UINT64_MAX,
 	    LZMA_CONCATENATED | LZMA_TELL_NO_CHECK |
 	    LZMA_TELL_UNSUPPORTED_CHECK);
@@ -483,7 +513,9 @@ encoder_open(fsimg_ctx_t *ctx, const fsimg_compression_settings_t *settings,
 	if (encoder->zeros == NULL)
 		return (error->status);
 	bzero(encoder->zeros, XZ_PIECE_BYTES);
-	lzma_bind(&encoder->memory, ctx, &encoder->allocator, &encoder->stream);
+	if (lzma_bind(&encoder->memory, ctx, &encoder->allocator,
+	    &encoder->stream, error) != FSIMG_OK)
+		return (error->status);
 	code = lzma_easy_encoder(&encoder->stream, settings->level,
 	    (lzma_check)settings->check);
 	if (code != LZMA_OK)
@@ -609,7 +641,8 @@ microlzma_block_decode(fsimg_ctx_t *ctx, const unsigned char *input,
 		return (fsimg_error_set(error, FSIMG_ESTATE, 0, FSIMG_OP_READER,
 		    "MicroLZMA block decode given an empty extent or a bad "
 		    "dictionary"));
-	lzma_bind(&memory, ctx, &allocator, &stream);
+	if (lzma_bind(&memory, ctx, &allocator, &stream, error) != FSIMG_OK)
+		return (error->status);
 	code = lzma_microlzma_decoder(&stream, input_bytes, output_bytes,
 	    !partial, (uint32_t)bound);
 	if (code != LZMA_OK) {

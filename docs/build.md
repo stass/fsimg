@@ -71,7 +71,8 @@ which fails configure without it; and `no` (`--without-zstd`,
 `--without-xz`), which never looks. Detection is zlib's: pkg-config
 (`libzstd`, `liblzma`), else the header and `-lzstd` or `-llzma`, with the
 precious `ZSTD_CFLAGS`, `ZSTD_LIBS`, `LZMA_CFLAGS` and `LZMA_LIBS`
-overriding both, and a link test of the functions each profile calls;
+overriding both, and a link test of the functions each profile calls
+(for liblzma also version 5.2.9 or later);
 for libzstd these include the custom-allocator and frame-header functions
 of `zstd.h`'s `ZSTD_STATIC_LINKING_ONLY` section, so a libzstd built
 without them counts as absent. liblzma is part of the FreeBSD base

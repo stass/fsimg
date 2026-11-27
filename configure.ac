@@ -143,9 +143,9 @@ AS_IF([test "$with_$1" != no], [
     CPPFLAGS=$fsimg_saved_CPPFLAGS
     LIBS=$fsimg_saved_LIBS
     AS_IF([test "$fsimg_have_$1" = no && test "$with_$1" = yes],
-        [AC_MSG_ERROR([--with-$1=yes: $3 does not link with $$2_LIBS (install its development package, or set $2_CFLAGS and $2_LIBS)])])
+        [AC_MSG_ERROR([--with-$1=yes: $3 is not found with $$2_LIBS, lacks the interface fsimg uses, or is older than fsimg supports (config.log names the failure; install its development package, or set $2_CFLAGS and $2_LIBS)])])
     AS_IF([test "$fsimg_have_$1" = no],
-        [AC_MSG_NOTICE([$1 compression disabled: $3 not found or without the interface fsimg uses])])
+        [AC_MSG_NOTICE([$1 compression disabled: $3 not found, without the interface fsimg uses, or too old (see config.log)])])
 ])
 AS_IF([test "$fsimg_have_$1" = yes],
     [AC_DEFINE([$7], [1], [Define to 1 when $3 provides the $1 compression.])],
@@ -172,7 +172,14 @@ FSIMG_CODEC_LIBRARY([zstd], [ZSTD], [libzstd], [zstd],
           ZSTD_getErrorCode(ZSTD_getFrameHeader(&h, "", 0)) != ZSTD_error_no_error ||
           ZSTD_versionString()[0] == '\0');],
     [FSIMG_ZSTD], [libzstd for the zstd compression])
-FSIMG_CODEC_LIBRARY([xz], [LZMA], [liblzma], [lzma], [#include <lzma.h>],
+# liblzma before 5.2.9, and its 5.3 development releases, can free through
+# the caller's allocator memory it never allocated when an encoder
+# allocation fails, so they count as absent (lib/layers/xz.c lzma_bind
+# refuses the same versions at run time).
+FSIMG_CODEC_LIBRARY([xz], [LZMA], [liblzma], [lzma], [#include <lzma.h>
+#if LZMA_VERSION < 50020092 || (LZMA_VERSION >= 50030000 && LZMA_VERSION < 50040000)
+#error fsimg requires liblzma 5.2.9 or later, not a 5.3 development release
+#endif],
     [lzma_stream s = LZMA_STREAM_INIT;
       lzma_stream e = LZMA_STREAM_INIT;
       return (lzma_stream_decoder(&s, UINT64_MAX, LZMA_CONCATENATED) != LZMA_OK ||

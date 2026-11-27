@@ -192,6 +192,20 @@ exact functions the profile uses (`ZSTD_createDStream_advanced`,
 setters, the streaming calls and `ZSTD_versionString`;
 `lzma_stream_decoder`, `lzma_easy_encoder` and `lzma_version_string`), so
 a library too old or built without the needed interface counts as absent.
+The liblzma test also requires 5.2.9 or later, excluding the 5.3
+development releases (`LZMA_VERSION`). In the refused versions
+a failed allocation inside `lzma_easy_encoder` can make liblzma free,
+through the caller's allocator, a pointer that allocator never returned, so
+a memory budget that runs out during xz output would crash the process.
+5.2.7 is the first stable release without that path; 5.2.9 is required
+because it also removes related invalid frees in encoder re-initialization,
+which fsimg does not reach, since it never initializes a stream twice. A
+host with an older liblzma, such as Ubuntu 22.04 (5.2.5), builds without
+xz. The headers decide the build, and the loaded library decides each use:
+every xz stream refuses, as unsupported, a run-time liblzma whose
+`lzma_version_number()` falls in the same refused range, since a binary
+built against newer headers can load an older shared library that exports
+the same symbols.
 A second liblzma test, for the MicroLZMA decoder EROFS needs, follows it
 and disables only that decoder ([below](#erofs-block-decoding)).
 `yes` fails configure naming the library when the test fails; `auto`
