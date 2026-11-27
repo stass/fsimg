@@ -37,7 +37,7 @@ Release tasks:
   from the tarball on macOS, Ubuntu 22.04 and 24.04, Debian 12 and 13, and
   FreeBSD 14 and 15, with and without zstd and xz; the full sanitizer and
   fuzz matrix; Seatbelt on the current and previous macOS release.
-* [ ] [Medium] Tag, signed tarball and checksums; `fsimg --version` reports
+* [ ] [Medium] Tag, signed tarball and checksums; `fsimg -V` reports
   0.1.0. The owner pushes.
 
 Worth doing first if cheap (not blocking):
