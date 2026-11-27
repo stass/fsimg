@@ -15,15 +15,12 @@ Blockers:
   (Homebrew `libabigail`; it reads ELF only, so on Linux or FreeBSD), and
   `abidiff` against it before each later release decides its
   `-version-info` (libfsimg(3) COMPATIBILITY).
-* [ ] [High] The landing gates of **EROFS reader, verifier and writer**
-  (sanitizers, fuzzing, CI, Linux and FreeBSD).
+* [ ] [High] A green CI run of the release tree on GitHub, which also
+  closes the landing gates of **EROFS reader, verifier and writer** (the
+  sanitizers, fuzzing, Linux and FreeBSD gates have passed locally).
 
 Release tasks:
 
-* [ ] [High] Licensing audit: SPDX headers on every shipped file, the
-  `third-party/` licence texts distributed and documented for binary
-  packages, the clean-room records of the LZO1X and NRV2B decoders
-  (`specs/design-codecs.md`), and no oracle tool code in the tarball.
 * [ ] [Low] Documentation: label APFS experimental in the `--formats` output
   (the format registry has no field for it; the README and manual say the
   list does not mark it).
