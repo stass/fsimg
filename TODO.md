@@ -15,15 +15,6 @@ Blockers:
   (Homebrew `libabigail`; it reads ELF only, so on Linux or FreeBSD), and
   `abidiff` against it before each later release decides its
   `-version-info` (libfsimg(3) COMPATIBILITY).
-* [ ] [High] **No check runs confinement on glibc 2.33 to 2.38**: one
-  passing `build-aux/linux-check.sh -b BASE -r REV 'sh ../build-aux/ci-check.sh'`
-  each for `ubuntu:22.04` and `debian:12` before the release. Ubuntu 22.04
-  waits on **The zstd layer does not build against libzstd 1.4**; Debian 12
-  passes `make check`, `check-install`, `test-sandbox`, `check-ubsan`,
-  `check-msan`, `check-scale`, `check-cli-rss` and `distcheck` with the
-  `landlock+seccomp` backend, and waits on **The relay spawn-failure CLI
-  tests fail under LeakSanitizer** and **test-containers overflows the stack
-  under clang 14 AddressSanitizer**.
 * [ ] [High] The landing gates of **EROFS reader, verifier and writer**
   (sanitizers, fuzzing, CI, Linux and FreeBSD).
 
@@ -864,7 +855,7 @@ Worth doing first if cheap (not blocking):
   child (the test binary with a case argument), so nothing is inherited
   and the peak needs no baseline on any host.
 
-* [Medium] **No check runs confinement on glibc 2.33 to 2.38**
+* [Medium] **No CI job runs confinement on glibc 2.33 to 2.38**
   (`build-aux/linux-check.sh`, `.github/workflows/check.yml`): those
   releases implement `fstat()` as `newfstatat`, which the worker's seccomp
   filter denies; `check-fstat` catches a direct call but not a C library
