@@ -77,6 +77,12 @@ leaves room, it has no free block, so macOS can mount it but not add to it.
 It can remove a stored file only where rounding to a larger block has left the
 catalog free nodes.
 An APFS container is read, verified and created.
+APFS support is experimental: the verifier has known gaps, some of
+the rules are provisional, and
+.Ql fsck_apfs
+has checked created containers only up to 8 GiB.
+.Fl Fl formats
+does not mark it experimental.
 Reading opens an unencrypted container, bare or inside GPT, an Apple Partition
 Map or a DMG, and one volume of it.
 .Cm i
@@ -377,6 +383,15 @@ Required mode refuses an unavailable backend; off explicitly disables
 confinement.
 The backends are Landlock with seccomp on Linux, Capsicum on FreeBSD and
 Seatbelt on macOS.
+A Linux build on x86-64 or AArch64 includes its backend only when the kernel
+headers declare Landlock ABI 3 (Linux 6.2), the constant
+.Dv LANDLOCK_ACCESS_FS_TRUNCATE ;
+with older headers, such as Ubuntu 22.04's,
+.Cm auto
+warns that the OS sandbox is unavailable and continues, and
+.Cm required
+refuses.
+A kernel without Landlock ABI 3 gets the same result at run time.
 .It Fl T Ar directory|-
 Scratch parent, defaulting to TMPDIR when set, otherwise
 .Pa /tmp .

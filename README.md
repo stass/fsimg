@@ -16,8 +16,9 @@ fsimg cf data.img -F exfat -C files .      # Create an image from ./files/
 
 ## Features
 
-- **One interface across formats.** Work with FAT, exFAT, and QNX filesystems
-  using the same commands.
+- **One interface across formats.** Work with FAT, exFAT, ISO 9660, EROFS,
+  APFS (experimental), HFS Plus and HFSX, and QNX4, QNX6 and ImageFS
+  filesystems using the same commands.
 - **Read through the layers.** Detect supported filesystems inside GPT, MBR or
   Apple Partition Map disks, DMGs, fixed VHDs, Android sparse images, and gzip,
   zstd or xz streams.
@@ -220,8 +221,12 @@ Standard input and decompression use a temporary spool, bounded by
 | QNX ImageFS (IFS) | Yes | Either byte order; newly created bodies are nonbootable |
 | ISO 9660 | Yes | Rock Ridge, Joliet and primary views; levels 1 to 3, relocated deep trees, BIOS/EFI El Torito boot catalogs |
 | EROFS | Yes | LZ4, DEFLATE, MicroLZMA and Zstandard; 48-bit addressing and metadata box; creates uncompressed or LZ4 volumes |
-| APFS | Yes | Unencrypted containers, bare or in GPT, APM or DMG; selects a volume with `-o volume=` and a snapshot with `-o snapshot=`, reads sealed volumes and compressed files; creates one-volume containers that macOS checks and mounts |
+| APFS (experimental) | Yes | Unencrypted containers, bare or in GPT, APM or DMG; selects a volume with `-o volume=` and a snapshot with `-o snapshot=`, reads sealed volumes and compressed files; creates one-volume containers that macOS checks and mounts |
 | HFS Plus, HFSX | Yes | Clean, unjournaled volumes that macOS checks, mounts and modifies; reads files compressed with zlib, LZVN or LZFSE; a volume in an HFS wrapper reads as its embedded volume, the outer HFS volume unchecked and an initialized journal in it not supported |
+
+APFS is experimental: its verifier has known gaps and refuses at least one
+image other tools read, some of its rules are provisional, and `fsck_apfs`
+has checked the writer's output only for containers up to 8 GiB.
 
 ISO creation writes Rock Ridge and Joliet together. `-o level=1|2|3`
 selects the primary hierarchy's interchange level, default 3. `-o
@@ -350,7 +355,13 @@ After installation, read the manuals with `man fsimg` and `man libfsimg`.
 
 The CLI uses OS confinement where available; `-S required` refuses to run
 without it. The backends are Landlock with seccomp on Linux, Capsicum on
-FreeBSD and Seatbelt on macOS.
+FreeBSD and Seatbelt on macOS. A Linux build on x86-64 or AArch64
+includes its backend only when the kernel headers declare Landlock ABI 3
+(`LANDLOCK_ACCESS_FS_TRUNCATE`, Linux 6.2); with older headers, such as
+Ubuntu 22.04's, the default `-S auto` warns that confinement is unavailable
+and continues, and `-S required` refuses. A running kernel without Landlock
+ABI 3 gets the same result
+([build notes](docs/build.md)).
 Verification checks supported structures and checksums; it is not a repair
 operation. Failed extraction can leave an explicitly incomplete private tree.
 See the command manual for recovery and publication outcomes.

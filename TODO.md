@@ -26,11 +26,9 @@ Release tasks:
   `third-party/` licence texts distributed and documented for binary
   packages, the clean-room records of the LZO1X and NRV2B decoders
   (`specs/design-codecs.md`), and no oracle tool code in the tarball.
-* [ ] [Medium] Documentation: label APFS experimental in the README, the
-  manual and `--formats`; make the README feature bullet name every
-  supported format; state that a build without Landlock headers, such as a
-  stock Ubuntu 22.04 one, warns that confinement is unavailable, and that
-  `-S required` then refuses.
+* [ ] [Low] Documentation: label APFS experimental in the `--formats` output
+  (the format registry has no field for it; the README and manual say the
+  list does not mark it).
 * [ ] [Medium] NEWS: summarize the whole first release and list known
   issues (UFS publication handoff, holes extracted as zeros, limits).
 * [ ] [Medium] Release candidate gates, once on the tagged tree: `distcheck`
@@ -42,8 +40,7 @@ Release tasks:
 
 Worth doing first if cheap (not blocking):
 
-* **APFS writer large-container paths** (or state the bound in the
-  experimental note), **APFS verifier refuses `dissect-apfs-snapshot`**,
+* **APFS verifier refuses `dissect-apfs-snapshot`**,
   **UFS publication handoff** (or a known issue), **Worker sanitizer exit
   after an error frame is lost**, **Static consumers miss the optional
   libraries' dependencies**, **Directory key scratch lives on the stack** (document
@@ -214,7 +211,8 @@ Worth doing first if cheap (not blocking):
   which it rejects as malformed, have no test; the sealed generator builds
   no snapshots and no out-of-range sealed keys.
 * [Low] **APFS writer large-container paths** (`lib/formats/apfs/write-emit.c`,
-  `test/apfs-write.c`): the tests' largest container is 256 MiB, one
+  `test/apfs-write.c`): the unit tests' largest container is 256 MiB (the
+  native qualification reaches 8 GiB), one
   chunk-information block, one pool-bitmap block and a one-block space
   manager. A second chunk-information block (above 126 chunks, about
   16 GiB), several pool-bitmap blocks, a multi-block space manager and the

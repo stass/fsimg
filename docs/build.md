@@ -117,6 +117,17 @@ versions must supply one of these mechanisms; a resource-limit-bounded close
 loop cannot prove descriptor isolation. `check-install` also tests configure's
 refusal with both capability probes forced unavailable.
 
+A Linux build compiles the Landlock and seccomp backend only when the
+kernel headers declare `LANDLOCK_ACCESS_FS_TRUNCATE` (Landlock ABI 3, Linux
+6.2) and the architecture is x86-64 or AArch64 (`cmd/fsimg/sandbox.c`).
+Configure does not check this. With headers from Linux 5.13 to 6.1, such as
+the 5.15 ones of Ubuntu 22.04, the backend is `none`: `-S auto` warns that
+the OS sandbox is unavailable and continues, and `-S required` refuses.
+Headers older than 5.13 lack `linux/landlock.h` and fail to compile. A built backend
+then needs a running kernel with Landlock ABI 3 (Linux 6.2); an older kernel
+is treated like a missing backend. The Linux check container section below
+gives the kernel its Docker VM needs.
+
 From a checkout:
 
 ```sh
