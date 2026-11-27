@@ -545,6 +545,8 @@ module FsimgSpec
         # Signature_word: 0x55 at byte 510 and 0xAA at byte 511.
         SIGNATURE_OFFSET = 510
         SIGNATURE_WORD = "\x55\xAA".b
+        # A FAT32 boot record's third sector: zero but for Signature_word.
+        THIRD_BOOT_SECTOR = (("\0".b * SIGNATURE_OFFSET) + SIGNATURE_WORD).freeze
         # FSInfo's three signatures (section 5), and FSI_Nxt_Free's value
         # for no hint, given when no cluster is free.
         FSI_LEAD_SIGNATURE = 0x4161_5252
@@ -559,6 +561,7 @@ module FsimgSpec
         end
 
         def call
+          write_third_boot_sectors if @layout.fat32?
           boot = boot_sector
           @out.pwrite(boot, 0)
           write_fats
@@ -701,6 +704,15 @@ module FsimgSpec
             @out.seek(@layout.cluster_offset(@allocation.first_cluster(file.path)))
             FileContent.write(@out, file)
           end
+        end
+
+        # The third sector of each three-sector boot record (section 3.6),
+        # which holds only Signature_word. It is written before everything
+        # else, so any record, FAT or directory placed over its 512 bytes,
+        # as small sectors or a moved FSInfo place them, replaces it.
+        def write_third_boot_sectors
+          bases = @layout.backup_boot.zero? ? [0] : [0, @layout.backup_boot]
+          bases.each { @out.pwrite(THIRD_BOOT_SECTOR, @layout.sector_offset(_1 + 2)) }
         end
 
         # FSInfo after the boot sector, and unless backup_boot is zero the

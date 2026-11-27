@@ -58,6 +58,50 @@ class TestFatBuilder < Minitest::Test
     end
   end
 
+  def test_fat32_boot_records_have_a_signed_zero_third_sector
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "image.img")
+      layout = write_image(path, parameters: { clusters: 70_000, bytes_per_sector: 512 })
+      third_sector = ("\0".b * 510) + "\x55\xAA".b
+
+      assert_equal third_sector, File.binread(path, 512, layout.sector_offset(2))
+      assert_equal third_sector, File.binread(path, 512, layout.sector_offset(8))
+    end
+  end
+
+  def test_backup_boot_zero_writes_only_the_primary_third_sector
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "image.img")
+      layout = write_image(path, parameters: { clusters: 70_000, bytes_per_sector: 512, backup_boot: 0 })
+      third_sector = ("\0".b * 510) + "\x55\xAA".b
+
+      assert_equal third_sector, File.binread(path, 512, layout.sector_offset(2))
+      assert_equal "\0".b * 512, File.binread(path, 512, layout.sector_offset(8))
+    end
+  end
+
+  def test_fsinfo_at_sector_two_replaces_the_third_sector_block
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "image.img")
+      layout = write_image(path, parameters: { clusters: 70_000, bytes_per_sector: 512, fs_info: 2 })
+
+      assert_equal "RRaA".b, File.binread(path, 4, layout.sector_offset(2))
+      assert_equal "RRaA".b, File.binread(path, 4, layout.sector_offset(8))
+    end
+  end
+
+  def test_small_sectors_preserve_boot_records_over_the_third_sector_block
+    Dir.mktmpdir do |directory|
+      path = File.join(directory, "image.img")
+      layout = write_image(path, parameters: { clusters: 70_000, bytes_per_sector: 128, fs_info: 4, backup_boot: 12 })
+      boot = File.binread(path, 512)
+
+      assert_equal "\x55\xAA".b, boot.byteslice(510, 2)
+      assert_equal "RRaA".b, File.binread(path, 4, layout.sector_offset(4))
+      assert_equal boot, File.binread(path, 512, layout.sector_offset(12))
+    end
+  end
+
   def test_backup_boot_zero_writes_no_backup_record
     Dir.mktmpdir do |directory|
       path = File.join(directory, "image.img")

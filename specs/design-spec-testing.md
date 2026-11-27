@@ -568,11 +568,13 @@ mtools drops the surrogate pairs of a long name beyond the BMP; fatcat reads
 512-byte sectors, ASCII names, a FAT32 root directory at cluster 2 and a
 FAT12 or FAT16 root region of whole clusters only, and a
 [blind spot](#checker-blind-spots) keeps `fsck_msdosfs` from volumes of 4085
-and 65525 clusters), or `unavailable` when the host lacks the tool. The
+and 65525 clusters and from FAT32 volumes of sectors larger than 512
+bytes), or `unavailable` when the host lacks the tool. The
 observation is recorded in
 the case result, the failure record and the coverage report. The oracles run
-once a case's last stage has run, on an image whose tree is known: the read-only checker agrees when it exits 0, and
-the mtools read-back and fatcat, which lists each directory as JSON with
+once a case's last stage has run, on an image whose tree is known: the
+read-only checker agrees when it exits 0 and declines no repair, and the
+mtools read-back and fatcat, which lists each directory as JSON with
 `-l` and streams each file with `-r`, agree when they reproduce the tree.
 Tool output is untrusted text carrying the image's names: each stream is
 read within a cap the known tree sets, a few entries' listing beyond the
@@ -592,8 +594,14 @@ created, and on a base, which serves no case unless they agree with it, as
 [fixtures](#fixtures) state:
 
 * The **read-only checker**, `fsck.fat -n` or `fsck_msdosfs -n`, must exit
-  0. fsimg's images must be valid, and a conforming checker finds nothing
-  to report in a valid image.
+  0 and decline no repair. fsimg's images must be valid, and a conforming
+  checker finds nothing to report in a valid image. `fsck_msdosfs -n`
+  answers each repair question "no" and still exits 0 after one: its
+  `ask()` prints `<question>? no`, so an output line ending in `? no`
+  disagrees, quoting it and the line before it, which names the problem.
+  `fsck.fat` reports what it finds through its exit status, and a notice it
+  gives with a zero exit, such as `Not automatically fixing this.`, is not
+  read.
 * The **mtools read-back**: `mdir -b -/ -a ::/` lists every path, a
   directory with a trailing `/`, and `mtype` streams each file's bytes to
   stdout, where the harness hashes them. It must reproduce the source tree
@@ -616,16 +624,26 @@ there; at 65525 it stops before it reads a FAT or a directory. Neither run
 judges the volume section 3.5 defines, so the checker must not judge
 either.
 
+`fsck_msdosfs` also checks FSInfo as if sectors were 512 bytes. `readboot`
+takes a volume whose `BPB_RootEntCnt` is 0 as FAT32, reads from its FSInfo
+sector and wants `00 00 55 AA` at bytes 0x1fc and 0x3fc, the ends of two
+512-byte sectors. In a volume of 1024-, 2048- or 4096-byte sectors, 0x3fc
+lies inside the FSInfo sector, where section 5 puts no signature, so it
+declines to repair a valid volume.
+
 A **blind spot** (`Fat::Oracles::BLIND_SPOTS`) records that: a checker
-program, known by its file name, the exact cluster counts it cannot read,
-never a range, and a reason that cites the program's source and the
-section it departs from. On a volume a blind spot covers the checker does
-not run, so nothing it would print is read, and its observation is
-`not_applicable` with the blind spot's reason. The list holds the two
-`fsck_msdosfs` counts, 4085 and 65525, and grows only by a defect traced to
-a checker's source; every other disagreement of a verdict tool fails its
-case until fsimg is fixed. Only the checker has blind spots: the read-back's
-verdict holds at every count.
+program, known by its file name, the exact geometry values it cannot read
+(cluster counts, root entry counts, sector sizes), never a range, and a
+reason that cites the program's source and the section it departs from. On
+a volume a blind spot covers, one whose geometry has one of the named
+values for each named field, the checker does not run, so nothing it would
+print is read, and its observation is `not_applicable` with the blind
+spot's reason. The list holds the two `fsck_msdosfs` counts, 4085 and
+65525, and for `fsck_msdosfs` volumes of no root entries and sectors larger
+than 512 bytes, and grows only by a defect traced to a checker's source;
+every other disagreement of a verdict tool fails its case until fsimg is
+fixed. Only the checker has blind spots: the read-back's verdict holds at
+every count.
 
 No blind spot covers a range of counts near the cutovers. A volume there is
 one whose variant is easiest to get wrong, and both verdicts are the
@@ -634,9 +652,9 @@ evidence that its tables and tree are the ones that variant requires:
 65525 clusters too, and the FAT16 and FAT32 builder bases, which lie at
 those two counts, serve no case if either disagrees with them. On a host
 whose only checker is `fsck_msdosfs`, a volume of exactly 4085 or 65525
-clusters is judged by the read-back and the rules alone. Such a host judges
-every other count in full, and a host with `fsck.fat` judges those two as
-well.
+clusters is judged by the read-back and the rules alone, and so is a FAT32
+volume of sectors larger than 512 bytes. Such a host judges every other
+volume in full, and a host with `fsck.fat` judges those as well.
 
 ## Runner
 

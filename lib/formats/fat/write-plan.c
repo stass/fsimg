@@ -33,7 +33,8 @@ typedef enum fat_geometry_result {
 #define FAT_CLUSTER_MAX 32768u
 
 /* The writer's reserved area without placements: the boot sector, and on
- * FAT32 also FSInfo and the backups at sectors 1, 6 and 7.
+ * FAT32 also FSInfo at sector 1, the third boot sector at 2 and the
+ * backups of all three at sectors 6, 7 and 8.
  */
 #define FAT_RESERVED_SECTORS(variant) ((variant) == 32 ? 32u : 1u)
 

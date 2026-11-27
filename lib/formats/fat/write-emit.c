@@ -32,6 +32,8 @@ typedef struct fat_table_out {
 
 static uint64_t layout_offset(const fat_plan_t *, const fat_layout_t *);
 static fsimg_status_t emit_boot(fat_plan_t *, fsimg_emit_t *, fsimg_error_t *);
+static fsimg_status_t emit_fat32_reserved(fat_plan_t *, fsimg_emit_t *,
+    const unsigned char *, fsimg_error_t *);
 static fsimg_status_t table_flush(fat_plan_t *, fsimg_emit_t *,
     fat_table_out_t *, fsimg_error_t *);
 static fsimg_status_t table_put(fat_plan_t *, fsimg_emit_t *,
@@ -65,7 +67,7 @@ layout_offset(const fat_plan_t *plan, const fat_layout_t *row)
 static fsimg_status_t
 emit_boot(fat_plan_t *plan, fsimg_emit_t *emit, fsimg_error_t *error)
 {
-	unsigned char boot[512], info[512];
+	unsigned char boot[512];
 	uint32_t sector, total, fat_sectors;
 	unsigned extension;
 	fsimg_status_t status;
@@ -115,10 +117,27 @@ emit_boot(fat_plan_t *plan, fsimg_emit_t *emit, fsimg_error_t *error)
 	status = fsimg_emit_write(emit, 0, boot, sizeof(boot), error);
 	if (status != FSIMG_OK || plan->variant != 32)
 		return (status);
-	status = fsimg_emit_write(emit, (uint64_t)sector * 6, boot,
-	    sizeof(boot), error);
-	if (status != FSIMG_OK)
-		return (status);
+	return (emit_fat32_reserved(plan, emit, boot, error));
+}
+
+/* The rest of FAT32's boot records: FSInfo at sector 1, the third boot
+ * sector at 2 and the backups of boot, FSInfo and third sector at 6, 7 and
+ * 8 (specs/design-fat-writer.md#geometry-and-allocation). Each record is
+ * 512 bytes at the start of its sector; emission zeroes the rest.
+ */
+static fsimg_status_t
+emit_fat32_reserved(fat_plan_t *plan, fsimg_emit_t *emit,
+    const unsigned char *boot, fsimg_error_t *error)
+{
+	unsigned char info[512], third[512];
+	const struct {
+		uint32_t		 sector;
+		const unsigned char	*record;
+	} copies[] = {
+		{ 1, info }, { 2, third }, { 6, boot }, { 7, info }, { 8, third }
+	};
+	uint64_t sector;
+	fsimg_status_t status;
 
 	bzero(info, sizeof(info));
 	fsimg_store_le32(info, 0x41615252);
@@ -127,11 +146,22 @@ emit_boot(fat_plan_t *plan, fsimg_emit_t *emit, fsimg_error_t *error)
 	fsimg_store_le32(info + 492, plan->used_end < plan->clusters + 2 ?
 	    plan->used_end : UINT32_MAX);
 	fsimg_store_le32(info + 508, 0xaa550000);
-	status = fsimg_emit_write(emit, sector, info, sizeof(info), error);
-	if (status != FSIMG_OK)
-		return (status);
-	return (fsimg_emit_write(emit, (uint64_t)sector * 7, info,
-	    sizeof(info), error));
+	/* The third sector holds only the signature Microsoft's fatgen103
+	 * gives all three boot sectors. With 512-byte sectors FreeBSD's
+	 * fsck_msdosfs reads it as the end of a two-sector FSInfo.
+	 */
+	bzero(third, sizeof(third));
+	third[510] = 0x55;
+	third[511] = 0xaa;
+
+	sector = plan->common.info.sector_bytes;
+	for (size_t i = 0; i < sizeof(copies) / sizeof(copies[0]); i++) {
+		status = fsimg_emit_write(emit, sector * copies[i].sector,
+		    copies[i].record, 512, error);
+		if (status != FSIMG_OK)
+			return (status);
+	}
+	return (FSIMG_OK);
 }
 
 static fsimg_status_t

@@ -68,6 +68,40 @@ class TestFatCreationsFsimg < Minitest::Test
     path
   end
 
+  # A read-only checker can decline a repair while still exiting zero.
+  def self.declining_checker(path)
+    File.write(path, "#!/bin/sh\nprintf '** %s\\nInvalid signature in fsinfo block\\nFix? no\\n' \"$2\"\nexit 0\n")
+    File.chmod(0o700, path)
+    path
+  end
+
+  # A declined repair on stderr has a blank line before the question.
+  def self.declining_checker_on_stderr(path)
+    File.write(path, <<~SH)
+      #!/bin/sh
+      echo '** out/created.img'
+      echo 'Invalid signature in fsinfo block' >&2
+      echo >&2
+      echo 'Fix? no' >&2
+      exit 0
+    SH
+    File.chmod(0o700, path)
+    path
+  end
+
+  # A checker reports its phases without finding any repairs to ask for.
+  def self.clean_checker(path)
+    File.write(path, <<~SH)
+      #!/bin/sh
+      printf '** %s\\n' "$2"
+      printf '%s\\n' '** Phase 1 - Read FAT' '** Phase 2 - Check Cluster Chains' \\
+        '** Phase 3 - Checking Directories' '** Phase 4 - Checking for Lost Files'
+      exit 0
+    SH
+    File.chmod(0o700, path)
+    path
+  end
+
   # The seeded failure of the checker's verdict: a checker that refuses
   # every image fails a created FAT16 image of an ordinary count, quoting
   # what it wrote.
@@ -81,6 +115,56 @@ class TestFatCreationsFsimg < Minitest::Test
         assert_equal "failed", result.verdict
         assert_match(/fsck: fsck_msdosfs -n exited 8: "\*\* out\/created.img \| Cluster 8 crossed another chain at 7"/,
                      result.detail)
+      end
+    end
+  end
+
+  # A declined repair fails the case even with a zero exit, quoting only
+  # the diagnostic and the question rather than the image heading.
+  def test_a_checker_declining_a_repair_fails_a_created_image_despite_exiting_zero
+    Dir.mktmpdir do |stubs|
+      checker = self.class.declining_checker(File.join(stubs, "fsck_msdosfs"))
+      with_run(tools: { fsck_fat: nil, fsck_msdosfs: checker }) do |run|
+        _, result = run.call("fat.create.valid.fat32")
+        skip "no oracle runs on this host" if result.observations.fetch("fsck").state == "unavailable"
+
+        assert_equal "failed", result.verdict, result.detail
+        assert_equal 'fsck_msdosfs -n declined a repair: "Invalid signature in fsinfo block | Fix? no"',
+                     result.observations.fetch("fsck").detail
+        assert_equal 'the oracles disagree with the created image: fsck: ' \
+                     'fsck_msdosfs -n declined a repair: "Invalid signature in fsinfo block | Fix? no"', result.detail
+      end
+    end
+  end
+
+  # A repair declined on stderr also fails, skipping intervening blank
+  # lines when it quotes the diagnostic before the question.
+  def test_a_checker_declining_a_repair_on_stderr_fails_a_created_image
+    Dir.mktmpdir do |stubs|
+      checker = self.class.declining_checker_on_stderr(File.join(stubs, "fsck_msdosfs"))
+      with_run(tools: { fsck_fat: nil, fsck_msdosfs: checker }) do |run|
+        _, result = run.call("fat.create.valid.fat32")
+        checked = result.observations.fetch("fsck")
+        skip "no oracle runs on this host" if checked.state == "unavailable"
+
+        assert_equal "failed", result.verdict, result.detail
+        assert_equal FsimgSpec::Observation.disagrees(
+          'fsck_msdosfs -n declined a repair: "Invalid signature in fsinfo block | Fix? no"'
+        ), checked
+      end
+    end
+  end
+
+  # Phase headings alone are a clean check and agree with the image.
+  def test_a_checker_reporting_only_phases_agrees_with_a_created_image
+    Dir.mktmpdir do |stubs|
+      checker = self.class.clean_checker(File.join(stubs, "fsck_msdosfs"))
+      with_run(tools: { fsck_fat: nil, fsck_msdosfs: checker }) do |run|
+        _, result = run.call("fat.create.valid.fat32")
+        checked = result.observations.fetch("fsck")
+        skip "no oracle runs on this host" if checked.state == "unavailable"
+
+        assert_equal "agrees", checked.state, checked.detail
       end
     end
   end

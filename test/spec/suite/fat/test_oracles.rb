@@ -221,14 +221,43 @@ class TestFatOracles < Minitest::Test
     end
   end
 
-  # A blind spot names the exact counts the checker's source misreads: a
-  # range of counts, or none, is refused when the blind spot is built.
-  def test_a_blind_spot_names_exact_cluster_counts
-    [[4070..4100], 4070..4100, [], [4085.0]].each do |clusters|
-      assert_raises(FsimgSpec::HarnessError, clusters.inspect) do
-        Fat::CheckerBlindSpot.new(program: "fsck_msdosfs", clusters:, reason: "a test")
+  # A blind spot accepts only named geometry fields with non-empty lists
+  # of exact integers, never strings, ranges or approximate values.
+  def test_a_blind_spot_names_exact_geometry_values
+    [{ cluster_count: [4070..4100] }, { cluster_count: 4070..4100 }, {}, [],
+     { fat_count: [2] }, { cluster_count: [] }, { cluster_count: [4085.0] },
+     { cluster_count: ["4085"] }, { variant: ["fat32"] }].each do |where|
+      assert_raises(FsimgSpec::HarnessError, where.inspect) do
+        Fat::CheckerBlindSpot.new(program: "fsck_msdosfs", where:, reason: "a test")
       end
     end
+  end
+
+  # The checker treats zero fixed root entries as FAT32. Its FSInfo blind
+  # spot requires that field to be zero and the sector to exceed 512 bytes.
+  def test_fsck_msdosfs_fsinfo_blind_spot_requires_no_root_entries_and_large_sectors
+    # FAT32 has 32 reserved sectors, two 70-sector FATs and 70,000 data
+    # sectors. FAT16 has one reserved sector, two 10-sector FATs, four
+    # root directory sectors (512 entries * 32 bytes / 4096) and 20,000
+    # data sectors.
+    fat32 = Fat::Geometry.new(
+      bytes_per_sector: 4096, sectors_per_cluster: 1, reserved_sectors: 32, fat_count: 2, root_entries: 0,
+      total_sectors_16: 0, total_sectors_32: 32 + 2 * 70 + 70_000, fat_size_16: 0, fat_size_32: 70
+    )
+    fat16 = Fat::Geometry.new(
+      bytes_per_sector: 4096, sectors_per_cluster: 1, reserved_sectors: 1, fat_count: 2, root_entries: 512,
+      total_sectors_16: 1 + 2 * 10 + 4 + 20_000, total_sectors_32: 0, fat_size_16: 10, fat_size_32: 0
+    )
+    covered = ->(geometry) { Fat::Oracles::BLIND_SPOTS.find { _1.covers?(program: "fsck_msdosfs", geometry:) } }
+    blind = covered.(fat32)
+
+    refute_nil blind
+    assert_match(/FSInfo/, blind.reason)
+    assert_match(/bpbRootDirEnts/, blind.reason)
+    assert_match(/0x3fc/, blind.reason)
+    assert_nil covered.(fat32.with(bytes_per_sector: 512))
+    assert_nil covered.(fat16)
+    refute blind.covers?(program: "fsck.fat", geometry: fat32)
   end
 
   # Only the checker's and the read-back's disagreements count against
@@ -244,12 +273,11 @@ class TestFatOracles < Minitest::Test
     assert_empty Fat::Oracles.disagreements(observations.except("fsck"))
   end
 
-  # Every blind spot is documented: a program, exact cluster counts no
-  # other blind spot of that program names, and a reason that cites
-  # where the program departs from the specification.
+  # Every blind spot cites where its program departs from the specification.
+  # No two blind spots of one program have the same where.
   def test_every_blind_spot_is_documented
     blind_spots = Fat::Oracles::BLIND_SPOTS
-    covered = blind_spots.flat_map { |blind| blind.clusters.map { [blind.program, _1] } }
+    covered = blind_spots.map { [_1.program, _1.where] }
 
     assert_equal covered.size, covered.uniq.size
     blind_spots.each do |blind|

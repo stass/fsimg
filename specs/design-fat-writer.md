@@ -48,7 +48,17 @@ Legal sectors are 512, the default, 1024, 2048, or 4096 bytes. The
 interoperable writer profile limits clusters to powers of two between the
 sector size and 32 KiB.
 Two identical FAT copies are emitted. FAT12/16 reserve one sector; FAT32
-reserves 32, uses FSInfo sector 1 and backup boot/FSInfo sectors 6/7.
+reserves 32: the boot sector 0, FSInfo sector 1 and the third boot sector 2,
+and their backups at sectors 6, 7 and 8. The specification makes the FAT32
+boot record three sectors long and copies all three at `BPB_BkBootSec`
+(section 3.6). Its predecessor, Microsoft's FAT32 File System Specification
+version 1.03 (fatgen103), states that all three sectors carry the 0xAA55
+signature at byte 510, so fsimg writes the third sector zero but for 0x55
+0xAA there. FreeBSD's `fsck_msdosfs` depends on it: it checks the first 1024
+bytes from the FSInfo sector for `00 00 55 AA` at the end of each 512; with
+512-byte sectors the second of these is the end of the third boot sector.
+With larger sectors that offset lies inside FSInfo, so `fsck_msdosfs` flags
+every such volume, its own `newfs_msdos` output included.
 
 Candidate cluster sizes are tried in increasing order, or all evaluated under
 the [minimization option](design-sizing.md). One catalog-array pass counts

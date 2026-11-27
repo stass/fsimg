@@ -46,6 +46,11 @@ typedef struct memory_sink {
 	bool		 fail_flush;
 } memory_sink_t;
 
+typedef struct prefix_sink {
+	memory_sink_t	 kept;
+	uint64_t	 volume_length;
+} prefix_sink_t;
+
 static const char *const fixture_paths[] = {
 	"/HELLO.TXT", "/Nested", "/Nested/long name.txt", "/F0000000",
 	"/f0000001", "/F0000002", "/R\303\251sum\303\251 collection.txt", "/EMPTY", "/ZERO"
@@ -68,8 +73,13 @@ static fsimg_status_t memory_write(void *, uint64_t, const void *, size_t,
 static fsimg_status_t memory_zero(void *, uint64_t, uint64_t, fsimg_error_t *);
 static fsimg_status_t memory_flush(void *, fsimg_error_t *);
 static void memory_io(writer_fixture_t *, memory_sink_t *, bool, fsimg_io_t **);
+static fsimg_status_t prefix_size(void *, uint64_t *, fsimg_error_t *);
+static fsimg_status_t prefix_write(void *, uint64_t, const void *, size_t,
+    size_t *, fsimg_error_t *);
+static fsimg_status_t prefix_zero(void *, uint64_t, uint64_t, fsimg_error_t *);
 static void check_contents(writer_fixture_t *, memory_sink_t *);
 static void test_roundtrip(const char *);
+static void test_fat32_third_boot_sectors_carry_signature(void);
 static void test_geometry(void);
 static void test_type_margins(void);
 static void test_invalid_names(void);
@@ -388,6 +398,96 @@ test_roundtrip(const char *format)
 	CHECK(bcmp(sinks[0].bytes, sinks[1].bytes, (size_t)sinks[0].length) == 0);
 	free(sinks[0].bytes);
 	free(sinks[1].bytes);
+}
+
+/* Retain only the prefix while accepting writes to the whole volume. */
+static fsimg_status_t
+prefix_size(void *argument, uint64_t *length, fsimg_error_t *error FSIMG_UNUSED)
+{
+	prefix_sink_t *sink = argument;
+
+	*length = sink->volume_length;
+	return (FSIMG_OK);
+}
+
+static fsimg_status_t
+prefix_write(void *argument, uint64_t offset, const void *buffer,
+    size_t length, size_t *transferred, fsimg_error_t *error)
+{
+	prefix_sink_t *sink = argument;
+	size_t kept_length, copied;
+
+	if (offset < sink->kept.length) {
+		kept_length = (size_t)(sink->kept.length - offset);
+		if (kept_length > length)
+			kept_length = length;
+		CHECK(memory_write(&sink->kept, offset, buffer, kept_length,
+		    &copied, error) == FSIMG_OK);
+	}
+	*transferred = length;
+	return (FSIMG_OK);
+}
+
+static fsimg_status_t
+prefix_zero(void *argument, uint64_t offset, uint64_t length,
+    fsimg_error_t *error)
+{
+	prefix_sink_t *sink = argument;
+
+	if (offset >= sink->kept.length)
+		return (FSIMG_OK);
+	if (length > sink->kept.length - offset)
+		length = sink->kept.length - offset;
+	return (memory_zero(&sink->kept, offset, length, error));
+}
+
+static void
+test_fat32_third_boot_sectors_carry_signature(void)
+{
+	static const uint32_t sector_sizes[] = { 512, 4096 };
+	static const unsigned sectors[] = { 2, 8 };
+	static const unsigned char expected[4096] = { [510] = 0x55,
+	    [511] = 0xaa };
+	writer_fixture_t fixture;
+	fsimg_write_options_t options;
+	const fsimg_plan_t *plan;
+	fsimg_plan_info_t info;
+	fsimg_io_ops_t ops;
+	fsimg_io_t *output;
+	prefix_sink_t sink;
+	const unsigned char *boot;
+
+	for (size_t i = 0;
+	    i < sizeof(sector_sizes) / sizeof(sector_sizes[0]); i++) {
+		fsimg_write_options_init(&options);
+		options.sector_bytes = sector_sizes[i];
+		fixture_open(&fixture, "fat32", &options, 1);
+		CHECK(fsimg_writer_plan(fixture.writer, &plan, NULL) == FSIMG_OK);
+		CHECK(fsimg_plan_get_info(plan, &info, NULL) == FSIMG_OK);
+		CHECK(info.sector_bytes == sector_sizes[i]);
+		bzero(&sink, sizeof(sink));
+		sink.volume_length = info.volume_bytes;
+		sink.kept.length = 9 * sector_sizes[i];
+		sink.kept.bytes = malloc((size_t)sink.kept.length);
+		CHECK(sink.kept.bytes != NULL);
+		memset(sink.kept.bytes, 0xa5, (size_t)sink.kept.length);
+		fsimg_io_ops_init(&ops);
+		ops.get_size = prefix_size;
+		ops.write_at = prefix_write;
+		ops.zero_range = prefix_zero;
+		CHECK(fsimg_io_from_callbacks(fixture.ctx, &ops, &sink, &output,
+		    NULL) == FSIMG_OK);
+
+		CHECK(fsimg_writer_emit(fixture.writer, output, NULL) == FSIMG_OK);
+		fsimg_io_free(output);
+
+		for (size_t j = 0; j < sizeof(sectors) / sizeof(sectors[0]); j++) {
+			boot = sink.kept.bytes + sectors[j] * sector_sizes[i];
+			CHECK(bcmp(boot, expected, sector_sizes[i]) == 0);
+		}
+		free(sink.kept.bytes);
+		fixture_close(&fixture);
+	}
 }
 
 static void
@@ -2631,6 +2731,7 @@ main(int argc, char **argv)
 	test_roundtrip("fat12");
 	test_roundtrip("fat16");
 	test_roundtrip("fat32");
+	test_fat32_third_boot_sectors_carry_signature();
 	test_root_entry_geometry();
 	test_fixed_disk_preserves_rounded_root_entries();
 	test_root_entry_construction_limits();

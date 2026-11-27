@@ -68,22 +68,40 @@ if test -z "$formatter" || test -z "$checker"; then
     exit 77
 fi
 
+# check_volume IMAGE [foreign]: run the independent checker on IMAGE. A
+# volume fsimg wrote must also draw no declined repair; a foreign fixture,
+# formatted and populated by other tools, is judged by the exit status
+# alone, since mtools leaves FSInfo hints fsck_msdosfs would rewrite.
 check_volume()
 {
+    checked_image=$1
     volume_size=$(wc -c < "$1")
     if test "$volume_size" -lt 4096; then
         # fsck_msdosfs reads a 4096-byte boot block even for smaller volumes.
         # Zero padding lies beyond the volume's recorded sector count.
-        padded_image="$fixture_dir/check-volume.img"
-        cp "$1" "$padded_image"
+        checked_image="$fixture_dir/check-volume.img"
+        cp "$1" "$checked_image"
         dd if=/dev/zero bs=1 count=$((4096 - volume_size)) \
-            >> "$padded_image" 2>/dev/null
-        checker_status=0
-        "$checker" -n "$padded_image" || checker_status=$?
-        rm -f "$padded_image"
-        return "$checker_status"
+            >> "$checked_image" 2>/dev/null
     fi
-    "$checker" -n "$1"
+    checker_output="$fixture_dir/check-volume.out"
+    checker_status=0
+    "$checker" -n "$checked_image" > "$checker_output" 2>&1 ||
+        checker_status=$?
+    cat "$checker_output"
+    # -n answers each repair question "no", and the checker can still exit
+    # 0: FreeBSD's fsck_msdosfs prints "<question>? no". A declined repair
+    # is a defect in the volume.
+    if test "$checker_status" -eq 0 && test "${2-}" != foreign &&
+        grep -q '? no$' "$checker_output"; then
+        echo "FAIL: $checker -n declined a repair" >&2
+        checker_status=1
+    fi
+    if test "$checked_image" != "$1"; then
+        rm -f "$checked_image"
+    fi
+    rm -f "$checker_output"
+    return "$checker_status"
 }
 
 format_image()
@@ -172,7 +190,7 @@ for profile in fat12 fat16 fat32 fat16-wide; do
         LC_ALL=${utf8_locale:-C} "$MDEL" -i "$image" ::A.BIN ::C.BIN
         echo 'fragment: three 400 KiB fillers, delete middle, copy 600 KiB, delete remaining fillers'
     fi
-    check_volume "$image"
+    check_volume "$image" foreign
     if test "$profile" = fat12; then
         check_fatcat "$image" "$sector" /Nested /Hello.txt "$fixture_dir/payload" \
             /Nested/Deep.txt "$fixture_dir/payload" /FRAG.BIN "$fixture_dir/fragment"
