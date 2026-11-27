@@ -13,9 +13,8 @@ Blockers:
 * [ ] [High] **A supervision error can cut a record** and **A failed final
   report exits silently** (CLI): `--json` output must never end mid-record,
   and every failure must say why.
-* [ ] [High] Untrusted images that cost hours: **exFAT listing cost with
-  shared allocations**. Fix it, or, as a stopgap the owner decides, give
-  `max_work` a finite default scaled to the image.
+* [ ] [High] An untrusted image that costs hours: **exFAT listing cost
+  with shared allocations**. The work limit keeps no default.
 * [ ] [High] **QNX6 verification decodes short scratch records before
   checking length**, and **QNX6 and QNX4 plan rows are trusted when read
   back** (audit which row fields reach a size, offset or copy length).
