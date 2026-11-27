@@ -212,7 +212,7 @@ test_programs = test-core test-endian test-endian-unsigned-char \
 	test-metadata-loss test-wrap-truncated \
 	test-sandbox test-sandbox-setup test-extract test-protocol test-worker test-staged-verify \
 	test-salvage-terminal test-exfat \
-	test-exfat-scale test-qnx6 test-qnx6-write test-qnx4 test-qnx4-write \
+	test-exfat-scale test-qnx6 test-qnx6-seam test-qnx6-write test-qnx4 test-qnx4-write \
 	test-erofs test-erofs-verify test-erofs-faults test-erofs-fixtures \
 	test-erofs-write \
 	test-lzfse test-decmpfs test-hfsplus-codec test-hfsplus \
@@ -348,6 +348,9 @@ test_erofs_write_SOURCES = test/erofs-write.c test/test.h
 test_erofs_write_LDADD = libfsimg-core.la
 test_qnx6_SOURCES = test/qnx6.c test/test.h test/scale.h
 test_qnx6_LDADD = libfsimg-core.la
+# Include verify.c and bitmap.c to exercise their static scratch decoders.
+test_qnx6_seam_SOURCES = test/qnx6-seam.c test/test.h
+test_qnx6_seam_LDADD = libfsimg-core.la
 test_qnx6_write_SOURCES = test/qnx6-write.c test/test.h \
 	test/digest.c test/digest.h
 test_qnx6_write_LDADD = libfsimg-core.la

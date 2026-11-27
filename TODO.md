@@ -15,9 +15,6 @@ Blockers:
   and every failure must say why.
 * [ ] [High] An untrusted image that costs hours: **exFAT listing cost
   with shared allocations**. The work limit keeps no default.
-* [ ] [High] **QNX6 verification decodes short scratch records before
-  checking length**, and **QNX6 and QNX4 plan rows are trusted when read
-  back** (audit which row fields reach a size, offset or copy length).
 * [ ] [High] An ABI dump of the 0.1.0 shared library, recorded when the
   release is cut, to compare later releases against: libabigail's `abidw`
   (Homebrew `libabigail`; it reads ELF only, so on Linux or FreeBSD), and
@@ -763,13 +760,19 @@ Worth doing first if cheap (not blocking):
   info size`, while conversion to raw preserves the disk bytes. Accept the
   geometry-derived size or check the converted length instead.
 
-* [Medium] **QNX6 verification decodes short scratch records before checking length**
-  (`lib/formats/qnx6/verify.c` `owner_next`, `reference_next`): the stream can
-  return a payload shorter than the local record buffer, but both cursors load
-  scalar fields before rejecting the length. Check length before any decode or
-  output assignment. Add malformed short-record regressions before the fix;
-  no external information leak is established, but the reads consume
-  uninitialized bytes and violate the scalar span contract.
+* [Medium] **Scratch records decoded before their length is checked**
+  (`lib/formats/erofs/verify.c` claim cursor, `lib/layers/chunks.c` index
+  check, `lib/formats/apfs/checkpoint.c` mapping passes,
+  `lib/formats/iso9660/write-plan.c` and `write-emit.c` path passes): each
+  reads a fixed-size record with `fsimg_stream_next` into a local buffer
+  and loads fields before comparing the returned length with the record
+  size, and the APFS and ISO 9660 passes never compare it, so a short
+  record from damaged scratch is decoded from uninitialized bytes.
+  [Binary primitives](specs/design-binary-primitives.md#bounds-belong-to-the-record-boundary)
+  requires the length check first. Consider one fixed-record read in
+  `lib/meta/` that refuses any other length, so the check holds by
+  construction instead of per call site; add short-record regressions
+  before the fix.
 
 * [Medium] **Container-plan contract coverage gaps** (`test/ifsboot-write.c`,
   `test/layers-write.c`): the [container-plan design](specs/design-container-plans.md)
@@ -823,14 +826,6 @@ Worth doing first if cheap (not blocking):
   Track a backing capacity and extend the file in larger sparse steps only
   when a growth exceeds it, while charging the logical length, so the
   scratch limit and physical-peak accounting stay exact.
-
-* [Medium] **QNX6 and QNX4 plan rows are trusted when read back**
-  (`lib/formats/qnx6/write-plan.c` `qnx6_row_get`,
-  `lib/formats/qnx4/write-plan.c` `qnx4_row_get`): both decode every field
-  from paged metadata storage, which may spill to untrusted scratch,
-  without validating it. Audit where a row field reaches a buffer size,
-  copy length or offset, and validate in the one row reader, as
-  `ifs_row_get` does for ImageFS.
 
 * [Low] **One classifier for command-line open failures**
   (`cmd/fsimg/paths.c`): `open_input`, `open_operand`, `open_settings` and

@@ -357,7 +357,8 @@ emit_entry(qnx4_plan_t *plan, fsimg_emit_t *emit, uint64_t id,
 	default:
 		break;
 	}
-	if (status != FSIMG_OK || row.record_block == QNX4_ROOT_BLOCK)
+	if (status != FSIMG_OK || id == plan->boot_row ||
+	    id == plan->altboot_row)
 		return (status);
 	name = strrchr(catalog->entry.path, '/') + 1;
 	return (emit_names(plan, emit, &parent, &row, name, strlen(name),

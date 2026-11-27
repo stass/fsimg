@@ -23,6 +23,7 @@
 #include "meta.h"
 #include "test.h"
 #include "write.h"
+#include "write-qnx6.h"
 
 /*
  * QNX6 writer tests. Images are created through the public API and checked
@@ -2691,6 +2692,134 @@ test_minimize_rejects_unusable_block_candidate(void)
 	}
 }
 
+/* Catalog IDs follow sorted path order, which is the order the specs below
+ * are listed in; the root is 0.
+ */
+enum {
+	ROOT = 0,
+	DIRECTORY = 1,
+	LONG_FILE = 2,
+	EMPTY_FILE = 3
+};
+
+typedef enum row_mutation {
+	UNPLACED_FILE,
+	FILE_PAST_VOLUME,
+	FILE_IN_RESERVATION,
+	DIRECTORY_LENGTH,
+	FILE_IN_NAMES,
+	DISPLACED_ROOT
+} row_mutation_t;
+
+typedef struct row_case {
+	const char	*name;
+	uint64_t	 entry_id;
+	row_mutation_t	 mutation;
+} row_case_t;
+
+/* Each impossible scratch row must be refused by the getter and stop
+ * emission with incomplete output. A fresh plan isolates each mutation.
+ */
+static void
+test_tampered_rows(void)
+{
+	static const row_case_t cases[] = {
+		{ .name = "unplaced file", .entry_id = LONG_FILE,
+		    .mutation = UNPLACED_FILE },
+		{ .name = "file past volume", .entry_id = LONG_FILE,
+		    .mutation = FILE_PAST_VOLUME },
+		{ .name = "file in reservation", .entry_id = LONG_FILE,
+		    .mutation = FILE_IN_RESERVATION },
+		{ .name = "directory length", .entry_id = DIRECTORY,
+		    .mutation = DIRECTORY_LENGTH },
+		{ .name = "file overlaps long-name stream", .entry_id = LONG_FILE,
+		    .mutation = FILE_IN_NAMES },
+		{ .name = "displaced root", .entry_id = ROOT,
+		    .mutation = DISPLACED_ROOT }
+	};
+	/* The 49-byte name needs a QNX6 long-name record. */
+	static const spec_t specs[] = {
+		{ .path = "/dir", .kind = FSIMG_ENTRY_DIRECTORY },
+		{ .path = "/dir/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVW",
+		    .kind = FSIMG_ENTRY_FILE, .size = 8192 },
+		{ .path = "/dir/empty", .kind = FSIMG_ENTRY_FILE }
+	};
+	fsimg_write_options_t options;
+	const fsimg_plan_t *plan;
+	fsimg_plan_info_t info;
+	fixture_t fixture;
+	memory_sink_t sink;
+	fsimg_io_t *output;
+	fsimg_error_t error;
+	qnx6_plan_t *driver;
+	qnx6_row_t row;
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		fprintf(stderr, "tampered row: %s\n", cases[i].name);
+		fsimg_write_options_init(&options);
+		options.flags |= FSIMG_WRITE_REPRODUCIBLE;
+		fixture_open(&fixture, &options);
+		for (size_t j = 0; j < sizeof(specs) / sizeof(specs[0]); j++)
+			CHECK(add_one(&fixture, &specs[j], NULL) == FSIMG_OK);
+		CHECK(fsimg_writer_plan(fixture.writer, &plan, NULL) == FSIMG_OK);
+		CHECK(fsimg_plan_get_info(plan, &info, NULL) == FSIMG_OK);
+		driver = (qnx6_plan_t *)fixture.writer->plan;
+		CHECK(qnx6_row_get(driver, cases[i].entry_id, &row, NULL) ==
+		    FSIMG_OK);
+		CHECK(driver->allocated != 0);
+		switch (cases[i].mutation) {
+		case UNPLACED_FILE:
+			/* A nonempty file must have a placed extent. */
+			CHECK(row.length != 0);
+			row.first = 0;
+			break;
+		case FILE_PAST_VOLUME:
+			/* The whole file extent must fit within the volume. */
+			CHECK(row.length >=
+			    (uint64_t)driver->geometry.block_size * 2);
+			row.first = driver->geometry.blocks - 1;
+			break;
+		case FILE_IN_RESERVATION:
+			/* File extents must avoid the system reservation. */
+			CHECK(row.length != 0);
+			row.first = 1;
+			break;
+		case DIRECTORY_LENGTH:
+			/* Directory length must match its planned entries. */
+			row.length += driver->geometry.block_size;
+			break;
+		case FILE_IN_NAMES:
+			/* File extents must not overlap the long-name stream. */
+			CHECK(row.length >=
+			    (uint64_t)driver->geometry.block_size * 2);
+			CHECK(driver->names_first != 0);
+			row.first = driver->names_first - 1;
+			break;
+		case DISPLACED_ROOT:
+			/* The root must start at its planned block. */
+			CHECK(row.first == 2 * driver->geometry.reservation);
+			row.first = 2 * driver->geometry.reservation + 1;
+			break;
+		}
+		CHECK(qnx6_row_set(driver, cases[i].entry_id, &row, NULL) ==
+		    FSIMG_OK);
+		CHECK(qnx6_row_get(driver, cases[i].entry_id, &row, NULL) ==
+		    FSIMG_ECORRUPT);
+		bzero(&sink, sizeof(sink));
+		sink.length = info.volume_bytes;
+		sink.bytes = malloc((size_t)sink.length);
+		CHECK(sink.bytes != NULL);
+		memset(sink.bytes, POISON, (size_t)sink.length);
+		CHECK(memory_io(&fixture, &sink, true, &output) == FSIMG_OK);
+		CHECK(fsimg_writer_emit(fixture.writer, output, &error) ==
+		    FSIMG_ECORRUPT);
+		CHECK(error.output_state == FSIMG_OUTPUT_INCOMPLETE);
+		fsimg_io_free(output);
+		free(sink.bytes);
+		fixture_close(&fixture);
+	}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -2717,6 +2846,7 @@ main(int argc, char **argv)
 		return (0);
 	}
 	CHECK(argc == 1);
+	test_tampered_rows();
 	test_default_image_sha256();
 	test_minimize_rejects_unusable_block_candidate();
 	test_minimize_large_files();

@@ -58,6 +58,7 @@ static fsimg_status_t choose_geometry(qnx4_plan_t *, fsimg_error_t *);
 static fsimg_status_t place_object(qnx4_plan_t *, uint64_t, uint64_t *,
     fsimg_error_t *);
 static fsimg_status_t layout(qnx4_plan_t *, fsimg_error_t *);
+static fsimg_status_t corrupt_row(fsimg_error_t *);
 
 const fsimg_writer_ops_t fsimg_qnx4_writer_ops = {
 	.validate = validate_options,
@@ -110,11 +111,36 @@ validate_options(fsimg_write_options_t *options, unsigned variant FSIMG_UNUSED,
 	return (FSIMG_OK);
 }
 
+static fsimg_status_t
+corrupt_row(fsimg_error_t *error)
+{
+	return (fsimg_error_set(error, FSIMG_ECORRUPT, 0, FSIMG_OP_WRITER,
+	    "QNX4 plan row read back from metadata storage is invalid"));
+}
+
+/* Read row id back from metadata storage, which is not trusted: a row
+ * comes back only when the fields that place its bytes are in range. A
+ * row without blocks has no first block. A row with blocks is unplaced
+ * (first 0) only until the layout pass has set A. The root's extent
+ * starts at 3 + B, and every other extent lies after .longfilenames and
+ * ends by block N, clear of the tables layout puts before the catalog's
+ * objects. An .inodes slot is one the entries pass assigned, from 1 to
+ * the slots used, and a long-name index is below the records assigned,
+ * so neither record leaves its table. Emission checks a payload's size
+ * against the catalog and the extent's capacity and keeps every write
+ * within the volume, and checks a directory slot against its parent's
+ * extent where it uses it. The other fields are values the image stores.
+ * A field changed to another in-range value, such as a first block inside
+ * another object's extent or a record_block or root next_slot that names
+ * the wrong record, is not detected here: it misplaces bytes within the
+ * volume but cannot leave it.
+ */
 fsimg_status_t
 qnx4_row_get(qnx4_plan_t *plan, uint64_t id, qnx4_row_t *row,
     fsimg_error_t *error)
 {
 	unsigned char raw[QNX4_ROW_BYTES];
+	uint64_t catalog_first;
 	fsimg_status_t status;
 
 	status = fsimg_array_get(plan->rows, id, raw, error);
@@ -138,6 +164,22 @@ qnx4_row_get(qnx4_plan_t *plan, uint64_t id, qnx4_row_t *row,
 	row->links = fsimg_load_le16(raw + 54);
 	row->record_slot = raw[56];
 	row->status = raw[57];
+	if (row->blocks == 0 && row->first != 0)
+		return (corrupt_row(error));
+	if (row->blocks != 0 && row->first == 0 && plan->allocated != 0)
+		return (corrupt_row(error));
+	catalog_first = (uint64_t)plan->names_first + plan->names_blocks;
+	if (row->first != 0 &&
+	    ((id == 0 && row->first != qnx4_plan_root_first(plan)) ||
+	    (id != 0 && row->first < catalog_first) ||
+	    (uint64_t)row->first + row->blocks >
+	    (uint64_t)plan->geometry.blocks + 1))
+		return (corrupt_row(error));
+	if (row->inode_slot != QNX4_NONE &&
+	    (row->inode_slot == 0 || row->inode_slot > plan->used_inode_slots))
+		return (corrupt_row(error));
+	if (row->long_name != QNX4_NONE && row->long_name >= plan->long_names)
+		return (corrupt_row(error));
 	return (FSIMG_OK);
 }
 

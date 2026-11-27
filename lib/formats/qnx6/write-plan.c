@@ -78,6 +78,8 @@ typedef struct qnx6_sizing {
 static fsimg_status_t validate_options(fsimg_write_options_t *, unsigned,
     fsimg_error_t *);
 static fsimg_status_t make_plan(fsimg_writer_t *, fsimg_error_t *);
+static fsimg_status_t corrupt_row(fsimg_error_t *);
+static uint64_t directory_length(const qnx6_plan_t *, uint32_t);
 static void free_plan(fsimg_plan_t *);
 static int name_order(const char *, size_t, const char *);
 static fsimg_status_t encode_time(qnx6_plan_t *, const fsimg_entry_t *,
@@ -152,11 +154,45 @@ validate_options(fsimg_write_options_t *options, unsigned variant FSIMG_UNUSED,
 	return (FSIMG_OK);
 }
 
+static fsimg_status_t
+corrupt_row(fsimg_error_t *error)
+{
+	return (fsimg_error_set(error, FSIMG_ECORRUPT, 0, FSIMG_OP_WRITER,
+	    "QNX6 plan row read back from metadata storage is invalid"));
+}
+
+/* A directory's length at the chosen block size: the whole blocks of its
+ * next_slot slots.
+ */
+static uint64_t
+directory_length(const qnx6_plan_t *plan, uint32_t next_slot)
+{
+	return (qnx6_tree_leaves((uint64_t)next_slot * QNX6_SLOT_BYTES,
+	    plan->geometry.block_size) * plan->geometry.block_size);
+}
+
+/* Read row id back from metadata storage, which is not trusted: a row
+ * comes back only when the fields that place its bytes are in range.
+ * The layout pass reads each row once, before placing it, so a row is
+ * unplaced (first 0) exactly until that pass has set A. A placed row's
+ * tree has a shape at the chosen block size; the root starts at 2R, and
+ * every object lies between 2R and the long-name stream, which follows
+ * them all. A placed directory's length is the whole blocks of its slots,
+ * which bounds every slot written into it. Emission checks a payload's
+ * length against the catalog and keeps every write within the volume,
+ * and checks a slot index against its directory and a long-name index
+ * against the long-name stream where it uses them. The other fields are
+ * values the image stores. A field changed to another in-range value,
+ * such as a first block inside another object's range, is not detected
+ * here: it misplaces bytes within the data area but cannot leave it.
+ */
 fsimg_status_t
 qnx6_row_get(qnx6_plan_t *plan, uint64_t id, qnx6_row_t *row,
     fsimg_error_t *error)
 {
 	unsigned char raw[QNX6_ROW_BYTES];
+	qnx6_shape_t shape;
+	uint64_t system_end;
 	fsimg_status_t status;
 
 	status = fsimg_array_get(plan->rows, id, raw, error);
@@ -177,6 +213,21 @@ qnx6_row_get(qnx6_plan_t *plan, uint64_t id, qnx6_row_t *row,
 	row->mode = (uint16_t)fsimg_load_le32(raw + 52);
 	row->links = (uint16_t)fsimg_load_le32(raw + 56);
 	row->status = raw[60];
+	if ((row->first == 0) != (plan->allocated == 0))
+		return (corrupt_row(error));
+	if (row->first == 0)
+		return (FSIMG_OK);
+	/* Placed, so the block size is chosen and directory_length() is
+	 * defined.
+	 */
+	system_end = (uint64_t)plan->geometry.reservation * 2;
+	if (!qnx6_object_shape(plan, row->length, &shape) ||
+	    row->first < system_end || (id == 0 && row->first != system_end) ||
+	    row->first + shape.indirect + shape.leaves > plan->names_first)
+		return (corrupt_row(error));
+	if ((row->mode & QNX6_MODE_TYPE) == QNX6_MODE_DIRECTORY &&
+	    row->length != directory_length(plan, row->next_slot))
+		return (corrupt_row(error));
 	return (FSIMG_OK);
 }
 
@@ -871,9 +922,7 @@ place_object(qnx6_plan_t *plan, uint64_t id, uint64_t *next,
 	 * the entries pass, at the chosen block size.
 	 */
 	if ((row.mode & QNX6_MODE_TYPE) == QNX6_MODE_DIRECTORY)
-		row.length = qnx6_tree_leaves((uint64_t)row.next_slot *
-		    QNX6_SLOT_BYTES, plan->geometry.block_size) *
-		    plan->geometry.block_size;
+		row.length = directory_length(plan, row.next_slot);
 	if (!qnx6_object_shape(plan, row.length, &shape))
 		return (fsimg_error_set(error, FSIMG_ESTATE, 0, FSIMG_OP_WRITER,
 		    "QNX6 row disagrees with its planned storage"));

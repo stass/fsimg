@@ -141,10 +141,11 @@ owner_next(fsimg_reader_t *reader, qnx6_owner_cursor_t *owners,
 	}
 	if (status != FSIMG_OK)
 		return (status);
+	if (length != sizeof(record))
+		return (qnx6_corrupt(error, "invalid QNX6 ownership record"));
 	first = fsimg_load_le32(record);
 	count = fsimg_load_le32(record + 4);
-	if (length != sizeof(record) || first >= blocks || count == 0 ||
-	    count > blocks - first)
+	if (first >= blocks || count == 0 || count > blocks - first)
 		return (qnx6_corrupt(error, "invalid QNX6 ownership record"));
 	if (first < owners->end)
 		return (qnx6_corrupt(error, "QNX6 block has several owners"));
@@ -232,6 +233,7 @@ reference_next(fsimg_stream_t *sorted, uint64_t *cursor, uint32_t *next,
     fsimg_error_t *error)
 {
 	unsigned char record[4];
+	uint32_t reference;
 	size_t length;
 	fsimg_status_t status;
 
@@ -242,9 +244,12 @@ reference_next(fsimg_stream_t *sorted, uint64_t *cursor, uint32_t *next,
 		return (FSIMG_OK);
 	if (status != FSIMG_OK)
 		return (status);
-	*next = fsimg_load_le32(record);
-	if (length != sizeof(record) || *next == 0)
+	if (length != sizeof(record))
 		return (qnx6_corrupt(error, "invalid QNX6 reference record"));
+	reference = fsimg_load_le32(record);
+	if (reference == 0)
+		return (qnx6_corrupt(error, "invalid QNX6 reference record"));
+	*next = reference;
 	return (FSIMG_OK);
 }
 

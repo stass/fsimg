@@ -25,6 +25,7 @@
 #include "meta.h"
 #include "scale.h"
 #include "test.h"
+#include "write-qnx4.h"
 
 /*
  * QNX4 writer tests. Images are checked twice: by fsimg's own reader and
@@ -3643,6 +3644,220 @@ test_scale(scale_kind_t kind)
 	test(); \
 } while (0)
 
+/* record_block is a stored address, not a marker for format-owned entries. */
+static void
+test_record_block_is_a_value(void)
+{
+	static const spec_t file = {
+		.path = "/ordinary", .kind = FSIMG_ENTRY_FILE, .size = 8192
+	};
+	fsimg_write_options_t options;
+	const fsimg_plan_t *plan;
+	fsimg_plan_info_t info;
+	const fsimg_entry_t *entry;
+	fsimg_reader_t *reader;
+	fsimg_io_t *output, *input;
+	fixture_t fixture;
+	memory_sink_t sink;
+	qnx4_plan_t *driver;
+	qnx4_row_t row;
+	fsimg_status_t status;
+	bool found = false;
+
+	fsimg_write_options_init(&options);
+	options.flags |= FSIMG_WRITE_REPRODUCIBLE;
+	fixture_open(&fixture, &options);
+	CHECK(add_one(&fixture, &file) == FSIMG_OK);
+	CHECK(fsimg_writer_plan(fixture.writer, &plan, NULL) == FSIMG_OK);
+	CHECK(fsimg_plan_get_info(plan, &info, NULL) == FSIMG_OK);
+	driver = (qnx4_plan_t *)fixture.writer->plan;
+	/* The only catalog entry is /ordinary, ID 1 after the implicit root. */
+	CHECK(qnx4_row_get(driver, 1, &row, NULL) == FSIMG_OK);
+	CHECK(row.record_block != QNX4_ROOT_BLOCK);
+	row.record_block = QNX4_ROOT_BLOCK;
+	CHECK(qnx4_row_set(driver, 1, &row, NULL) == FSIMG_OK);
+	CHECK(qnx4_row_get(driver, 1, &row, NULL) == FSIMG_OK);
+
+	bzero(&sink, sizeof(sink));
+	sink.length = info.volume_bytes;
+	sink.bytes = malloc((size_t)sink.length);
+	CHECK(sink.bytes != NULL);
+	memset(sink.bytes, POISON, (size_t)sink.length);
+	CHECK(memory_io(&fixture, &sink, true, &output) == FSIMG_OK);
+	CHECK(fsimg_writer_emit(fixture.writer, output, NULL) == FSIMG_OK);
+	fsimg_io_free(output);
+
+	CHECK(memory_io(&fixture, &sink, false, &input) == FSIMG_OK);
+	CHECK(fsimg_reader_open(fixture.ctx, input, NULL, &reader, NULL) ==
+	    FSIMG_OK);
+	while ((status = fsimg_reader_next(reader, &entry, NULL)) == FSIMG_OK) {
+		if (strcmp(entry->path, file.path) == 0) {
+			CHECK(entry->kind == FSIMG_ENTRY_FILE);
+			CHECK(entry->size == file.size);
+			found = true;
+		}
+	}
+	CHECK(status == FSIMG_DONE);
+	fsimg_reader_free(reader);
+	fsimg_io_free(input);
+	free(sink.bytes);
+	fixture_close(&fixture);
+	CHECK(found);
+}
+
+/* Catalog IDs follow sorted path order, which is the order the specs below
+ * are listed in; the root is 0.
+ */
+enum {
+	ROOT = 0,
+	DIRECTORY = 1,
+	LONG_FILE = 2,
+	EMPTY_FILE = 3
+};
+
+typedef enum row_mutation {
+	INODE_SLOT_PAST_USED,
+	INODE_SLOT_ZERO,
+	LONG_NAME_PAST_RECORDS,
+	FILE_BELOW_ROOT,
+	FILE_PAST_VOLUME,
+	UNPLACED_FILE,
+	EMPTY_FILE_WITH_EXTENT,
+	FILE_IN_SYSTEM_RUN,
+	DISPLACED_ROOT
+} row_mutation_t;
+
+typedef struct row_case {
+	const char	*name;
+	uint64_t	 entry_id;
+	row_mutation_t	 mutation;
+} row_case_t;
+
+/* Each impossible scratch row must be refused by the getter and stop
+ * emission with incomplete output. A fresh plan isolates each mutation.
+ */
+static void
+test_tampered_rows(void)
+{
+	static const row_case_t cases[] = {
+		{ .name = "inode slot past used slots", .entry_id = LONG_FILE,
+		    .mutation = INODE_SLOT_PAST_USED },
+		{ .name = "inode slot zero", .entry_id = LONG_FILE,
+		    .mutation = INODE_SLOT_ZERO },
+		{ .name = "long name past records", .entry_id = LONG_FILE,
+		    .mutation = LONG_NAME_PAST_RECORDS },
+		{ .name = "file below root", .entry_id = LONG_FILE,
+		    .mutation = FILE_BELOW_ROOT },
+		{ .name = "file past volume", .entry_id = LONG_FILE,
+		    .mutation = FILE_PAST_VOLUME },
+		{ .name = "unplaced file", .entry_id = LONG_FILE,
+		    .mutation = UNPLACED_FILE },
+		{ .name = "empty file with extent", .entry_id = EMPTY_FILE,
+		    .mutation = EMPTY_FILE_WITH_EXTENT },
+		{ .name = "file in system run", .entry_id = LONG_FILE,
+		    .mutation = FILE_IN_SYSTEM_RUN },
+		{ .name = "displaced root", .entry_id = ROOT,
+		    .mutation = DISPLACED_ROOT }
+	};
+	/* The 49-byte name exceeds QNX4_LINK_NAME_MAX, so it needs
+	 * an .inodes slot and a long-name record.
+	 */
+	static const spec_t specs[] = {
+		{ .path = "/dir", .kind = FSIMG_ENTRY_DIRECTORY },
+		{ .path = "/dir/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVW",
+		    .kind = FSIMG_ENTRY_FILE, .size = 8192 },
+		{ .path = "/dir/empty", .kind = FSIMG_ENTRY_FILE }
+	};
+	fsimg_write_options_t options;
+	const fsimg_plan_t *plan;
+	fsimg_plan_info_t info;
+	fixture_t fixture;
+	memory_sink_t sink;
+	fsimg_io_t *output;
+	fsimg_error_t error;
+	qnx4_plan_t *driver;
+	qnx4_row_t row;
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		fprintf(stderr, "tampered row: %s\n", cases[i].name);
+		fsimg_write_options_init(&options);
+		options.flags |= FSIMG_WRITE_REPRODUCIBLE;
+		fixture_open(&fixture, &options);
+		add_specs(&fixture, specs, sizeof(specs) / sizeof(specs[0]), false);
+		CHECK(fsimg_writer_plan(fixture.writer, &plan, NULL) == FSIMG_OK);
+		CHECK(fsimg_plan_get_info(plan, &info, NULL) == FSIMG_OK);
+		driver = (qnx4_plan_t *)fixture.writer->plan;
+		CHECK(qnx4_row_get(driver, cases[i].entry_id, &row, NULL) ==
+		    FSIMG_OK);
+		CHECK(driver->allocated != 0);
+		switch (cases[i].mutation) {
+		case INODE_SLOT_PAST_USED:
+			/* The inode slot must be within the used slots. */
+			CHECK(row.inode_slot != QNX4_NONE);
+			row.inode_slot = driver->used_inode_slots + 1;
+			break;
+		case INODE_SLOT_ZERO:
+			/* Inode slot zero is reserved. */
+			CHECK(row.inode_slot != QNX4_NONE);
+			row.inode_slot = 0;
+			break;
+		case LONG_NAME_PAST_RECORDS:
+			/* The long-name index must name an existing record. */
+			CHECK(row.long_name != QNX4_NONE);
+			row.long_name = driver->long_names;
+			break;
+		case FILE_BELOW_ROOT:
+			/* File extents must not precede the root directory. */
+			CHECK(row.blocks != 0);
+			row.first = 1;
+			break;
+		case FILE_PAST_VOLUME:
+			/* The whole file extent must fit within the volume. */
+			CHECK(row.blocks >= 2);
+			row.first = driver->geometry.blocks;
+			break;
+		case UNPLACED_FILE:
+			/* A nonempty file must have a placed extent. */
+			CHECK(row.blocks != 0);
+			row.first = 0;
+			break;
+		case EMPTY_FILE_WITH_EXTENT:
+			/* An empty file must not have a placed extent. */
+			CHECK(row.blocks == 0);
+			row.first = qnx4_plan_root_first(driver);
+			break;
+		case FILE_IN_SYSTEM_RUN:
+			/* File extents must not overlap system runs. */
+			CHECK(row.blocks != 0);
+			CHECK(row.first >=
+			    driver->names_first + driver->names_blocks);
+			row.first = driver->inodes_first;
+			break;
+		case DISPLACED_ROOT:
+			/* The root must start at its planned block. */
+			CHECK(row.first == qnx4_plan_root_first(driver));
+			row.first = qnx4_plan_root_first(driver) + 1;
+			break;
+		}
+		CHECK(qnx4_row_set(driver, cases[i].entry_id, &row, NULL) ==
+		    FSIMG_OK);
+		CHECK(qnx4_row_get(driver, cases[i].entry_id, &row, NULL) ==
+		    FSIMG_ECORRUPT);
+		bzero(&sink, sizeof(sink));
+		sink.length = info.volume_bytes;
+		sink.bytes = malloc((size_t)sink.length);
+		CHECK(sink.bytes != NULL);
+		memset(sink.bytes, POISON, (size_t)sink.length);
+		CHECK(memory_io(&fixture, &sink, true, &output) == FSIMG_OK);
+		CHECK(fsimg_writer_emit(fixture.writer, output, &error) ==
+		    FSIMG_ECORRUPT);
+		CHECK(error.output_state == FSIMG_OUTPUT_INCOMPLETE);
+		fsimg_io_free(output);
+		free(sink.bytes);
+		fixture_close(&fixture);
+	}
+}
+
 int
 main(int argc, char **argv)
 {
@@ -3656,6 +3871,8 @@ main(int argc, char **argv)
 	if (argc == 2 && strcmp(argv[1], "--scale-limits") == 0)
 		return (test_scale(SCALE_LIMIT));
 	CHECK(argc == 1);
+	RUN(test_record_block_is_a_value);
+	RUN(test_tampered_rows);
 	RUN(test_checker);
 	RUN(test_validation);
 	RUN(test_matrix);
