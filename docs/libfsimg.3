@@ -904,6 +904,62 @@ handling,
 safe publication, extraction and cleanup.
 Build with the installed libfsimg pkg-config metadata or direct compiler
 include/library paths.
+.Sh COMPATIBILITY
+The functions
+.In fsimg.h
+declares, with the types, constants and structure layouts they use, are the
+binary interface.
+The shared library exports those functions and no other libfsimg function or
+data, and the build checks its export list against the header.
+Any other symbol a static
+.Pa libfsimg.a
+carries is internal and may change in any release.
+.Pp
+Options and callback tables carry a
+.Va size ,
+and all but
+.Vt fsimg_sink_t
+a
+.Va version
+as well, which the matching init function sets;
+the library refuses a size or version it does not support.
+Their
+.Va reserved
+members, where a table has them, must be zero, as init leaves them, and the
+library refuses any other value.
+A later release can therefore give a reserved member a meaning whose zero
+keeps the earlier behaviour, without changing the table's size.
+Every other structure carries no size or version:
+those the library fills, such as statistics, information records and reports;
+those a caller fills directly, such as selectors, parts and metadata; and
+.Vt fsimg_layer_options_t ,
+which image options embed and write options point to.
+A change to the layout of any of them is an incompatible change to the
+interface.
+.Pp
+Before 1.0 the interface is not stable:
+a 0.x minor release may change it incompatibly, and a patch release keeps it.
+The shared library's libtool version
+.Ar current : Ns Ar revision : Ns Ar age
+records each release by the libtool rules.
+A release that keeps the interface increments
+.Ar revision .
+One that only adds to it, such as functions, constants, flags or a meaning for
+a reserved member, increments
+.Ar current
+and
+.Ar age
+and resets
+.Ar revision .
+One that removes or changes a function, structure, constant or documented
+behaviour increments
+.Ar current
+and resets
+.Ar revision
+and
+.Ar age
+to zero, which changes the library's major version, so a program built
+against an earlier release never loads the new library in its place.
 .Sh ERRORS
 Functions return structured status values and optionally fill fsimg_error_t.
 Errors distinguish argument/state failures, corruption, unsupported features,

@@ -157,6 +157,12 @@ libfsimg_core_la_SOURCES = lib/core/context.c lib/core/internal.h \
 # vendored. The optional compression libraries join it when configure
 # found them (specs/design-compression-libs.md): each profile's source is
 # compiled only under its conditional, and distributed in every build.
+# The library objects hide every symbol include/fsimg.h does not declare,
+# which FSIMG_BUILDING marks for export, so the shared library exports only
+# the public API; programs that need internal functions link libfsimg-core.la
+# itself (check-exports).
+libfsimg_core_la_CPPFLAGS = $(AM_CPPFLAGS) -DFSIMG_BUILDING
+libfsimg_core_la_CFLAGS = $(AM_CFLAGS) -fvisibility=hidden
 libfsimg_core_la_LIBADD = libfsimg-lzfse.la $(ZLIB_LIBS) $(ZSTD_LIBS) $(LZMA_LIBS)
 # Apple's imported decoders keep their own style, so they build alone, relaxing
 # only the warnings docs/references.md lists. NDEBUG, because the library must
@@ -166,7 +172,8 @@ libfsimg_lzfse_la_SOURCES = lib/codec/lzfse/lzfse_decode_base.c \
 	lib/codec/lzfse/lzfse_internal.h lib/codec/lzfse/lzfse_tunables.h \
 	lib/codec/lzfse/lzvn_decode_base.c lib/codec/lzfse/lzvn_decode_base.h
 libfsimg_lzfse_la_CPPFLAGS = -DNDEBUG -DHAVE_LABELS_AS_VALUES=0
-libfsimg_lzfse_la_CFLAGS = $(AM_CFLAGS) -Wno-sign-compare -Wno-unused-label
+libfsimg_lzfse_la_CFLAGS = $(AM_CFLAGS) -fvisibility=hidden -Wno-sign-compare \
+	-Wno-unused-label
 if FSIMG_ZSTD
 libfsimg_core_la_SOURCES += lib/layers/zstd.c
 endif
@@ -254,7 +261,7 @@ test_endian_unsigned_char_CFLAGS = $(AM_CFLAGS) -funsigned-char
 test_codec_memory_SOURCES = test/codec-memory.c test/test.h
 test_codec_memory_LDADD = libfsimg-core.la $(ZLIB_LIBS)
 test_core_SOURCES = test/core.c test/test.h test/digest.c test/digest.h
-test_core_LDADD = libfsimg.la
+test_core_LDADD = libfsimg-core.la
 test_cli_SOURCES = test/cli.c test/test.h cmd/fsimg/cli.h cmd/fsimg/options.c \
 	cmd/fsimg/display.c cmd/fsimg/paths.c cmd/fsimg/job.c cmd/fsimg/worker.h \
 	cmd/fsimg/protocol.c cmd/fsimg/protocol.h cmd/fsimg/sandbox.c cmd/fsimg/sandbox.h \
@@ -270,20 +277,20 @@ test_qualify_LDADD = libfsimg.la
 test_fragment_SOURCES = test/fragment.c test/test.h
 test_fragment_LDADD = libfsimg.la
 test_io_SOURCES = test/io.c test/test.h
-test_io_LDADD = libfsimg.la
+test_io_LDADD = libfsimg-core.la
 test_device_SOURCES = test/device.c test/device-seam.c test/test.h \
 	cmd/fsimg/sandbox.c cmd/fsimg/sandbox.h
 test_device_LDADD = libfsimg-core.la
 test_meta_SOURCES = test/meta.c test/test.h
-test_meta_LDADD = libfsimg.la
+test_meta_LDADD = libfsimg-core.la
 test_meta_sort_SOURCES = test/meta-sort.c test/test.h
-test_meta_sort_LDADD = libfsimg.la
+test_meta_sort_LDADD = libfsimg-core.la
 test_meta_runs_SOURCES = test/meta-runs.c test/test.h
-test_meta_runs_LDADD = libfsimg.la
+test_meta_runs_LDADD = libfsimg-core.la
 test_unicode_SOURCES = test/unicode.c test/test.h
-test_unicode_LDADD = libfsimg.la
+test_unicode_LDADD = libfsimg-core.la
 test_format_SOURCES = test/format.c test/test.h
-test_format_LDADD = libfsimg.la
+test_format_LDADD = libfsimg-core.la
 test_layers_SOURCES = test/layers.c test/layers-fixture.h test/test.h
 test_layers_LDADD = libfsimg-core.la
 test_layers_apm_SOURCES = test/layers-apm.c test/layers-fixture.h test/test.h
@@ -323,87 +330,87 @@ test_codec_SOURCES = test/codec.c test/test.h test/bzip2-vectors.h \
 test_codec_LDADD = libfsimg-core.la
 test_exfat_SOURCES = test/exfat.c test/test.h \
 	test/baseline.c test/baseline.h test/digest.c test/digest.h
-test_exfat_LDADD = libfsimg.la
+test_exfat_LDADD = libfsimg-core.la
 test_erofs_SOURCES = test/erofs.c test/test.h test/erofs-gen.c \
 	test/erofs-gen.h
-test_erofs_LDADD = libfsimg.la $(ZLIB_LIBS) $(ZSTD_LIBS) $(LZMA_LIBS)
+test_erofs_LDADD = libfsimg-core.la $(ZLIB_LIBS) $(ZSTD_LIBS) $(LZMA_LIBS)
 test_erofs_verify_SOURCES = test/erofs-verify.c test/test.h \
 	test/erofs-gen.c test/erofs-gen.h
 test_erofs_verify_LDADD = libfsimg.la
 test_erofs_faults_SOURCES = test/erofs-faults.c test/test.h \
 	test/erofs-gen.c test/erofs-gen.h
-test_erofs_faults_LDADD = libfsimg.la $(ZLIB_LIBS)
+test_erofs_faults_LDADD = libfsimg-core.la $(ZLIB_LIBS)
 test_erofs_fixtures_SOURCES = test/erofs-fixtures.c test/test.h
-test_erofs_fixtures_LDADD = libfsimg.la
+test_erofs_fixtures_LDADD = libfsimg-core.la
 test_erofs_scale_SOURCES = test/erofs-scale.c test/test.h test/scale.h
-test_erofs_scale_LDADD = libfsimg.la
+test_erofs_scale_LDADD = libfsimg-core.la
 test_erofs_write_SOURCES = test/erofs-write.c test/test.h
-test_erofs_write_LDADD = libfsimg.la
+test_erofs_write_LDADD = libfsimg-core.la
 test_qnx6_SOURCES = test/qnx6.c test/test.h test/scale.h
-test_qnx6_LDADD = libfsimg.la
+test_qnx6_LDADD = libfsimg-core.la
 test_qnx6_write_SOURCES = test/qnx6-write.c test/test.h \
 	test/digest.c test/digest.h
-test_qnx6_write_LDADD = libfsimg.la
+test_qnx6_write_LDADD = libfsimg-core.la
 test_qnx4_SOURCES = test/qnx4.c test/test.h test/scale.h
-test_qnx4_LDADD = libfsimg.la
+test_qnx4_LDADD = libfsimg-core.la
 test_qnx4_write_SOURCES = test/qnx4-write.c test/test.h test/scale.h
-test_qnx4_write_LDADD = libfsimg.la
+test_qnx4_write_LDADD = libfsimg-core.la
 test_lzfse_SOURCES = test/lzfse.c test/lzfse-vectors.h test/test.h
-test_lzfse_LDADD = libfsimg.la
+test_lzfse_LDADD = libfsimg-core.la
 test_decmpfs_SOURCES = test/decmpfs.c test/test.h
-test_decmpfs_LDADD = libfsimg.la
+test_decmpfs_LDADD = libfsimg-core.la
 test_hfsplus_codec_SOURCES = test/hfsplus-codec.c test/test.h
-test_hfsplus_codec_LDADD = libfsimg.la
+test_hfsplus_codec_LDADD = libfsimg-core.la
 test_apfs_codec_SOURCES = test/apfs-codec.c test/apfs-gen.c test/apfs-gen.h \
 	test/test.h
-test_apfs_codec_LDADD = libfsimg.la $(ZLIB_LIBS)
+test_apfs_codec_LDADD = libfsimg-core.la $(ZLIB_LIBS)
 test_apfs_SOURCES = test/apfs.c test/apfs-gen.c test/apfs-gen.h test/test.h
-test_apfs_LDADD = libfsimg.la $(ZLIB_LIBS)
+test_apfs_LDADD = libfsimg-core.la $(ZLIB_LIBS)
 test_apfs_list_SOURCES = test/apfs-list.c test/apfs-gen.c test/apfs-gen.h test/test.h
-test_apfs_list_LDADD = libfsimg.la $(ZLIB_LIBS)
+test_apfs_list_LDADD = libfsimg-core.la $(ZLIB_LIBS)
 test_apfs_list_CPPFLAGS = $(AM_CPPFLAGS) \
 	-DAPFS_NAME_HASHES='"$(abs_top_srcdir)/test/fixtures/apfs/name-hashes.txt"'
 test_apfs_content_SOURCES = test/apfs-content.c test/apfs-gen.c \
 	test/apfs-gen.h test/test.h
-test_apfs_content_LDADD = libfsimg.la $(ZLIB_LIBS)
+test_apfs_content_LDADD = libfsimg-core.la $(ZLIB_LIBS)
 test_apfs_write_btree_SOURCES = test/apfs-write-btree.c test/test.h
-test_apfs_write_btree_LDADD = libfsimg.la
+test_apfs_write_btree_LDADD = libfsimg-core.la
 test_apfs_write_SOURCES = test/apfs-write.c test/apfs-native.c \
 	test/apfs-native.h test/test.h
-test_apfs_write_LDADD = libfsimg.la
+test_apfs_write_LDADD = libfsimg-core.la
 test_apfs_spaceman_SOURCES = test/apfs-spaceman.c test/apfs-gen.c \
 	test/apfs-gen.h test/test.h
-test_apfs_spaceman_LDADD = libfsimg.la $(ZLIB_LIBS)
+test_apfs_spaceman_LDADD = libfsimg-core.la $(ZLIB_LIBS)
 test_apfs_verify_SOURCES = test/apfs-verify.c test/apfs-gen.c \
 	test/apfs-gen.h test/test.h
-test_apfs_verify_LDADD = libfsimg.la $(ZLIB_LIBS)
+test_apfs_verify_LDADD = libfsimg-core.la $(ZLIB_LIBS)
 test_hfsplus_SOURCES = test/hfsplus.c test/hfsplus-gen.c test/hfsplus-gen.h \
 	test/lzfse-vectors.h test/test.h
-test_hfsplus_LDADD = libfsimg.la $(ZLIB_LIBS)
+test_hfsplus_LDADD = libfsimg-core.la $(ZLIB_LIBS)
 test_apfs_faults_SOURCES = test/apfs-faults.c test/apfs-gen.c \
 	test/apfs-gen.h test/test.h
-test_apfs_faults_LDADD = libfsimg.la $(ZLIB_LIBS)
+test_apfs_faults_LDADD = libfsimg-core.la $(ZLIB_LIBS)
 test_apfs_snapshot_SOURCES = test/apfs-snapshot.c test/apfs-gen.c \
 	test/apfs-gen.h test/test.h
-test_apfs_snapshot_LDADD = libfsimg.la $(ZLIB_LIBS)
+test_apfs_snapshot_LDADD = libfsimg-core.la $(ZLIB_LIBS)
 test_apfs_salvage_SOURCES = test/apfs-salvage.c test/apfs-gen.c \
 	test/apfs-gen.h test/test.h
-test_apfs_salvage_LDADD = libfsimg.la $(ZLIB_LIBS)
+test_apfs_salvage_LDADD = libfsimg-core.la $(ZLIB_LIBS)
 test_hfsplus_faults_SOURCES = test/hfsplus-faults.c test/hfsplus-gen.c \
 	test/hfsplus-gen.h test/test.h
-test_hfsplus_faults_LDADD = libfsimg.la $(ZLIB_LIBS)
+test_hfsplus_faults_LDADD = libfsimg-core.la $(ZLIB_LIBS)
 test_hfsplus_salvage_SOURCES = test/hfsplus-salvage.c test/hfsplus-gen.c \
 	test/hfsplus-gen.h test/test.h
 test_hfsplus_salvage_LDADD = libfsimg.la $(ZLIB_LIBS)
 test_hfsplus_verify_SOURCES = test/hfsplus-verify.c test/hfsplus-gen.c \
 	test/hfsplus-gen.h test/test.h
-test_hfsplus_verify_LDADD = libfsimg.la $(ZLIB_LIBS)
+test_hfsplus_verify_LDADD = libfsimg-core.la $(ZLIB_LIBS)
 test_hfsplus_unicode_SOURCES = test/hfsplus-unicode.c test/test.h \
 	test/digest.c test/digest.h
-test_hfsplus_unicode_LDADD = libfsimg.la
+test_hfsplus_unicode_LDADD = libfsimg-core.la
 test_apfs_unicode_SOURCES = test/apfs-unicode.c test/test.h \
 	test/digest.c test/digest.h
-test_apfs_unicode_LDADD = libfsimg.la
+test_apfs_unicode_LDADD = libfsimg-core.la
 test_apfs_unicode_CPPFLAGS = $(AM_CPPFLAGS) \
 	-DAPFS_NAME_HASHES='"$(abs_top_srcdir)/test/fixtures/apfs/name-hashes.txt"'
 test_hfsplus_write_SOURCES = test/hfsplus-write.c test/test.h \
@@ -411,16 +418,16 @@ test_hfsplus_write_SOURCES = test/hfsplus-write.c test/test.h \
 	test/hfsplus-write-fixture.c test/hfsplus-write-fixture.h
 hfsplus_write_gen_SOURCES = test/hfsplus-write-gen.c \
 	test/hfsplus-write-fixture.c test/hfsplus-write-fixture.h test/test.h
-hfsplus_write_gen_LDADD = libfsimg.la
-test_hfsplus_write_LDADD = libfsimg.la
+hfsplus_write_gen_LDADD = libfsimg-core.la
+test_hfsplus_write_LDADD = libfsimg-core.la
 test_iso9660_SOURCES = test/iso9660.c test/test.h \
 	test/iso9660-image.c test/iso9660-image.h
-test_iso9660_LDADD = libfsimg.la
+test_iso9660_LDADD = libfsimg-core.la
 test_iso9660_faults_SOURCES = test/iso9660-faults.c test/test.h \
 	test/iso9660-image.c test/iso9660-image.h
-test_iso9660_faults_LDADD = libfsimg.la
+test_iso9660_faults_LDADD = libfsimg-core.la
 test_iso9660_write_SOURCES = test/iso9660-write.c test/test.h
-test_iso9660_write_LDADD = libfsimg.la
+test_iso9660_write_LDADD = libfsimg-core.la
 test_iso9660_scale_SOURCES = test/iso9660-scale.c test/test.h test/scale.h
 test_iso9660_scale_LDADD = libfsimg.la
 test_hfsplus_scale_SOURCES = test/hfsplus-scale.c test/hfsplus-gen.h \
@@ -428,50 +435,50 @@ test_hfsplus_scale_SOURCES = test/hfsplus-scale.c test/hfsplus-gen.h \
 test_hfsplus_scale_LDADD = libfsimg.la
 test_apfs_scale_SOURCES = test/apfs-scale.c test/apfs-gen.c test/apfs-gen.h \
 	test/test.h test/scale.h
-test_apfs_scale_LDADD = libfsimg.la $(ZLIB_LIBS)
+test_apfs_scale_LDADD = libfsimg-core.la $(ZLIB_LIBS)
 test_iso9660_write_scale_SOURCES = test/iso9660-write-scale.c test/test.h test/scale.h
 test_iso9660_write_scale_LDADD = libfsimg.la
 test_ifs_SOURCES = test/ifs.c test/test.h test/scale.h
-test_ifs_LDADD = libfsimg.la
+test_ifs_LDADD = libfsimg-core.la
 test_ifs_write_SOURCES = test/ifs-write.c test/test.h
-test_ifs_write_LDADD = libfsimg.la
+test_ifs_write_LDADD = libfsimg-core.la
 test_exfat_scale_SOURCES = test/exfat-scale.c test/test.h
 test_exfat_scale_LDADD = libfsimg.la
 test_catalog_SOURCES = test/catalog.c test/test.h test/entry-log.h
-test_catalog_LDADD = libfsimg.la
+test_catalog_LDADD = libfsimg-core.la
 test_source_SOURCES = test/source.c test/test.h test/socket.c test/socket.h
-test_source_LDADD = libfsimg.la
+test_source_LDADD = libfsimg-core.la
 test_mtree_SOURCES = test/mtree.c test/test.h
-test_mtree_LDADD = libfsimg.la
+test_mtree_LDADD = libfsimg-core.la
 test_manifest_SOURCES = test/manifest.c test/test.h test/digest.c \
 	test/digest.h test/socket.c test/socket.h
-test_manifest_LDADD = libfsimg.la
+test_manifest_LDADD = libfsimg-core.la
 test_fat_SOURCES = test/fat.c test/test.h test/force-short.h \
 	test/baseline.c test/baseline.h test/digest.c test/digest.h
-test_fat_LDADD = libfsimg.la
+test_fat_LDADD = libfsimg-core.la
 test_fat_write_SOURCES = test/fat-write.c test/test.h \
 	test/baseline.c test/baseline.h test/digest.c test/digest.h
-test_fat_write_LDADD = libfsimg.la
+test_fat_write_LDADD = libfsimg-core.la
 test_driver_contracts_SOURCES = test/driver-contracts.c test/contract.c \
 	test/apfs-gen.c test/apfs-gen.h \
 	test/contract.h test/hfsplus-gen.c test/hfsplus-gen.h \
 	test/erofs-contract.c test/erofs-contract.h test/erofs-gen.c \
 	test/erofs-gen.h test/test.h
-test_driver_contracts_LDADD = libfsimg.la $(ZLIB_LIBS)
+test_driver_contracts_LDADD = libfsimg-core.la $(ZLIB_LIBS)
 test_layer_contracts_SOURCES = test/layer-contracts.c test/contract.c \
 	test/contract.h
-test_layer_contracts_LDADD = libfsimg.la
+test_layer_contracts_LDADD = libfsimg-core.la
 test_common_SOURCES = test/common.c test/test.h
-test_common_LDADD = libfsimg.la
+test_common_LDADD = libfsimg-core.la
 test_salvage_SOURCES = test/salvage.c test/test.h
-test_salvage_LDADD = libfsimg.la
+test_salvage_LDADD = libfsimg-core.la
 
 test_emit_SOURCES = test/emit.c test/test.h
-test_emit_LDADD = libfsimg.la
+test_emit_LDADD = libfsimg-core.la
 test_metadata_loss_SOURCES = test/metadata-loss.c test/test.h
-test_metadata_loss_LDADD = libfsimg.la
+test_metadata_loss_LDADD = libfsimg-core.la
 test_extract_SOURCES = test/extract.c test/test.h test/entry-log.h
-test_extract_LDADD = libfsimg.la
+test_extract_LDADD = libfsimg-core.la
 test_protocol_SOURCES = test/protocol.c test/test.h \
 	cmd/fsimg/protocol.c cmd/fsimg/protocol.h cmd/fsimg/job.c cmd/fsimg/worker.h
 test_protocol_LDADD = libfsimg-core.la
@@ -496,13 +503,13 @@ test_salvage_terminal_CPPFLAGS = $(AM_CPPFLAGS) -Dmain=fsimg_test_command_main \
 	-Dfsync=fsimg_test_terminal_fsync
 test_salvage_terminal_LDADD = libfsimg-core.la
 test_publish_SOURCES = test/publish.c test/test.h
-test_publish_LDADD = libfsimg.la
+test_publish_LDADD = libfsimg-core.la
 test_sandbox_SOURCES = test/sandbox.c cmd/fsimg/sandbox.c cmd/fsimg/sandbox.h
-test_sandbox_LDADD = libfsimg.la
+test_sandbox_LDADD = libfsimg-core.la
 test_sandbox_setup_SOURCES = test/sandbox-setup.c cmd/fsimg/sandbox.c
 test_sandbox_setup_CPPFLAGS = $(AM_CPPFLAGS) \
 	-Dsyscall=fsimg_test_syscall -Dprctl=fsimg_test_prctl
-test_sandbox_setup_LDADD = libfsimg.la
+test_sandbox_setup_LDADD = libfsimg-core.la
 header_c_SOURCES = test/header.c
 header_c_LDADD = libfsimg.la
 header_cxx_SOURCES = test/header_cpp.cc
@@ -511,7 +518,8 @@ EXTRA_DIST = LICENSE README.md NEWS SECURITY.md AGENTS.md CLAUDE.md TODO.md \
 	build-aux/device-check.sh \
 	libfsimg.pc.in docs/examples.md \
 	build-aux/check-ascii.sh build-aux/check-dist.sh build-aux/ci-check.sh \
-	build-aux/check-seek-holes.sh build-aux/sanitize.sh \
+	build-aux/check-seek-holes.sh build-aux/check-exports.sh \
+	build-aux/sanitize.sh \
 	build-aux/check-install.sh build-aux/check-installed.rb \
 	build-aux/fuzz.sh \
 	build-aux/build-fatcat.sh build-aux/fatcat-freebsd.patch \
@@ -690,8 +698,8 @@ EXTRA_DIST = LICENSE README.md NEWS SECURITY.md AGENTS.md CLAUDE.md TODO.md \
 dist-hook:
 	$(SHELL) $(top_srcdir)/build-aux/check-dist.sh $(top_srcdir) $(distdir)
 
-check-local: check-ascii check-fstat check-seek-holes
-.PHONY: check-ascii check-fstat check-seek-holes check-asan check-ubsan
+check-local: check-ascii check-fstat check-seek-holes check-exports
+.PHONY: check-ascii check-fstat check-seek-holes check-exports check-asan check-ubsan
 .PHONY: check-lsan check-msan check-security
 .PHONY: check-scale check-fuzz check-fuzz-extended check-cli-rss check-extended
 .PHONY: check-integration baseline-record
@@ -701,8 +709,13 @@ check-install: all
 	+$(SHELL) $(top_srcdir)/build-aux/check-install.sh "$(abs_top_builddir)" \
 	    "$(MAKE)" "$(CC)" "$(CXX)" "$(CPPFLAGS)" "$(CFLAGS)" "$(CXXFLAGS)" \
 	    "$(LDFLAGS)" "$(PKG_CONFIG)" "$(RUBY)"
-.PHONY: check-installed-consumers
+.PHONY: check-installed-consumers check-installed-exports
 CLEANFILES = provider-static provider-shared header-installed-cxx
+# The installed shared library exports exactly the installed header's
+# functions; check-install runs this with the install's own compiler flags.
+check-installed-exports:
+	$(SHELL) $(srcdir)/build-aux/check-exports.sh "$(libdir)/libfsimg.la" \
+	    "$(includedir)/fsimg.h" $(CC) $(CPPFLAGS) -E
 # A static consumer links the installed archive with the private libraries
 # the installed metadata names, so the check follows libfsimg.pc rather
 # than a list of its own. pkg-config quotes each flag for the shell, so the
@@ -820,6 +833,31 @@ check-spec-extended: fsimg test/spec.sh
 	./test/spec.sh nightly; result=$$?; test $$result = 0 -o $$result = 77
 check-spec-deep: fsimg test/spec.sh
 	./test/spec.sh deep; result=$$?; test $$result = 0 -o $$result = 77
+# The shared library exports exactly the functions include/fsimg.h declares.
+# The tree passes, and two seeded headers fail: one declaring
+# fsimg_seed_not_built, which the library lacks, and one without
+# fsimg_options_init, which the library exports. A static-only build has no
+# shared library (status 77) and nothing to seed.
+CHECK_EXPORTS = $(SHELL) $(top_srcdir)/build-aux/check-exports.sh libfsimg.la
+check-exports: libfsimg.la
+	@set -e; status=0; $(CHECK_EXPORTS) $(top_srcdir)/include/fsimg.h \
+	    $(CC) $(CPPFLAGS) -E || status=$$?; \
+	if test "$$status" = 77; then exit 0; fi; \
+	test "$$status" = 0; \
+	trap 'rm -rf exports-seed' 0; trap 'exit 1' HUP INT TERM; \
+	rm -rf exports-seed; mkdir exports-seed; \
+	awk '/^fsimg_status_t fsimg_image_compose\(/ { print "void fsimg_seed_not_built(void);" } \
+	    { print }' $(top_srcdir)/include/fsimg.h > exports-seed/fsimg_seed_not_built.h; \
+	sed '/^void fsimg_options_init(/d' $(top_srcdir)/include/fsimg.h \
+	    > exports-seed/fsimg_options_init.h; \
+	for seed in fsimg_seed_not_built fsimg_options_init; do \
+	    if $(CHECK_EXPORTS) "exports-seed/$$seed.h" \
+	        $(CC) $(CPPFLAGS) -E 2>exports-seed/stderr; then \
+	        echo "check-exports missed seed $$seed" >&2; exit 1; \
+	    fi; \
+	    grep -qFx "    $$seed" exports-seed/stderr || { \
+	        echo "check-exports did not name seed $$seed" >&2; exit 1; }; \
+	done
 check-ascii:
 	$(SHELL) $(top_srcdir)/build-aux/check-ascii.sh $(top_srcdir)
 # The tree passes, and a seeded SEEK_DATA outside compat/host.c fails.
@@ -856,7 +894,7 @@ check-msan:
 	    $(SANITIZE_ENV) $(SHELL) $(top_srcdir)/build-aux/sanitize.sh msan
 clean-local:
 	-rm -rf sanitizer-asan sanitizer-ubsan sanitizer-lsan sanitizer-msan \
-	    sanitizer-fuzz test/spec-results test/spec-cache seek-holes-seed
+	    sanitizer-fuzz test/spec-results test/spec-cache seek-holes-seed exports-seed
 # Fuzz corpora persist across clean so later runs reuse their mutations.
 distclean-local:
 	-rm -rf fuzz-corpus exfat-fuzz-corpus qnx6-fuzz-corpus erofs-fuzz-corpus qnx4-fuzz-corpus \

@@ -961,6 +961,15 @@ unsupported required capabilities fail explicitly. Private driver interfaces
 are not a plugin ABI. There is no dynamic driver loading in the product
 contract. A format feature is advertised only after its acceptance tests pass.
 
+The shared library's binary interface is exactly the functions `fsimg.h`
+declares. The library compiles with hidden symbol visibility and, under
+`FSIMG_BUILDING`, the header gives its own declarations default visibility,
+so no internal function is exported, whatever its name; `check-exports` holds the export list to the
+header. The command and tests that call internal functions link the
+`libfsimg-core.la` convenience library instead of the shared library.
+libfsimg(3) COMPATIBILITY states what 0.x releases promise and how the
+libtool version records each release.
+
 ### Generated rules and verification
 
 [Relic generation](design-relic-generation.md) evaluates project-owned metadata

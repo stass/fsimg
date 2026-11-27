@@ -13,6 +13,16 @@
 extern "C" {
 #endif
 
+/* The library compiles with hidden symbol visibility and FSIMG_BUILDING,
+ * so the functions this header declares are exactly the functions the shared
+ * library exports. A public declaration belongs between this push and its
+ * pop, and the file defining it includes this header. Consumers keep their
+ * own visibility settings.
+ */
+#if defined(FSIMG_BUILDING) && defined(__GNUC__)
+#pragma GCC visibility push(default)
+#endif
+
 #define FSIMG_OPTIONS_VERSION 1u
 #define FSIMG_IO_READ 0x01u
 #define FSIMG_IO_WRITE 0x02u
@@ -1566,6 +1576,10 @@ fsimg_status_t fsimg_image_unwrap(fsimg_image_t *, const fsimg_selector_t *,
 fsimg_status_t fsimg_image_compose(fsimg_ctx_t *, const char *,
     const fsimg_part_t *, size_t, const fsimg_write_options_t *,
     const fsimg_sink_t *, fsimg_error_t *);
+
+#if defined(FSIMG_BUILDING) && defined(__GNUC__)
+#pragma GCC visibility pop
+#endif
 
 #ifdef __cplusplus
 }

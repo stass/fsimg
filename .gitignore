@@ -12,6 +12,7 @@
 !/build-aux/device-check.sh
 !/build-aux/build-msan-zlib.sh
 !/build-aux/check-seek-holes.sh
+!/build-aux/check-exports.sh
 !/build-aux/sanitize.sh
 !/build-aux/fuzz.sh
 !/build-aux/build-fatcat.sh

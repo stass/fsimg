@@ -23,9 +23,11 @@ Blockers:
 * [ ] [High] An exFAT fuzz target (`fuzz/`): every other on-disk format has
   one and exFAT has none; the rest of the forced-identity fuzzing item
   stays post-0.1.
-* [ ] [High] **Shared-library export list**, with an ABI policy for 0.x:
-  what `-version-info` changes mean, the conventions for public structs, and
-  an ABI dump of the release to compare later ones against.
+* [ ] [High] An ABI dump of the 0.1.0 shared library, recorded when the
+  release is cut, to compare later releases against: libabigail's `abidw`
+  (Homebrew `libabigail`; it reads ELF only, so on Linux or FreeBSD), and
+  `abidiff` against it before each later release decides its
+  `-version-info` (libfsimg(3) COMPATIBILITY).
 * [ ] [High] **No check runs confinement on glibc 2.33 to 2.38**: one
   `ci-check.sh` run each on Ubuntu 22.04 and Debian 12 before the release.
 * [ ] [High] The landing gates of **EROFS reader, verifier and writer**
@@ -989,14 +991,14 @@ Worth doing first if cheap (not blocking):
   `make -j32 check` on macOS with another errno; a rerun passed. Find which errno
   a child that already exited or exec'd gives there.
 
-* [Low] **Shared-library export list** (`Makefile.am`, `lib/`): libfsimg
-  exports every external symbol, internal ones included, so a consumer that
-  declares an internal function such as `fsimg_writer_new_variant()` itself
-  can call it outside the public contract; the compat host layer, such as
-  `fsimg_host_private_mkdir()` and the directory-removing
-  `fsimg_host_remove_directory()`, is exported too. Export only the public header's symbols
-  (a libtool `-export-symbols-regex` or a symbol file, with test programs
-  linking the convenience library for internals).
+* [Low] **Static archive symbols share the consumer's namespace**
+  (`lib/`): the shared library exports only the public API, but `libfsimg.a`
+  still carries about 540 global internal symbols without the `fsimg_`
+  prefix (`apfs_*`, `hfsplus_*`, `erofs_*`, `exfat_*`, `qnx4_*`, `qnx6_*`,
+  `ifs_*`), so a static consumer that also links a library using one of
+  those prefixes, such as libexfat, gets duplicate symbols. Prefix internal
+  names, or partially link the archive and localize hidden symbols
+  (`ld -r`, then `objcopy --localize-hidden` on ELF).
 
 ## Planned features
 

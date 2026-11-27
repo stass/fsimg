@@ -64,6 +64,10 @@ run_clean "$qualification_source/configure" --prefix="$qualification_prefix" \
     --enable-shared --enable-static > "$qualification_root/configure.log" 2>&1
 run_clean "$qualification_make" -j2 > "$qualification_root/build.log" 2>&1
 run_clean "$qualification_make" install > "$qualification_root/install.log" 2>&1
+# The installed shared library exports exactly the functions the installed
+# header declares; a static-only install fails the check.
+run_clean "$qualification_make" check-installed-exports \
+    > "$qualification_root/exports.log" 2>&1
 
 # Metadata is parsed with argument boundaries and checked against this prefix;
 # an inherited PKG_CONFIG_PATH cannot substitute another package's records.

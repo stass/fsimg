@@ -1099,7 +1099,14 @@ passes this check and `make distcheck`; source checkouts still require
 
 `include/fsimg.h` documents implemented entry points and ownership. An options
 or callback table must be initialized and have exactly the supported size and
-version. The ABI is experimental. Library statistics include allocation headers
+version. The library's binary interface follows the 0.x policy in
+libfsimg(3) COMPATIBILITY: the shared library exports exactly the functions
+the header declares, which `check-exports` (part of `check`) verifies on the
+built library and `check-install` on the installed one, and a minor release
+may change it incompatibly. The command and the test programs that call
+internal functions link the `libfsimg-core.la` convenience library; the
+examples and the installed-consumer checks link only the public library.
+Library statistics include allocation headers
 and the context itself, and exclude caller buffers, allocator bookkeeping,
 thread stacks, mappings, and kernel caches. Cumulative I/O statistics saturate
 at `UINT64_MAX`. Memory and descriptor quotas aggregate across live handles;

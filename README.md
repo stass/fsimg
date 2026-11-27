@@ -330,7 +330,9 @@ developers and CI configure with `--enable-werror`, which makes them errors.
 Installation includes the command, shared and static `libfsimg`, the public C
 header, pkg-config metadata, manuals, and checked
 [C examples](docs/examples.md). The runtime uses libc, host OS APIs, system
-zlib and, when the build found it, the system liblzma.
+zlib and, when the build found them, the system liblzma and libzstd. The
+shared library exports only the functions `fsimg.h` declares; `man libfsimg`
+(COMPATIBILITY) states what 0.x releases promise about its binary interface.
 
 ## Further reading
 
