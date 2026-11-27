@@ -91,8 +91,13 @@ fi
 export ASAN_OPTIONS UBSAN_OPTIONS
 run_fuzzer "$work_dir/fuzz-fat" fuzz-corpus 3145728 10
 
-# The same bounded dispatch/content harness reaches exFAT from both an
-# independently encoded fragmented fixture and a compact writer fixture.
+# exFAT checksums its boot region, up-case table and file entry sets, so its
+# harness also runs each input resealed. The seeds are an independently
+# encoded fragmented fixture and a compact writer fixture.
+compile_fuzzer -std=c11 -O1 -g -fno-omit-frame-pointer \
+    -fsanitize=fuzzer,address,undefined -fsanitize-address-use-after-scope \
+    -I"$source_dir/include" -I"$source_dir/compat" \
+    "$source_dir/fuzz/exfat.c" "$fuzz_library" $codec_libs -o "$work_dir/fuzz-exfat"
 exfat_corpus=exfat-fuzz-corpus
 mkdir -p "$exfat_corpus"
 if test ! -f "$exfat_corpus/fragmented.seed"; then
@@ -101,7 +106,7 @@ fi
 if test ! -f "$exfat_corpus/compact.seed"; then
     ./test-exfat --emit "$exfat_corpus/compact.seed"
 fi
-run_fuzzer "$work_dir/fuzz-fat" "$exfat_corpus" 3145728 10
+run_fuzzer "$work_dir/fuzz-exfat" "$exfat_corpus" 1048576 10
 
 # QNX6 locates its second header from the slice length, so its harness
 # reads exactly the input and forces the decoder. It reseals header CRCs

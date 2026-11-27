@@ -19,9 +19,6 @@ Blockers:
 * [ ] [High] **QNX6 verification decodes short scratch records before
   checking length**, and **QNX6 and QNX4 plan rows are trusted when read
   back** (audit which row fields reach a size, offset or copy length).
-* [ ] [High] An exFAT fuzz target (`fuzz/`): every other on-disk format has
-  one and exFAT has none; the rest of the forced-identity fuzzing item
-  stays post-0.1.
 * [ ] [High] An ABI dump of the 0.1.0 shared library, recorded when the
   release is cut, to compare later releases against: libabigail's `abidw`
   (Homebrew `libabigail`; it reads ELF only, so on Linux or FreeBSD), and
@@ -1040,7 +1037,7 @@ Worth doing first if cheap (not blocking):
   hbcifs, dmg or gzip. The fuzzers open with default options; add
   iterations forcing each filesystem (`fat12`/`fat16`/`fat32`, `qnx4`,
   `qnx6`, `iso9660`, `ifs`) with `FSIMG_READ_ASSUME_IDENTITY` and each of
-  those layers with `FSIMG_IMAGE_ASSUME_IDENTITY`. exFAT has no fuzzer.
+  those layers with `FSIMG_IMAGE_ASSUME_IDENTITY`.
 
 * [Low] **Native evidence for 1024-byte link targets on QNX4 and QNX6**
   (`tools/qnx/`, `docs/qnx4-research.md`, `docs/qnx6-research.md`): the

@@ -606,7 +606,7 @@ EXTRA_DIST = LICENSE README.md NEWS SECURITY.md AGENTS.md CLAUDE.md TODO.md \
 	test/fat-integration.sh.in test/exfat-integration.sh.in test/qnx6-integration.sh.in \
 	test/qnx4-integration.sh.in test/layers-integration.sh.in \
 	test/containers-integration.sh.in test/compression-integration.sh.in \
-	test/codec-integration.sh.in fuzz/fat.c fuzz/qnx6.c fuzz/erofs.c fuzz/qnx4.c fuzz/hfsplus.c \
+	test/codec-integration.sh.in fuzz/fat.c fuzz/exfat.c fuzz/qnx6.c fuzz/erofs.c fuzz/qnx4.c fuzz/hfsplus.c \
 	fuzz/apfs.c \
 	fuzz/protocol.c fuzz/image.c fuzz/container.c fuzz/plist.c fuzz/compression.c \
 	fuzz/mtree.c fuzz/codec.c fuzz/bzip2.c fuzz/lzfse.c fuzz/ifs.c fuzz/iso9660.c \

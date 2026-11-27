@@ -543,20 +543,37 @@ FAT variants using the independent fixture builder. When Ruby 3.2 and the
 harness's gems are installed, `test/spec.sh --export-seeds` adds the
 specification harness's seeds, one per targeted or promoted FAT case that does
 not force a format with `-t`, rewritten on every run; seeds of cases that no
-longer exist are removed. A separate exFAT corpus combines an independent
-raw-table fixture with a writer-generated compressed-table image. It runs 1000
-mutations per format corpus with a 3 MiB input ceiling and a ten-second
-per-input timeout. Each reader has a 16 MiB budget, 1000-entry, eight-level and
-250,000-work limits, and no scratch authority. Each input is read both as an
-exact-length byte array and as a prefix of zero-filled logical storage. The
-latter reaches FAT32's minimum geometry without a large resident seed; it does
-not allocate or transfer the logical volume. The target fuzzes probe,
+longer exist are removed. It runs 1000 mutations with a 3 MiB input ceiling
+and a ten-second per-input timeout. Each reader has a 16 MiB budget,
+1000-entry, eight-level and 250,000-work limits, and no scratch authority.
+Each input is read both as an exact-length byte array and as a prefix of
+zero-filled logical storage. The latter reaches FAT32's minimum geometry
+without a large resident seed; it does not allocate or transfer the logical
+volume. The target fuzzes probe,
 directory/name parsing, chain traversal, content/range reads, index
 construction, and full verification; it also checks cleanup accounting.
 `fuzz/qnx6.c` forces the QNX6 decoder and reads each input as the exact slice,
 since QNX6 finds its second header from the slice length; its seed is a 64 KiB B
 = 512 volume from the independent generator holding every entry kind, inline and
 long names and a depth-1 tree, with a 1 MiB input ceiling and the same budgets.
+
+`fuzz/exfat.c` forces the exFAT reader, after the probe and with an assumed
+identity. Each open reads the volume information, lists the tree, reads each
+file's content within a 4 MiB budget per open and runs full verification with
+payload, under the FAT target's resource limits and cleanup accounting.
+Mutations of the FAT, the allocation bitmap and the root's bitmap and up-case
+entries reach the reader as they are; three checksums gate the rest. Each input
+that needs it runs again with the boot region checksum, the up-case table
+checksum and the checksum of each file entry set stored contiguously recomputed
+by the harness's own code and the main boot region copied over the backup, so
+mutations reach the boot geometry, the up-case table decoder and the file,
+stream extension and name entries. The repaired input is read as an
+exact-length byte array and as a prefix of zero-filled logical storage, where a
+mutated geometry can declare a FAT and bitmap far larger than the input. Its
+corpus combines an independent raw-table fixture (`test-exfat --seed FILE`)
+with a writer-generated compressed-table image (`test-exfat --emit FILE`); it
+runs 1000 mutations with a 1 MiB input ceiling and a ten-second per-input
+timeout.
 
 `fuzz/hfsplus.c` exercises automatic probing and forced HFS Plus and HFSX
 opens, directory traversal, component lookup, bounded file content and the
@@ -1016,7 +1033,7 @@ I/O calls on APFS. These are fixture measurements rather than general bounds.
 The instrumented fuzz smoke run uses Homebrew LLVM 23.1.2 on macOS. FAT
 completes 1000 mutations from its FAT12/16/32 seeds and the 80 specification
 harness seeds (`cov: 2406`, `ft: 6844`), exFAT completes 1000 mutations
-(`cov: 2291`, `ft: 6359`), QNX6 completes 1000 mutations (`cov: 2524`,
+(`cov: 3059`, `ft: 9691`), QNX6 completes 1000 mutations (`cov: 2524`,
 `ft: 7590`), and protocol completes 1000 mutations (`cov: 409`, `ft: 770`).
 None reports an unintended sanitizer or accounting finding. These counters
 describe finite runs and vary with the generated mutation sequence.
