@@ -751,6 +751,10 @@ the supervised worker/relay path. Manuals, public-API examples, pkg-config
 metadata and private-prefix installation checks accompany the command and
 static/shared library.
 
+Compiler warnings stop the build only under `configure --enable-werror`, which
+developers and CI use and `make distcheck` always enables, so a release archive
+builds with compilers whose warnings differ from those CI checked.
+
 Extended qualification covers ten-million-file exFAT planning, wide directories,
 a million-fragment payload round trip, fixed-content volumes differing by 1000
 times, sustained instrumented fuzzing, and combined CLI memory on macOS, Linux

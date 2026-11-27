@@ -77,8 +77,9 @@ mkdir "$work_dir" "$work_dir/build"
 "$make" distdir distdir="$work_dir/src"
 find "$work_dir/src" -type f -exec chmod a-w {} +
 
-# Replay this build's configure arguments (oracle paths such as FATCAT and
-# feature options); config.status --config prints them quoted for the shell.
+# Replay this build's configure arguments (oracle paths such as FATCAT,
+# feature options and --enable-werror); config.status --config prints them
+# quoted for the shell.
 # Arguments given after them take precedence, so the copy is the source and
 # no cache file is shared whatever the outer build was configured with.
 eval "set -- $(./config.status --config)"

@@ -123,7 +123,7 @@ From a checkout:
 autoreconf -fi
 mkdir build
 cd build
-../configure
+../configure --enable-werror
 make
 make check
 make check-quick
@@ -178,8 +178,23 @@ filesystem that reports holes (APFS and tmpfs do). `build-aux/linux-check.sh`
 mounts a tmpfs at `/tmp` in its container, so that check's scratch stays in
 memory.
 
-The tree builds warning-free under `-Werror` with Clang and with GCC. CI builds
-and checks with Clang on Linux and macOS, and with GCC 13 and GCC 16 on Linux.
+The tree builds with `-Wall -Wextra -Wpedantic` and is kept warning-free with
+Clang and with GCC. `configure --enable-werror` adds `-Werror`, so a warning
+stops the build; developers and every CI job configure with it. It is off by
+default, so a release archive still builds with a compiler whose warnings
+differ from those CI checked.
+
+Three rules carry the switch into nested builds. `make distcheck` always
+configures its build with `--enable-werror`, using the compiler configure finds
+by default rather than the outer build's, so the release archive is proven
+warning-free. The sanitizer builds, including the instrumented library the
+fuzz harnesses link, inherit the outer build's choice with the rest of its
+configure arguments; the harnesses themselves compile without warning flags. `ci-check.sh` refuses a build
+directory configured without the switch, so every run of it, sanitizers
+included, treats warnings as errors.
+
+CI builds and checks with Clang on Linux and macOS, and with GCC 13 and GCC 16
+on Linux.
 The macOS, Linux and FreeBSD jobs run `sh ../build-aux/ci-check.sh` in the
 build directory after `make`. Run the same script before a change lands: it
 holds the one list of checks, from `make check` through the sanitizers,
@@ -2891,8 +2906,8 @@ sanitizer and distribution suites include both integrations. FreeBSD uses
 specification gems installed and the fatcat oracle built as described above.
 Linux runs `build-aux/linux-check.sh -r REV 'sh ../build-aux/ci-check.sh'`
 from the source root. A separate Linux build runs `../configure CC=gcc
-CXX=g++` and `make -j8 check`, including the CLI and tests under GCC's
-C11 `-O2 -Wpedantic -Werror` diagnostics.
+CXX=g++ --enable-werror` and `make -j8 check`, including the CLI and tests
+under GCC's C11 `-O2 -Wpedantic -Werror` diagnostics.
 
 | Platform | Reader qualification |
 | --- | --- |

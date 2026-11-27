@@ -81,7 +81,7 @@ jobs:
           cd build
           # The optional compression libraries are required here, so a
           # build that silently lost one fails; the GCC 13 job builds without.
-          ../configure CC=clang CXX=clang++ --with-xz=yes --with-zstd=yes
+          ../configure CC=clang CXX=clang++ --enable-werror --with-xz=yes --with-zstd=yes
           make -j2
           sh ../build-aux/ci-check.sh
       - uses: actions/upload-artifact@v4
@@ -142,7 +142,7 @@ jobs:
           autoreconf -fi
           mkdir build
           cd build
-          ../configure CC=gcc CXX=g++ RUBY="$FSIMG_CI_RUBY" $FSIMG_CI_CODECS
+          ../configure CC=gcc CXX=g++ RUBY="$FSIMG_CI_RUBY" --enable-werror $FSIMG_CI_CODECS
           make -j2
           make check
           grep -q "^:test-result: PASS" test/cli.sh.trs'
@@ -187,7 +187,7 @@ jobs:
               autoreconf -fi
               mkdir build
               cd build
-              ../configure CC=clang CXX=clang++ RUBY="$ruby" --with-xz=yes --with-zstd=yes
+              ../configure CC=clang CXX=clang++ RUBY="$ruby" --enable-werror --with-xz=yes --with-zstd=yes
               gmake -j2
               # The VM leaves no artifact, so a failure prints its own
               # evidence: the failing tests and the disk they ran on.

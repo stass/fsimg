@@ -26,9 +26,6 @@ Blockers:
 * [ ] [High] **Shared-library export list**, with an ABI policy for 0.x:
   what `-version-info` changes mean, the conventions for public structs, and
   an ABI dump of the release to compare later ones against.
-* [ ] [High] Build portability: **GCC 11 fails the -Werror build**, and
-  `-Werror` moves out of `AM_CFLAGS` into an opt-in configure switch that CI
-  enables, so a release tarball builds on compilers newer than the release.
 * [ ] [High] **No check runs confinement on glibc 2.33 to 2.38**: one
   `ci-check.sh` run each on Ubuntu 22.04 and Debian 12 before the release.
 * [ ] [High] The landing gates of **EROFS reader, verifier and writer**
@@ -928,13 +925,6 @@ Worth doing first if cheap (not blocking):
   confinement out, failed test-sandbox, test-worker and cli.sh before
   `fsimg_host_fstat` and passes after. Add that environment as a Linux
   check, which would also let `check-fstat` go.
-
-* [Low] **GCC 11 fails the -Werror build** (`lib/source/source.c`
-  `open_host_source`, `configure.ac`): Ubuntu 22.04's gcc 11 reports
-  `root` and `path` as maybe-uninitialized after `read_host_record`, a false
-  positive, and the build stops there, so later files are unchecked. CI and
-  the platform checks build with clang. Build with gcc 11 and either
-  initialize what it flags or keep -Wmaybe-uninitialized out of -Werror.
 
 * [Low] **Project-owned build-aux helpers need three per-file lists**
   (`.gitignore`, `Makefile.am` `EXTRA_DIST`, `build-aux/check-ascii.sh`):

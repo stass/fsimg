@@ -10,6 +10,18 @@ AC_USE_SYSTEM_EXTENSIONS
 AC_SYS_LARGEFILE
 AC_PROG_CC
 AC_PROG_CXX
+# Warnings stop the build only on request. Developers and CI configure with
+# --enable-werror; an ordinary build does not, so a release archive still
+# builds with a compiler whose warnings differ from those CI checked.
+AC_ARG_ENABLE([werror],
+    [AS_HELP_STRING([--enable-werror],
+        [treat compiler warnings as errors (developers and CI)])],
+    [AS_CASE([$enableval],
+        [yes], [WERROR_CFLAGS=-Werror],
+        [no], [WERROR_CFLAGS=],
+        [AC_MSG_ERROR([--enable-werror takes yes or no, not $enableval])])],
+    [WERROR_CFLAGS=])
+AC_SUBST([WERROR_CFLAGS])
 AM_PROG_AR
 LT_INIT
 AC_CHECK_SIZEOF([off_t], [], [[#include <sys/types.h>]])

@@ -872,7 +872,7 @@ ifsboot_open(const fsimg_container_input_t *input, fsimg_container_t *out,
     fsimg_error_t *error)
 {
 	boot_header_t header;
-	chunk_stats_t stats;
+	chunk_stats_t stats = { 0 };
 	fsimg_status_t status;
 
 	bzero(out, sizeof(*out));

@@ -17,11 +17,14 @@ AM_CPPFLAGS = -I$(top_srcdir)/include -I$(top_srcdir)/lib/core \
 	$(ZLIB_CFLAGS) $(ZSTD_CFLAGS) $(LZMA_CFLAGS) \
 	-I$(top_srcdir)/lib/formats/ifs \
 	-I$(top_srcdir)/lib/codec
-AM_CFLAGS = -std=c11 -Wall -Wextra -Wpedantic -Werror
-AM_CXXFLAGS = -std=c++11 -Wall -Wextra -Wpedantic -Werror
+# WERROR_CFLAGS is -Werror under configure --enable-werror, else empty.
+AM_CFLAGS = -std=c11 -Wall -Wextra -Wpedantic $(WERROR_CFLAGS)
+AM_CXXFLAGS = -std=c++11 -Wall -Wextra -Wpedantic $(WERROR_CFLAGS)
 # The distcheck build keeps the configured Ruby, which a host may install
-# only under a versioned name, such as ruby33 on FreeBSD.
-AM_DISTCHECK_CONFIGURE_FLAGS = RUBY="$(RUBY)"
+# only under a versioned name, such as ruby33 on FreeBSD. It always treats
+# warnings as errors, with the compiler configure finds by default, so a
+# release archive is proven warning-free.
+AM_DISTCHECK_CONFIGURE_FLAGS = RUBY="$(RUBY)" --enable-werror
 # The sanitizer and fuzz scripts run `make distdir` and `make check` as
 # sub-makes. MAKE names this make program (gmake rather than BSD make, say),
 # and their rules start with + to pass the jobserver. A + line runs even

@@ -594,7 +594,7 @@ check_collisions(hfsplus_plan_t *plan, fsimg_error_t *error)
 {
 	fsimg_writer_t *writer = plan->common.writer;
 	unsigned char raw[2][HFSPLUS_WRITE_RECORD_MAX];
-	hfsplus_write_record_t previous, record;
+	hfsplus_write_record_t previous = { 0 }, record;
 	const fsimg_catalog_entry_t *catalog;
 	uint64_t cursor = 0;
 	size_t current = 0;

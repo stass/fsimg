@@ -324,7 +324,8 @@ From a release archive, start with `./configure`; generated build support is
 included. Ruby 3.2 or later, Minitest and pkg-config are needed for the CLI
 integration and installation checks. See [build and validation](docs/build.md)
 for platform setup and test commands, and for keeping the build directory and
-test scratch on a RAM disk.
+test scratch on a RAM disk. Compiler warnings do not stop an ordinary build;
+developers and CI configure with `--enable-werror`, which makes them errors.
 
 Installation includes the command, shared and static `libfsimg`, the public C
 header, pkg-config metadata, manuals, and checked

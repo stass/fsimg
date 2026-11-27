@@ -58,7 +58,7 @@ tar -xf -
 autoreconf -fi >/dev/null
 mkdir build
 cd build
-if ! ../configure CC=clang CXX=clang++ >/dev/null; then
+if ! ../configure CC=clang CXX=clang++ --enable-werror >/dev/null; then
 	tail -40 config.log || :
 	exit 1
 fi

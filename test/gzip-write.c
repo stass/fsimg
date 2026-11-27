@@ -496,7 +496,7 @@ test_mtime(void)
 	};
 	fsimg_layer_options_t layers;
 	fsimg_write_options_t options;
-	memory_t volume, image, first;
+	memory_t volume, image, first = { 0 };
 	time_t before, after;
 	fixture_t f;
 
