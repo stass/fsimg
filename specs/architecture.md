@@ -177,7 +177,11 @@ Defaults are product policy, not a measurement claim:
 Limits are configurable and failures identify the exhausted resource. Lower
 host limits can cause earlier failure; an advertised path/depth maximum is not
 a promise to exceed another budget. Zero in an initialized options structure
-means the documented default, not unlimited. No input field raises a budget.
+means the documented default. Every default is a finite budget except work,
+which has none: an untrusted input that is expensive to process must be
+bounded by the caller's max_work or deadline, and a driver whose cost could
+grow faster than its input is a bug to fix at its cause. No input field
+raises a budget.
 Counters use checked arithmetic and never wrap.
 
 An operation spans a writer's complete lifetime or a reader's complete session,

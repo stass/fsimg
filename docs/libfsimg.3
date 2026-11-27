@@ -97,6 +97,8 @@ sandboxes its embedding application.
 Initialize option and callback structures with their matching init function.
 Their size and version must match the header.
 Zero resource values choose documented defaults.
+Every default is finite except max_work, which has none: an application that
+processes untrusted images and needs a bound on processing time sets it.
 All dynamic library allocations and owned descriptors share one resource
 context.
 Payload copying, metadata, allocation indexes and sorting obey separate memory,
