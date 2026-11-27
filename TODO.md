@@ -43,6 +43,11 @@ Release tasks:
 
 Worth doing first if cheap (not blocking):
 
+* `check-install` asserts that `LICENSE` and `third-party/*-LICENSE.txt`
+  reach the installed documentation directory, and the nine imported source
+  files (`lib/codec/lzfse/*`, `lib/core/sha256.[ch]`) gain SPDX lines
+  (`BSD-3-Clause`, `BSD-2-Clause`) above their kept notices, so license
+  scanners classify them.
 * configure reports the sandbox backend the build will have (a Linux build
   with older kernel headers silently has none and only warns at run time),
   and a configure option can require one, which CI and packagers set.
