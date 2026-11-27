@@ -39,7 +39,8 @@ fsimg cf data.img -F exfat -C files .      # Create an image from ./files/
 - **Security and sandboxing.** Process untrusted images in an OS sandbox
   where supported, with explicit warnings when confinement is unavailable.
   Use `-S required` to refuse unconfined operation, and set memory, scratch,
-  output, and work limits.
+  output, and work limits. Report vulnerabilities as [SECURITY.md](SECURITY.md)
+  describes.
 - **Extract into a fresh tree.** Extraction never merges with existing files
   or overwrites them.
 - **Use it from scripts or C.** Send a file's bytes to stdout, consume streaming

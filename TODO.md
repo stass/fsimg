@@ -49,7 +49,6 @@ Release tasks:
   `-S required` then refuses.
 * [ ] [Medium] NEWS: summarize the whole first release and list known
   issues (UFS publication handoff, holes extracted as zeros, limits).
-* [ ] [Medium] A `SECURITY.md` saying how to report a vulnerability.
 * [ ] [Medium] Release candidate gates, once on the tagged tree: `distcheck`
   from the tarball on macOS, Ubuntu 22.04 and 24.04, Debian 12 and 13, and
   FreeBSD 14 and 15, with and without zstd and xz; the full sanitizer and
