@@ -88,19 +88,16 @@ claim_check(const fsimg_owner_runs_t *runs, uint64_t first, uint64_t count,
 	return (FSIMG_OK);
 }
 
-/* Order by first unit. The comparator cannot report an error, so it tests
- * both lengths before loading a field: malformed records order by length
- * alone, deterministically, and the cursor rejects them later. Equal starts
- * compare equal; the stable sort keeps them, never merging duplicates.
+/* Order by first unit; the stream's fixed shape means every record holds it.
+ * Equal starts compare equal; the stable sort keeps them, never merging
+ * duplicates.
  */
 static int
-run_compare(const void *a, size_t alen, const void *b, size_t blen,
-    void *argument FSIMG_UNUSED)
+run_compare(const void *a, size_t alen FSIMG_UNUSED, const void *b,
+    size_t blen FSIMG_UNUSED, void *argument FSIMG_UNUSED)
 {
 	uint64_t first, second;
 
-	if (alen != RUN_RECORD_BYTES || blen != RUN_RECORD_BYTES)
-		return ((alen > blen) - (alen < blen));
 	first = fsimg_load_le64(a);
 	second = fsimg_load_le64(b);
 	return ((first > second) - (first < second));
@@ -140,8 +137,8 @@ fsimg_owner_runs_new(fsimg_session_t *session, const char *unit,
 	runs->first_unit = first_unit;
 	runs->end_unit = end_unit;
 	runs->state = OWNER_RUNS_COLLECTING;
-	status = fsimg_stream_new(session, RUN_RECORD_BYTES, &runs->stream,
-	    error);
+	status = fsimg_stream_new(session, RUN_RECORD_BYTES, RUN_RECORD_BYTES,
+	    &runs->stream, error);
 	if (status != FSIMG_OK) {
 		fsimg_dealloc(runs);
 		return (status);
@@ -249,8 +246,8 @@ fsimg_owner_runs_next(fsimg_owner_runs_t *runs, fsimg_owner_run_t *out,
 		    "ownership runs are not ready for reading"));
 
 	stream_offset = runs->stream_offset;
-	status = fsimg_stream_next_fixed(runs->stream, &stream_offset, record,
-	    sizeof(record), error);
+	status = fsimg_stream_next(runs->stream, &stream_offset, record,
+	    sizeof(record), NULL, error);
 	if (status == FSIMG_DONE) {
 		runs->state = OWNER_RUNS_EXHAUSTED;
 		return (FSIMG_DONE);

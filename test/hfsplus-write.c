@@ -20,6 +20,7 @@
 
 #include "format.h"
 #include "fsimg-endian.h"
+#include "meta-frame.h"
 #include "test.h"
 #include "write-hfsplus.h"
 #include "hfsplus-write-check.h"
@@ -773,7 +774,7 @@ emit_checked(fsimg_session_t *session, hfsplus_tree_shape_t *shape,
 	};
 
 	for (unsigned i = 0; i < shape->depth; i++)
-		REQUIRE(fsimg_stream_new(session, HFSPLUS_WRITE_RECORD_MAX,
+		REQUIRE(fsimg_stream_new(session, 0, HFSPLUS_WRITE_RECORD_MAX,
 		    &check.first_keys[i], NULL) == FSIMG_OK);
 	REQUIRE(hfsplus_tree_emit(&emit, NULL) == FSIMG_OK);
 	EXPECT(check.nodes_seen == shape->used_nodes);
@@ -818,7 +819,8 @@ pack_case(uint32_t files, unsigned final_units, uint32_t expected_leaves,
 
 	context_open(&f);
 	fsimg_session_init(&session, f.ctx, "hfsplus", 0);
-	REQUIRE(fsimg_stream_new(&session, sizeof(raw), &records, NULL) == FSIMG_OK);
+	REQUIRE(fsimg_stream_new(&session, HFSPLUS_WRITE_RECORD_FIXED, sizeof(raw),
+	    &records, NULL) == FSIMG_OK);
 	for (uint32_t i = 0; i < files + (final_units != 0); i++) {
 		r.parent = i + 2;
 		r.id = i;
@@ -2171,19 +2173,24 @@ replace_packed_level(void *argument)
 	return (false);
 }
 
+/* A level record of the level stream's shape whose units disagree with its
+ * length is refused by the level decoder; one too short for the fixed
+ * fields is refused by the stream's shape first.
+ */
 static void
 test_pack_and_emit_reject_malformed_level_records(void)
 {
 	typedef struct malformed_level_case {
 		unsigned units;
 		size_t length;
+		fsimg_status_t expected;
 	} malformed_level_case_t;
 	static const malformed_level_case_t cases[] = {
-		{ .units = 0x0fff, .length = 8 },
-		{ .units = 256, .length = 516 },
-		{ .units = 2, .length = 8 },
-		{ .units = 1, .length = 10 },
-		{ .units = 0, .length = 4 }
+		{ .units = 0x0fff, .length = 8, .expected = FSIMG_ESTATE },
+		{ .units = 256, .length = 516, .expected = FSIMG_ESTATE },
+		{ .units = 2, .length = 8, .expected = FSIMG_ESTATE },
+		{ .units = 1, .length = 10, .expected = FSIMG_ESTATE },
+		{ .units = 0, .length = 4, .expected = FSIMG_ECORRUPT }
 	};
 
 	for (unsigned i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
@@ -2204,7 +2211,8 @@ test_pack_and_emit_reject_malformed_level_records(void)
 		named("malformed level units=%u length=%zu", cases[i].units, cases[i].length);
 		context_open(&f);
 		fsimg_session_init(&session, f.ctx, "hfsplus", 0);
-		REQUIRE(fsimg_stream_new(&session, sizeof(raw), &records, NULL) == FSIMG_OK);
+		REQUIRE(fsimg_stream_new(&session, HFSPLUS_WRITE_RECORD_FIXED,
+		    sizeof(raw), &records, NULL) == FSIMG_OK);
 		for (unsigned n = 0; n < 16; n++) {
 			record.parent = n + 2;
 			length = hfsplus_write_record_encode(&record, raw);
@@ -2217,19 +2225,18 @@ test_pack_and_emit_reject_malformed_level_records(void)
 		hfsplus_tree_place(&shape, 0, 4096);
 
 		fsimg_stream_free(levels[0]);
-		REQUIRE(fsimg_stream_new(&session, HFSPLUS_WRITE_LEVEL_MAX,
-		    &levels[0], NULL) == FSIMG_OK);
+		REQUIRE(fsimg_stream_new(&session, HFSPLUS_WRITE_LEVEL_FIXED,
+		    HFSPLUS_WRITE_LEVEL_MAX, &levels[0], NULL) == FSIMG_OK);
 		bzero(raw, sizeof(raw));
 		fsimg_store_be32(raw, 2);
 		fsimg_store_be16(raw + 4, (uint16_t)cases[i].units);
-		REQUIRE(fsimg_stream_append(levels[0], raw, cases[i].length,
-		    NULL, NULL) == FSIMG_OK);
+		append_scratch_frame(levels[0], raw, cases[i].length);
 		REQUIRE(fsimg_stream_seal(levels[0], NULL) == FSIMG_OK);
 		memset(guarded, 0xa5, sizeof(guarded));
 		bcopy(guarded + 4096, guard, sizeof(guard));
 		emit.records = records;
 
-		EXPECT(hfsplus_tree_emit(&emit, NULL) == FSIMG_ESTATE);
+		EXPECT(hfsplus_tree_emit(&emit, NULL) == cases[i].expected);
 		EXPECT(bcmp(guarded + 4096, guard, sizeof(guard)) == 0);
 		EXPECT(writes.count == 2);
 		EXPECT(writes.numbers[0] == 1 && writes.numbers[1] == 2);
@@ -2245,21 +2252,21 @@ test_pack_and_emit_reject_malformed_level_records(void)
 			    .levels = levels };
 
 			bzero(levels, sizeof(levels));
-			REQUIRE(fsimg_stream_new(&session, HFSPLUS_WRITE_LEVEL_MAX,
-			    &replacement, NULL) == FSIMG_OK);
+			REQUIRE(fsimg_stream_new(&session, HFSPLUS_WRITE_LEVEL_FIXED,
+			    HFSPLUS_WRITE_LEVEL_MAX, &replacement, NULL) == FSIMG_OK);
 			/* The poll may occur during the first frame header read.
 			 * Keep that frame identical; corrupt the following one.
 			 */
 			REQUIRE(fsimg_stream_append(replacement, first_key, sizeof(first_key),
 			    NULL, NULL) == FSIMG_OK);
-			REQUIRE(fsimg_stream_append(replacement, raw, cases[i].length,
-			    NULL, NULL) == FSIMG_OK);
+			append_scratch_frame(replacement, raw, cases[i].length);
 			REQUIRE(fsimg_stream_seal(replacement, NULL) == FSIMG_OK);
 			corruption.replacement = replacement;
 			hfsplus_tree_shape_init(&shape, HFSPLUS_TREE_CATALOG, HFSPLUS_COMPARE_FOLDED);
 			f.ctx->options.cancelled = replace_packed_level;
 			f.ctx->options.cancel_argument = &corruption;
-			EXPECT(hfsplus_tree_pack(&session, records, &shape, levels, NULL) == FSIMG_ESTATE);
+			EXPECT(hfsplus_tree_pack(&session, records, &shape, levels, NULL) ==
+			    cases[i].expected);
 			EXPECT(corruption.injected);
 			f.ctx->options.cancelled = NULL;
 			f.ctx->options.cancel_argument = NULL;
@@ -2281,6 +2288,36 @@ test_leaf_decoder_rejects_256_units(void)
 	named("leaf decoder refuses 256 units with matching length");
 	fsimg_store_be16(raw + 12, 256);
 	EXPECT(!hfsplus_write_record_decode(raw, sizeof(raw), &record));
+}
+
+/* A key length past its record's end comes only from damaged scratch. The
+ * comparator cuts it at the record's end, so bytes beyond the record, which
+ * differ here, never decide the order. The buffers hold the whole damaged
+ * 64-byte key, so without the cut the comparison reads in bounds and fails
+ * on its result.
+ */
+static void
+test_record_compare_cuts_key_at_record_end(void)
+{
+	const size_t length = HFSPLUS_WRITE_RECORD_FIXED + 2;
+	unsigned char left[HFSPLUS_WRITE_RECORD_FIXED + 64] = { 0 };
+	unsigned char right[HFSPLUS_WRITE_RECORD_FIXED + 64];
+
+	named("record comparator cuts a damaged key length at the record end");
+	fsimg_store_be32(left, 2);
+	/* The key length field; the key itself follows the fixed fields. */
+	fsimg_store_be16(left + 10, 64);
+	left[HFSPLUS_WRITE_RECORD_FIXED + 1] = 'a';
+	memset(right, 0xff, sizeof(right));
+	bcopy(left, right, length);
+	EXPECT(hfsplus_write_record_compare(left, length, right, length,
+	    NULL) == 0);
+	EXPECT(hfsplus_write_record_compare(right, length, left, length,
+	    NULL) == 0);
+	/* An intact key length of the same key orders equal too. */
+	fsimg_store_be16(right + 10, 2);
+	EXPECT(hfsplus_write_record_compare(left, length, right, length,
+	    NULL) == 0);
 }
 
 static void
@@ -2476,7 +2513,8 @@ test_raw_check_rejects_missing_root_child(void)
 	named("raw checker rejects omitted final root child");
 	context_open(&f);
 	fsimg_session_init(&session, f.ctx, "hfsx", 0);
-	REQUIRE(fsimg_stream_new(&session, sizeof(raw), &records, NULL) == FSIMG_OK);
+	REQUIRE(fsimg_stream_new(&session, HFSPLUS_WRITE_RECORD_FIXED, sizeof(raw),
+	    &records, NULL) == FSIMG_OK);
 	/* Fifteen one-unit files fit in a leaf; the sixteenth requires a
 	 * second leaf and a two-record index root.
 	 */
@@ -2531,6 +2569,7 @@ main(void)
 {
 	test_pack_and_emit_reject_malformed_level_records();
 	test_leaf_decoder_rejects_256_units();
+	test_record_compare_cuts_key_at_record_end();
 	test_volume_validate_limit();
 	test_plan_accepts_uint32_max_blocks();
 	test_plan_refuses_catalog_record_count_overflow();

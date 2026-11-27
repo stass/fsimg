@@ -19,6 +19,7 @@
 #include "fsimg-endian.h"
 #include "host.h"
 #include "meta.h"
+#include "meta-frame.h"
 #include "test.h"
 
 typedef struct fixture {
@@ -33,7 +34,12 @@ static void fixture_close(fixture_t *);
 static void test_arrays(void);
 static void test_resident(void);
 static void test_streams(void);
-static void test_stream_fixed_records(void);
+static void test_stream_fixed_shape(void);
+static void test_stream_minimum_shape(void);
+static void test_stream_append_shape(void);
+static void test_stream_null_length(void);
+static int compare_fixed_shape(const void *, size_t, const void *, size_t, void *);
+static void test_sort_refuses_wrong_shape(void);
 static void test_sparse_and_quotas(void);
 static void test_failures(void);
 static void test_retained_dirty_page(void);
@@ -270,14 +276,14 @@ test_streams(void)
 	size_t length;
 
 	fixture_open(&fixture, 1, 1024 * 1024, 4);
-	CHECK(fsimg_stream_new(&fixture.session, sizeof(data), &stream, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_new(&fixture.session, 0, sizeof(data), &stream, NULL) == FSIMG_OK);
 	CHECK(fsimg_stream_append(stream, NULL, 0, &reference, NULL) == FSIMG_OK);
 	CHECK(reference == 0);
 	for (size_t i = 0; i < sizeof(data); i++)
 		data[i] = (unsigned char)(i * 7);
 	CHECK(fsimg_stream_append(stream, data, sizeof(data), &reference, NULL) == FSIMG_OK);
 	CHECK(reference == 8 && stream->count == 2);
-	CHECK(fsimg_stream_append(stream, data, sizeof(data) + 1, NULL, NULL) == FSIMG_EINVAL);
+	CHECK(fsimg_stream_append(stream, data, sizeof(data) + 1, NULL, NULL) == FSIMG_ESTATE);
 	CHECK(fsimg_stream_seal(stream, NULL) == FSIMG_OK);
 	CHECK(fsimg_stream_append(stream, NULL, 0, NULL, NULL) == FSIMG_ESTATE);
 	cursor = 0;
@@ -306,56 +312,248 @@ test_streams(void)
 	fixture_close(&fixture);
 }
 
-/* Fixed reads accept exactly sized records and advance past their frames.
- * Short and long records leave the cursor and buffer untouched, so a general
- * read can skip them and reach the next record. End of stream leaves the
- * cursor unchanged, and a NULL buffer is rejected.
- */
 static void
-test_stream_fixed_records(void)
+test_stream_fixed_shape(void)
 {
 	const unsigned char sentinel[4] = { 0xa5, 0xa5, 0xa5, 0xa5 };
 	fixture_t fixture;
 	fsimg_stream_t *stream;
-	unsigned char buffer[4], skipped[5];
+	fsimg_error_t error;
+	unsigned char buffer[4];
 	uint64_t cursor, short_offset, long_offset, last_offset, end;
 	size_t length;
 
 	fixture_open(&fixture, 1, 1024 * 1024, 4);
-	CHECK(fsimg_stream_new(&fixture.session, sizeof(skipped), &stream, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_new(&fixture.session, 4, 4, &stream, NULL) == FSIMG_OK);
 	CHECK(fsimg_stream_append(stream, "abcd", 4, NULL, NULL) == FSIMG_OK);
-	CHECK(fsimg_stream_append(stream, "abc", 3, &short_offset, NULL) == FSIMG_OK);
-	CHECK(fsimg_stream_append(stream, "abcde", 5, &long_offset, NULL) == FSIMG_OK);
+	short_offset = stream->end;
+	append_scratch_frame(stream, "abc", 3);
+	long_offset = stream->end;
+	append_scratch_frame(stream, "abcde", 5);
 	CHECK(fsimg_stream_append(stream, "wxyz", 4, &last_offset, NULL) == FSIMG_OK);
 	CHECK(fsimg_stream_seal(stream, NULL) == FSIMG_OK);
 	end = stream->end;
+
 	cursor = 0;
-	CHECK(fsimg_stream_next_fixed(stream, &cursor, NULL, 4, NULL) == FSIMG_EINVAL);
+	CHECK(fsimg_stream_next(stream, &cursor, NULL, 4, NULL, NULL) == FSIMG_ERANGE);
 	CHECK(cursor == 0);
-	CHECK(fsimg_stream_next_fixed(stream, &cursor, buffer, 4, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_next(stream, &cursor, buffer, 4, NULL, NULL) == FSIMG_OK);
 	CHECK(bcmp(buffer, "abcd", sizeof(buffer)) == 0);
 	CHECK(cursor == short_offset);
 
 	bcopy(sentinel, buffer, sizeof(buffer));
-	CHECK(fsimg_stream_next_fixed(stream, &cursor, buffer, 4, NULL) == FSIMG_ECORRUPT);
-	CHECK(cursor == short_offset);
+	CHECK(fsimg_stream_next(stream, &cursor, buffer, 4, &length,
+	    &error) == FSIMG_ECORRUPT);
+	CHECK(error.operation == FSIMG_OP_METADATA);
+	CHECK(strcmp(error.message, "metadata scratch record has the wrong length") == 0);
+	CHECK(cursor == short_offset && length == 0);
 	CHECK(bcmp(buffer, sentinel, sizeof(buffer)) == 0);
-	CHECK(fsimg_stream_next(stream, &cursor, skipped, sizeof(skipped), &length, NULL) == FSIMG_OK);
-	CHECK(length == 3 && cursor == long_offset);
 
-	bcopy(sentinel, buffer, sizeof(buffer));
-	CHECK(fsimg_stream_next_fixed(stream, &cursor, buffer, 4, NULL) == FSIMG_ECORRUPT);
+	/* Corrupt frames cannot be skipped by another stream read. */
+	cursor = long_offset;
+	CHECK(fsimg_stream_next(stream, &cursor, buffer, 4, NULL,
+	    &error) == FSIMG_ECORRUPT);
+	CHECK(error.operation == FSIMG_OP_METADATA);
+	CHECK(strcmp(error.message, "metadata scratch record has the wrong length") == 0);
 	CHECK(cursor == long_offset);
 	CHECK(bcmp(buffer, sentinel, sizeof(buffer)) == 0);
-	CHECK(fsimg_stream_next(stream, &cursor, skipped, sizeof(skipped), &length, NULL) == FSIMG_OK);
-	CHECK(length == 5 && cursor == last_offset);
 
-	CHECK(fsimg_stream_next_fixed(stream, &cursor, buffer, 4, NULL) == FSIMG_OK);
-	CHECK(bcmp(buffer, "wxyz", sizeof(buffer)) == 0);
+	cursor = last_offset;
+	CHECK(fsimg_stream_next(stream, &cursor, buffer, 4, &length, NULL) == FSIMG_OK);
+	CHECK(length == 4 && bcmp(buffer, "wxyz", sizeof(buffer)) == 0);
 	CHECK(cursor == end);
-	CHECK(fsimg_stream_next_fixed(stream, &cursor, buffer, 4, NULL) == FSIMG_DONE);
+	CHECK(fsimg_stream_next(stream, &cursor, buffer, 4, NULL, NULL) == FSIMG_DONE);
 	CHECK(cursor == end);
 	fsimg_stream_free(stream);
+	fixture_close(&fixture);
+}
+
+static void
+test_stream_minimum_shape(void)
+{
+	fixture_t fixture;
+	fsimg_stream_t *stream, *sorted;
+	fsimg_error_t error;
+	unsigned char buffer[16], sentinel[16];
+	uint64_t cursor, valid_offset;
+	size_t length;
+
+	fixture_open(&fixture, 1, 1024 * 1024, 4);
+	CHECK(fsimg_stream_new(&fixture.session, 4, 16, &stream, NULL) == FSIMG_OK);
+	append_scratch_frame(stream, "abc", 3);
+	valid_offset = stream->end;
+	CHECK(fsimg_stream_append(stream, "abcd", 4, NULL, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_append(stream, "abcdefghi", 9, NULL, NULL) == FSIMG_OK);
+	memset(sentinel, 0xa5, sizeof(sentinel));
+	bcopy(sentinel, buffer, sizeof(buffer));
+	cursor = 0;
+	CHECK(fsimg_stream_next(stream, &cursor, buffer, sizeof(buffer),
+	    &length, &error) == FSIMG_ECORRUPT);
+	CHECK(error.operation == FSIMG_OP_METADATA);
+	CHECK(strcmp(error.message, "metadata scratch record has the wrong length") == 0);
+	CHECK(cursor == 0 && length == 0);
+	CHECK(bcmp(buffer, sentinel, sizeof(buffer)) == 0);
+	cursor = valid_offset;
+	CHECK(fsimg_stream_next(stream, &cursor, buffer, sizeof(buffer),
+	    &length, NULL) == FSIMG_OK);
+	CHECK(length == 4 && bcmp(buffer, "abcd", 4) == 0);
+	CHECK(fsimg_stream_next(stream, &cursor, buffer, sizeof(buffer),
+	    &length, NULL) == FSIMG_OK);
+	CHECK(length == 9 && bcmp(buffer, "abcdefghi", 9) == 0);
+	fsimg_stream_free(stream);
+
+	CHECK(fsimg_stream_new(&fixture.session, 4, 16, &stream, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_append(stream, "abcdefghi", 9, NULL, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_append(stream, "abcd", 4, NULL, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_seal(stream, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_sort(stream, compare_bytes, NULL, NULL,
+	    &sorted, NULL) == FSIMG_OK);
+	CHECK(sorted->min_record == 4 && sorted->max_record == 16);
+	fsimg_stream_free(sorted);
+	fsimg_stream_free(stream);
+	fixture_close(&fixture);
+}
+
+static void
+test_stream_append_shape(void)
+{
+	fixture_t fixture;
+	fsimg_stream_t *stream;
+	fsimg_error_t error;
+	uint64_t count, end;
+	const size_t invalid_lengths[] = { 3, 5 };
+
+	fixture_open(&fixture, 1, 1024 * 1024, 4);
+	CHECK(fsimg_stream_new(&fixture.session, 5, 4, &stream,
+	    &error) == FSIMG_EINVAL);
+	CHECK(stream == NULL);
+	CHECK(fsimg_stream_new(&fixture.session, 4, 4, &stream, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_append(stream, "abcd", 4, NULL, NULL) == FSIMG_OK);
+	count = stream->count;
+	end = stream->end;
+	for (size_t i = 0; i < sizeof(invalid_lengths) /
+	    sizeof(invalid_lengths[0]); i++) {
+		CHECK(fsimg_stream_append(stream, "abcde", invalid_lengths[i],
+		    NULL, &error) == FSIMG_ESTATE);
+		CHECK(error.operation == FSIMG_OP_METADATA);
+		CHECK(strcmp(error.message,
+		    "metadata record does not fit its stream's shape") == 0);
+		CHECK(stream->count == count && stream->end == end);
+	}
+	CHECK(fsimg_stream_append(stream, NULL, 4, NULL, NULL) == FSIMG_EINVAL);
+	CHECK(stream->count == count && stream->end == end);
+	fsimg_stream_free(stream);
+
+	CHECK(fsimg_stream_new(&fixture.session, 4, 16, &stream, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_append(stream, "abcd", 4, NULL, NULL) == FSIMG_OK);
+	count = stream->count;
+	end = stream->end;
+	CHECK(fsimg_stream_append(stream, "abc", 3, NULL, &error) == FSIMG_ESTATE);
+	CHECK(error.operation == FSIMG_OP_METADATA);
+	CHECK(strcmp(error.message,
+	    "metadata record does not fit its stream's shape") == 0);
+	CHECK(stream->count == count && stream->end == end);
+	fsimg_stream_free(stream);
+	fixture_close(&fixture);
+}
+
+/* A reader that passes no length decodes its whole buffer, which only a
+ * fixed-size stream of exactly the buffer's size guarantees: any other
+ * stream, even one whose next record happens to fill the buffer, is a
+ * caller bug that leaves the buffer and cursor unchanged.
+ */
+static void
+test_stream_null_length(void)
+{
+	static const struct {
+		uint32_t minimum, maximum;
+		size_t capacity;
+	} misuse[] = {
+		{ .minimum = 4, .maximum = 8, .capacity = 4 },
+		{ .minimum = 4, .maximum = 8, .capacity = 8 },
+		{ .minimum = 4, .maximum = 4, .capacity = 8 }
+	};
+	fixture_t fixture;
+	fsimg_stream_t *stream;
+	fsimg_error_t error;
+	unsigned char buffer[8], sentinel[8];
+	uint64_t cursor;
+
+	fixture_open(&fixture, 1, 1024 * 1024, 4);
+	memset(sentinel, 0xa5, sizeof(sentinel));
+	for (size_t i = 0; i < sizeof(misuse) / sizeof(misuse[0]); i++) {
+		CHECK(fsimg_stream_new(&fixture.session, misuse[i].minimum,
+		    misuse[i].maximum, &stream, NULL) == FSIMG_OK);
+		CHECK(fsimg_stream_append(stream, "abcd", 4, NULL, NULL) == FSIMG_OK);
+		CHECK(fsimg_stream_seal(stream, NULL) == FSIMG_OK);
+		bcopy(sentinel, buffer, sizeof(buffer));
+		cursor = 0;
+		CHECK(fsimg_stream_next(stream, &cursor, buffer, misuse[i].capacity,
+		    NULL, &error) == FSIMG_ESTATE);
+		CHECK(error.operation == FSIMG_OP_METADATA);
+		CHECK(strcmp(error.message,
+		    "stream record size does not match the reader's buffer") == 0);
+		CHECK(cursor == 0 && bcmp(buffer, sentinel, sizeof(buffer)) == 0);
+		fsimg_stream_free(stream);
+	}
+
+	CHECK(fsimg_stream_new(&fixture.session, 4, 4, &stream, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_append(stream, "abcd", 4, NULL, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_seal(stream, NULL) == FSIMG_OK);
+	cursor = 0;
+	CHECK(fsimg_stream_next(stream, &cursor, buffer, 4, NULL, NULL) == FSIMG_OK);
+	CHECK(bcmp(buffer, "abcd", 4) == 0 && cursor == stream->end);
+	fsimg_stream_free(stream);
+	fixture_close(&fixture);
+}
+
+/* Record the lengths before comparing, so malformed input is observable. */
+static int
+compare_fixed_shape(const void *a, size_t a_length, const void *b,
+    size_t b_length, void *argument)
+{
+	size_t *lengths = argument;
+
+	lengths[0] = a_length;
+	lengths[1] = b_length;
+	CHECK(lengths[0] == 4 && lengths[1] == 4);
+	return (memcmp(a, b, 4));
+}
+
+static void
+test_sort_refuses_wrong_shape(void)
+{
+	fixture_t fixture;
+	fsimg_stream_t *stream, *sorted;
+	fsimg_error_t error;
+	const size_t invalid_lengths[] = { 3, 5 };
+	size_t lengths[2];
+
+	fixture_open(&fixture, 1, 1024 * 1024, 4);
+	for (size_t i = 0; i < sizeof(invalid_lengths) /
+	    sizeof(invalid_lengths[0]); i++) {
+		CHECK(fsimg_stream_new(&fixture.session, 4, 4, &stream, NULL) == FSIMG_OK);
+		CHECK(fsimg_stream_append(stream, "wxyz", 4, NULL, NULL) == FSIMG_OK);
+		CHECK(fsimg_stream_append(stream, "abcd", 4, NULL, NULL) == FSIMG_OK);
+		CHECK(fsimg_stream_seal(stream, NULL) == FSIMG_OK);
+		lengths[0] = lengths[1] = 0;
+		CHECK(fsimg_stream_sort(stream, compare_fixed_shape, lengths,
+		    NULL, &sorted, NULL) == FSIMG_OK);
+		CHECK(lengths[0] == 4 && lengths[1] == 4);
+		CHECK(sorted->min_record == 4 && sorted->max_record == 4);
+		fsimg_stream_free(sorted);
+
+		append_scratch_frame(stream, "abcde", invalid_lengths[i]);
+		lengths[0] = lengths[1] = 0;
+		CHECK(fsimg_stream_sort(stream, compare_fixed_shape, lengths,
+		    NULL, &sorted, &error) == FSIMG_ECORRUPT);
+		CHECK(sorted == NULL);
+		CHECK(error.operation == FSIMG_OP_METADATA);
+		CHECK(strcmp(error.message,
+		    "metadata scratch record has the wrong length") == 0);
+		CHECK(lengths[0] == 0 && lengths[1] == 0);
+		fsimg_stream_free(stream);
+	}
 	fixture_close(&fixture);
 }
 
@@ -374,7 +572,7 @@ test_stream_stack(void)
 	size_t length;
 
 	fixture_open(&fixture, 1, 1024 * 1024, 4);
-	CHECK(fsimg_stream_new(&fixture.session, sizeof(buffer), &stream, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_new(&fixture.session, 0, sizeof(buffer), &stream, NULL) == FSIMG_OK);
 	empty = fsimg_stream_mark(stream);
 	CHECK(empty.offset == 0 && empty.count == 0);
 	CHECK(fsimg_stream_append(stream, "parent", 6, NULL, NULL) == FSIMG_OK);
@@ -474,7 +672,7 @@ test_spilled_growth_host_calls(void)
 	size_t length;
 
 	fixture_open(&fixture, 1, 1024 * 1024, 3);
-	CHECK(fsimg_stream_new(&fixture.session, sizeof(record), &stream, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_new(&fixture.session, sizeof(record), sizeof(record), &stream, NULL) == FSIMG_OK);
 	for (uint32_t i = 0; i < 1024; i++) {
 		fsimg_store_le64(record, i);
 		CHECK(fsimg_stream_append(stream, record, sizeof(record), NULL, NULL) == FSIMG_OK);
@@ -825,7 +1023,7 @@ test_input_survives_spill_failure(void)
 		if (point == FSIMG_META_READ)
 			continue;
 		fixture_open(&fixture, 1, 1024 * 1024, 4);
-		CHECK(fsimg_stream_new(&fixture.session, sizeof(buffer), &input, NULL) == FSIMG_OK);
+		CHECK(fsimg_stream_new(&fixture.session, sizeof(buffer), sizeof(buffer), &input, NULL) == FSIMG_OK);
 		memset(buffer, 0x42, sizeof(buffer));
 		CHECK(fsimg_stream_append(input, buffer, sizeof(buffer), NULL, NULL) == FSIMG_OK);
 		CHECK(fsimg_stream_seal(input, NULL) == FSIMG_OK);
@@ -923,7 +1121,7 @@ test_sort_work_limit(void)
 	unsigned char value;
 
 	fixture_open(&fixture, 8, 1024 * 1024, 4);
-	CHECK(fsimg_stream_new(&fixture.session, 1, &input, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_new(&fixture.session, 1, 1, &input, NULL) == FSIMG_OK);
 	for (unsigned i = 0; i < 100; i++) {
 		value = (unsigned char)(100 - i);
 		CHECK(fsimg_stream_append(input, &value, 1, NULL, NULL) == FSIMG_OK);
@@ -1267,7 +1465,11 @@ main(int argc, char **argv)
 	test_arrays();
 	test_resident();
 	test_streams();
-	test_stream_fixed_records();
+	test_stream_fixed_shape();
+	test_stream_minimum_shape();
+	test_stream_append_shape();
+	test_stream_null_length();
+	test_sort_refuses_wrong_shape();
 	test_stream_stack();
 	test_sparse_and_quotas();
 	test_spilled_growth_host_calls();

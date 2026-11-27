@@ -331,7 +331,7 @@ fact_next(fsimg_stream_t *stream, uint64_t *offset, fact_t *fact, bool *read,
 	fsimg_status_t status;
 
 	*read = false;
-	status = fsimg_stream_next_fixed(stream, offset, raw, sizeof(raw),
+	status = fsimg_stream_next(stream, offset, raw, sizeof(raw), NULL,
 	    error);
 	if (status == FSIMG_DONE)
 		return (FSIMG_OK);
@@ -356,9 +356,6 @@ bytes_next(fsimg_stream_t *stream, uint64_t *offset, unsigned char *record,
 		return (FSIMG_OK);
 	if (status != FSIMG_OK)
 		return (status);
-	if (*length < 8)
-		return (apfs_corrupt(error, ROLE_TREE,
-		    "scratch record has the wrong size"));
 	*read = true;
 	return (FSIMG_OK);
 }
@@ -389,9 +386,6 @@ named_next(fsimg_stream_t *stream, uint64_t *offset, unsigned char *raw,
 	status = bytes_next(stream, offset, raw, &length, read, error);
 	if (status != FSIMG_OK || !*read)
 		return (status);
-	if (length < FACT_BYTES)
-		return (apfs_corrupt(error, ROLE_TREE,
-		    "scratch record has the wrong size"));
 	fact_decode(raw, &named->fact);
 	named->name = raw + FACT_BYTES;
 	named->name_len = length - FACT_BYTES;
@@ -1279,9 +1273,6 @@ forms_check(scan_t *s, fsimg_error_t *error)
 			return (FSIMG_OK);
 		if (status != FSIMG_OK)
 			break;
-		if (length < 8)
-			return (apfs_corrupt(error, ROLE_TREE,
-			    "scratch record has the wrong size"));
 		if (previous != 0 && bytes_compare(s->other, previous,
 		    s->record, length, NULL) == 0)
 			return (apfs_corrupt(error, ROLE_DREC,
@@ -1323,7 +1314,7 @@ scan_open(scan_t *s, unsigned char *window, fsimg_error_t *error)
 	fsimg_session_t *session = &container->reader->session;
 	fsimg_stream_t **facts[] = { &s->maps, &s->uses, &s->streams };
 	fsimg_stream_t **named[] = { &s->names, &s->inodes };
-	fsimg_stream_t **bytes[] = { &s->links, &s->tags, &s->forms };
+	fsimg_stream_t **siblings[] = { &s->links, &s->tags };
 	const apfs_tree_profile_t *profile;
 	unsigned char root_hash[APFS_SEAL_HASH_BYTES];
 	fsimg_error_t detail;
@@ -1365,14 +1356,19 @@ scan_open(scan_t *s, unsigned char *window, fsimg_error_t *error)
 	s->name_field = s->other + RECORD_BYTES_MAX;
 	for (size_t i = 0; status == FSIMG_OK &&
 	    i < sizeof(facts) / sizeof(facts[0]); i++)
-		status = fsimg_stream_new(session, FACT_BYTES, facts[i], error);
+		status = fsimg_stream_new(session, FACT_BYTES, FACT_BYTES,
+		    facts[i], error);
 	for (size_t i = 0; status == FSIMG_OK &&
 	    i < sizeof(named) / sizeof(named[0]); i++)
-		status = fsimg_stream_new(session, NAMED_BYTES, named[i], error);
+		status = fsimg_stream_new(session, FACT_BYTES, NAMED_BYTES,
+		    named[i], error);
 	for (size_t i = 0; status == FSIMG_OK &&
-	    i < sizeof(bytes) / sizeof(bytes[0]); i++)
-		status = fsimg_stream_new(session, RECORD_BYTES_MAX, bytes[i],
-		    error);
+	    i < sizeof(siblings) / sizeof(siblings[0]); i++)
+		status = fsimg_stream_new(session, SIBLING_HEAD,
+		    RECORD_BYTES_MAX, siblings[i], error);
+	if (status == FSIMG_OK)
+		status = fsimg_stream_new(session, 8, RECORD_BYTES_MAX,
+		    &s->forms, error);
 	return (status);
 }
 

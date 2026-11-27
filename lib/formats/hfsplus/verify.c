@@ -74,15 +74,13 @@
 #define INODE_PREFIX_UNITS	5u
 #define INODE_DIGITS_MAX	10u
 
-/* A sealed stream read in order, the record it stands on in bytes. fixed is
- * the record length of a fixed-size stream, read with the fixed-record read,
- * or 0 for a stream of name records, which hold at least RECORD_NAME bytes.
- * Scratch that reads back with another length is a fault, not an image's.
+/* A sealed stream read in order, the record it stands on in bytes. Each
+ * stream's shape bounds the records it holds: name records hold at least
+ * RECORD_NAME bytes, the other streams fixed-size records.
  */
 typedef struct stream_reader {
 	fsimg_stream_t	*stream;
 	uint64_t	 offset;
-	size_t		 fixed;
 	size_t		 length;
 	bool		 valid;
 	unsigned char	 bytes[RECORD_BYTES_MAX];
@@ -215,9 +213,7 @@ static fsimg_status_t stream_sorted(fsimg_stream_t **, fsimg_compare_fn_t,
     fsimg_error_t *);
 static int id_compare(const void *, size_t, const void *, size_t, void *);
 static int reference_compare(const void *, size_t, const void *, size_t, void *);
-static fsimg_status_t reader_open_fixed(verify_t *, stream_reader_t *,
-    fsimg_stream_t *, size_t, fsimg_error_t *);
-static fsimg_status_t reader_open_names(verify_t *, stream_reader_t *,
+static fsimg_status_t reader_open(verify_t *, stream_reader_t *,
     fsimg_stream_t *, fsimg_error_t *);
 static fsimg_status_t reader_advance(verify_t *, stream_reader_t *,
     fsimg_error_t *);
@@ -1080,50 +1076,36 @@ stream_sorted(fsimg_stream_t **stream, fsimg_compare_fn_t compare,
 	return (FSIMG_OK);
 }
 
-/* Comparators cannot report errors: a record too short to load compares by length,
- * and the merge rejects its length on reading it.
- */
+/* The streams' shapes guarantee every record holds the field compared. */
 static int
-id_compare(const void *a, size_t alen, const void *b, size_t blen,
-    void *argument FSIMG_UNUSED)
+id_compare(const void *a, size_t alen FSIMG_UNUSED, const void *b,
+    size_t blen FSIMG_UNUSED, void *argument FSIMG_UNUSED)
 {
 	uint32_t ida, idb;
 
-	if (alen < RECORD_PARENT || blen < RECORD_PARENT)
-		return ((alen > blen) - (alen < blen));
 	ida = fsimg_load_le32((const unsigned char *)a + RECORD_ID);
 	idb = fsimg_load_le32((const unsigned char *)b + RECORD_ID);
 	return ((ida > idb) - (ida < idb));
 }
 
 static int
-reference_compare(const void *a, size_t alen, const void *b, size_t blen,
-    void *argument FSIMG_UNUSED)
+reference_compare(const void *a, size_t alen FSIMG_UNUSED, const void *b,
+    size_t blen FSIMG_UNUSED, void *argument FSIMG_UNUSED)
 {
 	uint32_t refa, refb;
 
-	if (alen != LINK_BYTES || blen != LINK_BYTES)
-		return ((alen > blen) - (alen < blen));
 	refa = fsimg_load_le32((const unsigned char *)a + LINK_REFERENCE);
 	refb = fsimg_load_le32((const unsigned char *)b + LINK_REFERENCE);
 	return ((refa > refb) - (refa < refb));
 }
 
 static fsimg_status_t
-reader_open_fixed(verify_t *verify, stream_reader_t *reader,
-    fsimg_stream_t *stream, size_t size, fsimg_error_t *error)
+reader_open(verify_t *verify, stream_reader_t *reader, fsimg_stream_t *stream,
+    fsimg_error_t *error)
 {
 	reader->stream = stream;
 	reader->offset = 0;
-	reader->fixed = size;
 	return (reader_advance(verify, reader, error));
-}
-
-static fsimg_status_t
-reader_open_names(verify_t *verify, stream_reader_t *reader,
-    fsimg_stream_t *stream, fsimg_error_t *error)
-{
-	return (reader_open_fixed(verify, reader, stream, 0, error));
 }
 
 /* Each record read is one work unit, so a merge polls for cancellation. */
@@ -1136,21 +1118,12 @@ reader_advance(verify_t *verify, stream_reader_t *reader, fsimg_error_t *error)
 	status = fsimg_session_charge(&verify->reader->session, 0, 0, 1, error);
 	if (status != FSIMG_OK)
 		return (status);
-	if (reader->fixed != 0) {
-		status = fsimg_stream_next_fixed(reader->stream,
-		    &reader->offset, reader->bytes, reader->fixed, error);
-		reader->length = reader->fixed;
-	} else
-		status = fsimg_stream_next(reader->stream, &reader->offset,
-		    reader->bytes, sizeof(reader->bytes), &reader->length,
-		    error);
+	status = fsimg_stream_next(reader->stream, &reader->offset,
+	    reader->bytes, sizeof(reader->bytes), &reader->length, error);
 	if (status == FSIMG_DONE)
 		return (FSIMG_OK);
 	if (status != FSIMG_OK)
 		return (status);
-	if (reader->length < RECORD_NAME && reader->fixed == 0)
-		return (fsimg_error_set(error, FSIMG_ERANGE, 0, FSIMG_OP_VERIFY,
-		    "HFS Plus verification's scratch record is malformed"));
 	reader->valid = true;
 	return (FSIMG_OK);
 }
@@ -1210,14 +1183,11 @@ objects_merge(verify_t *verify, fsimg_error_t *error)
 	if (status == FSIMG_OK)
 		status = fsimg_stream_seal(verify->owners, error);
 	if (status == FSIMG_OK)
-		status = reader_open_names(verify, &object, verify->objects,
-		    error);
+		status = reader_open(verify, &object, verify->objects, error);
 	if (status == FSIMG_OK)
-		status = reader_open_names(verify, &thread, verify->threads,
-		    error);
+		status = reader_open(verify, &thread, verify->threads, error);
 	if (status == FSIMG_OK)
-		status = reader_open_fixed(verify, &owner, verify->owners,
-		    OWNER_BYTES, error);
+		status = reader_open(verify, &owner, verify->owners, error);
 	while (status == FSIMG_OK && object.valid) {
 		status = object_merge(verify, &object, &thread, &owner, error);
 		if (status != FSIMG_OK)
@@ -1255,11 +1225,10 @@ counts_merge(verify_t *verify, fsimg_error_t *error)
 	if (status == FSIMG_OK)
 		status = fsimg_stream_seal(verify->counted, error);
 	if (status == FSIMG_OK)
-		status = reader_open_fixed(verify, &declared, verify->declared,
-		    COUNTS_BYTES, error);
+		status = reader_open(verify, &declared, verify->declared,
+		    error);
 	if (status == FSIMG_OK)
-		status = reader_open_fixed(verify, &counted, verify->counted,
-		    COUNTS_BYTES, error);
+		status = reader_open(verify, &counted, verify->counted, error);
 	while (status == FSIMG_OK && declared.valid) {
 		uint64_t children = 0, folders = 0;
 
@@ -1305,11 +1274,9 @@ links_merge(verify_t *verify, fsimg_error_t *error)
 	if (status == FSIMG_OK)
 		status = stream_sorted(&verify->inodes, reference_compare, error);
 	if (status == FSIMG_OK)
-		status = reader_open_fixed(verify, &link, verify->links,
-		    LINK_BYTES, error);
+		status = reader_open(verify, &link, verify->links, error);
 	if (status == FSIMG_OK)
-		status = reader_open_fixed(verify, &inode, verify->inodes,
-		    LINK_BYTES, error);
+		status = reader_open(verify, &inode, verify->inodes, error);
 	while (status == FSIMG_OK && inode.valid) {
 		uint32_t reference = fsimg_load_le32(inode.bytes + LINK_REFERENCE);
 		uint32_t count = fsimg_load_le32(inode.bytes + LINK_VALUE);
@@ -1708,24 +1675,26 @@ hfsplus_verify(fsimg_reader_t *reader, unsigned flags,
 	status = fsimg_owner_runs_new(session, "HFS Plus allocation block", 0,
 	    hfsplus->geometry.blocks, &verify.claims, error);
 	if (status == FSIMG_OK)
-		status = fsimg_stream_new(session, RECORD_BYTES_MAX, &verify.objects,
-		    error);
+		status = fsimg_stream_new(session, RECORD_NAME,
+		    RECORD_BYTES_MAX, &verify.objects, error);
 	if (status == FSIMG_OK)
-		status = fsimg_stream_new(session, RECORD_BYTES_MAX, &verify.threads,
-		    error);
+		status = fsimg_stream_new(session, RECORD_NAME,
+		    RECORD_BYTES_MAX, &verify.threads, error);
 	if (status == FSIMG_OK)
-		status = fsimg_stream_new(session, OWNER_BYTES, &verify.owners,
-		    error);
+		status = fsimg_stream_new(session, OWNER_BYTES, OWNER_BYTES,
+		    &verify.owners, error);
 	if (status == FSIMG_OK)
-		status = fsimg_stream_new(session, COUNTS_BYTES, &verify.declared,
-		    error);
+		status = fsimg_stream_new(session, COUNTS_BYTES, COUNTS_BYTES,
+		    &verify.declared, error);
 	if (status == FSIMG_OK)
-		status = fsimg_stream_new(session, COUNTS_BYTES, &verify.counted,
-		    error);
+		status = fsimg_stream_new(session, COUNTS_BYTES, COUNTS_BYTES,
+		    &verify.counted, error);
 	if (status == FSIMG_OK)
-		status = fsimg_stream_new(session, LINK_BYTES, &verify.links, error);
+		status = fsimg_stream_new(session, LINK_BYTES, LINK_BYTES,
+		    &verify.links, error);
 	if (status == FSIMG_OK)
-		status = fsimg_stream_new(session, LINK_BYTES, &verify.inodes, error);
+		status = fsimg_stream_new(session, LINK_BYTES, LINK_BYTES,
+		    &verify.inodes, error);
 
 	if (status == FSIMG_OK)
 		status = tree_structure(reader, &hfsplus->extents, error);

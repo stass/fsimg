@@ -86,11 +86,13 @@ Checked arithmetic and `size_t` conversion precede a calculated offset.
 Format probes retain their short-prefix checks. Exact I/O must succeed before
 decoding a buffer; short I/O is not permission to decode its initialized
 prefix as a complete record. Scratch reads retain record-length, version and
-semantic checks even though the scratch bytes were produced by fsimg. A reader
-of fixed-size scratch records uses the metadata layer's fixed-record read,
-which refuses a record of any other length as damaged scratch before the
-caller can reach its bytes; a reader of variable records checks the fixed
-prefix itself before decoding it.
+semantic checks even though the scratch bytes were produced by fsimg. The
+record-length check belongs to the metadata stream: each stream is created with
+its record shape, a fixed size or a minimum length covering the fixed prefix its
+consumers decode, and the frame decoder refuses a record outside that shape as
+damaged scratch before any reader, sort or comparator reaches its bytes. A
+consumer that decodes beyond the fixed prefix checks that variable span against
+the record's length, with arithmetic that cannot wrap.
 Protocol decoders validate the complete frame or fixed prefix before reading
 fields and validate field ranges before converting to enums or smaller types.
 

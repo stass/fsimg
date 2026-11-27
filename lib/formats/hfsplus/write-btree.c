@@ -205,10 +205,13 @@ hfsplus_write_record_decode(const unsigned char *raw, size_t length,
  * bytes as its units do, with a shorter equal prefix first. That is the
  * catalog comparators' order, folded or binary, and it needs no tables once
  * the key is built. An empty key, a thread's, comes first in its parent.
+ * The stream's shape guarantees the fixed fields; a key length past the
+ * record's end comes only from damaged scratch and is cut at the end, so
+ * the comparison never leaves the record.
  */
 int
-hfsplus_write_record_compare(const void *a, size_t a_length FSIMG_UNUSED,
-    const void *b, size_t b_length FSIMG_UNUSED, void *argument FSIMG_UNUSED)
+hfsplus_write_record_compare(const void *a, size_t a_length, const void *b,
+    size_t b_length, void *argument FSIMG_UNUSED)
 {
 	const unsigned char *left = a;
 	const unsigned char *right = b;
@@ -219,7 +222,11 @@ hfsplus_write_record_compare(const void *a, size_t a_length FSIMG_UNUSED,
 	if (order != 0)
 		return (order);
 	left_key = fsimg_load_be16(left + 10);
+	if (left_key > a_length - HFSPLUS_WRITE_RECORD_FIXED)
+		left_key = a_length - HFSPLUS_WRITE_RECORD_FIXED;
 	right_key = fsimg_load_be16(right + 10);
+	if (right_key > b_length - HFSPLUS_WRITE_RECORD_FIXED)
+		right_key = b_length - HFSPLUS_WRITE_RECORD_FIXED;
 	order = memcmp(left + HFSPLUS_WRITE_RECORD_FIXED,
 	    right + HFSPLUS_WRITE_RECORD_FIXED,
 	    left_key < right_key ? left_key : right_key);
@@ -279,7 +286,8 @@ static fsimg_status_t
 level_stream_new(fsimg_session_t *session, fsimg_stream_t **level,
     fsimg_error_t *error)
 {
-	return (fsimg_stream_new(session, HFSPLUS_WRITE_LEVEL_MAX, level, error));
+	return (fsimg_stream_new(session, HFSPLUS_WRITE_LEVEL_FIXED,
+	    HFSPLUS_WRITE_LEVEL_MAX, level, error));
 }
 
 static fsimg_status_t
@@ -290,15 +298,14 @@ stale_stream(fsimg_error_t *error)
 }
 
 /* Decode a level stream record read back from scratch; its name is at raw +
- * HFSPLUS_WRITE_LEVEL_FIXED. Only a record level_append did not write fails, and
- * passing keeps the name within the caller's HFSPLUS_WRITE_LEVEL_MAX bytes.
+ * HFSPLUS_WRITE_LEVEL_FIXED, and the level stream's shape guarantees the
+ * fixed fields. Only a record level_append did not write fails, and passing
+ * keeps the name within the caller's HFSPLUS_WRITE_LEVEL_MAX bytes.
  */
 static bool
 level_record_decode(const unsigned char *raw, size_t length, uint32_t *parent,
     uint32_t *units)
 {
-	if (length < HFSPLUS_WRITE_LEVEL_FIXED)
-		return (false);
 	*parent = fsimg_load_be32(raw);
 	*units = fsimg_load_be16(raw + 4);
 	return (*units <= HFSPLUS_NAME_UNITS_MAX &&

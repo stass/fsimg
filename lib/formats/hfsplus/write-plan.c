@@ -942,8 +942,8 @@ run_passes(hfsplus_plan_t *plan, fsimg_error_t *error)
 	    writer->count + 1, &plan->rows, error);
 	if (status != FSIMG_OK)
 		return (status);
-	status = fsimg_stream_new(&writer->session, HFSPLUS_WRITE_RECORD_MAX,
-	    &unsorted, error);
+	status = fsimg_stream_new(&writer->session, HFSPLUS_WRITE_RECORD_FIXED,
+	    HFSPLUS_WRITE_RECORD_MAX, &unsorted, error);
 	if (status != FSIMG_OK)
 		return (status);
 	open_candidates(&writer->options, &candidates);

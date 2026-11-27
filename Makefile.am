@@ -281,11 +281,11 @@ test_io_LDADD = libfsimg-core.la
 test_device_SOURCES = test/device.c test/device-seam.c test/test.h \
 	cmd/fsimg/sandbox.c cmd/fsimg/sandbox.h
 test_device_LDADD = libfsimg-core.la
-test_meta_SOURCES = test/meta.c test/test.h
+test_meta_SOURCES = test/meta.c test/test.h test/meta-frame.h
 test_meta_LDADD = libfsimg-core.la
 test_meta_sort_SOURCES = test/meta-sort.c test/test.h
 test_meta_sort_LDADD = libfsimg-core.la
-test_meta_runs_SOURCES = test/meta-runs.c test/test.h
+test_meta_runs_SOURCES = test/meta-runs.c test/test.h test/meta-frame.h
 test_meta_runs_LDADD = libfsimg-core.la
 test_unicode_SOURCES = test/unicode.c test/test.h
 test_unicode_LDADD = libfsimg-core.la
@@ -349,7 +349,7 @@ test_erofs_write_LDADD = libfsimg-core.la
 test_qnx6_SOURCES = test/qnx6.c test/test.h test/scale.h
 test_qnx6_LDADD = libfsimg-core.la
 # Include verify.c and bitmap.c to exercise their static scratch decoders.
-test_qnx6_seam_SOURCES = test/qnx6-seam.c test/test.h
+test_qnx6_seam_SOURCES = test/qnx6-seam.c test/test.h test/meta-frame.h
 test_qnx6_seam_LDADD = libfsimg-core.la
 test_qnx6_write_SOURCES = test/qnx6-write.c test/test.h \
 	test/digest.c test/digest.h
@@ -418,7 +418,8 @@ test_apfs_unicode_CPPFLAGS = $(AM_CPPFLAGS) \
 	-DAPFS_NAME_HASHES='"$(abs_top_srcdir)/test/fixtures/apfs/name-hashes.txt"'
 test_hfsplus_write_SOURCES = test/hfsplus-write.c test/test.h \
 	test/hfsplus-write-check.c test/hfsplus-write-check.h \
-	test/hfsplus-write-fixture.c test/hfsplus-write-fixture.h
+	test/hfsplus-write-fixture.c test/hfsplus-write-fixture.h \
+	test/meta-frame.h
 hfsplus_write_gen_SOURCES = test/hfsplus-write-gen.c \
 	test/hfsplus-write-fixture.c test/hfsplus-write-fixture.h test/test.h
 hfsplus_write_gen_LDADD = libfsimg-core.la
@@ -429,7 +430,8 @@ test_iso9660_LDADD = libfsimg-core.la
 test_iso9660_faults_SOURCES = test/iso9660-faults.c test/test.h \
 	test/iso9660-image.c test/iso9660-image.h
 test_iso9660_faults_LDADD = libfsimg-core.la
-test_iso9660_write_SOURCES = test/iso9660-write.c test/test.h
+test_iso9660_write_SOURCES = test/iso9660-write.c test/test.h \
+	test/meta-frame.h
 test_iso9660_write_LDADD = libfsimg-core.la
 test_iso9660_scale_SOURCES = test/iso9660-scale.c test/test.h test/scale.h
 test_iso9660_scale_LDADD = libfsimg.la
@@ -447,7 +449,8 @@ test_ifs_write_SOURCES = test/ifs-write.c test/test.h
 test_ifs_write_LDADD = libfsimg-core.la
 test_exfat_scale_SOURCES = test/exfat-scale.c test/test.h
 test_exfat_scale_LDADD = libfsimg.la
-test_catalog_SOURCES = test/catalog.c test/test.h test/entry-log.h
+test_catalog_SOURCES = test/catalog.c test/test.h test/entry-log.h \
+	test/meta-frame.h
 test_catalog_LDADD = libfsimg-core.la
 test_source_SOURCES = test/source.c test/test.h test/socket.c test/socket.h
 test_source_LDADD = libfsimg-core.la

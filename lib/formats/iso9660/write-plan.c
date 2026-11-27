@@ -311,8 +311,8 @@ encode_labels(iso_plan_t *plan)
 
 /* Decode the path-stream record at *cursor into path, borrowing raw, which
  * holds ISO_PATH_STREAM_MAX bytes, and advance the cursor. Every directory,
- * the root included, has an identifier of at least one byte, so a record
- * no longer than its header is damaged scratch.
+ * the root included, has an identifier of at least one byte, which the
+ * stream's shape guarantees.
  */
 fsimg_status_t
 iso_path_next(fsimg_stream_t *stream, uint64_t *cursor, unsigned char *raw,
@@ -325,9 +325,6 @@ iso_path_next(fsimg_stream_t *stream, uint64_t *cursor, unsigned char *raw,
 	    &length, error);
 	if (status != FSIMG_OK)
 		return (status);
-	if (length <= ISO_PATH_STREAM_HEADER)
-		return (fsimg_error_set(error, FSIMG_ECORRUPT, 0,
-		    FSIMG_OP_WRITER, "invalid ISO 9660 path record"));
 	path->id = fsimg_load_le64(raw);
 	path->parent = fsimg_load_le16(raw + 8);
 	path->identifier = raw + ISO_PATH_STREAM_HEADER;
@@ -1033,8 +1030,8 @@ number_directories(iso_plan_t *plan, iso_hierarchy_t hierarchy,
 	uint32_t number, count;
 	fsimg_status_t status;
 
-	status = fsimg_stream_new(session, ISO_PATH_STREAM_MAX,
-	    &plan->paths[hierarchy], error);
+	status = fsimg_stream_new(session, ISO_PATH_STREAM_HEADER + 1,
+	    ISO_PATH_STREAM_MAX, &plan->paths[hierarchy], error);
 	if (status != FSIMG_OK)
 		return (status);
 	paths = plan->paths[hierarchy];

@@ -284,6 +284,7 @@ typedef struct ifs_child {
 
 fsimg_status_t ifs_tree_build(fsimg_reader_t *, fsimg_stream_t *,
     fsimg_error_t *);
+/* Decode a record read from the children stream, whose shape bounds length. */
 fsimg_status_t ifs_child_decode(const unsigned char *, size_t,
     ifs_child_t *, fsimg_error_t *);
 fsimg_status_t ifs_group(fsimg_reader_t *, uint64_t, uint64_t *, uint64_t *,

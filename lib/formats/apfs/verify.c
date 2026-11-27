@@ -1415,8 +1415,8 @@ spans_read(spans_t *spans, claim_t *claim, bool *read, fsimg_error_t *error)
 	fsimg_status_t status;
 
 	*read = false;
-	status = fsimg_stream_next_fixed(spans->sorted, &spans->offset, raw,
-	    sizeof(raw), error);
+	status = fsimg_stream_next(spans->sorted, &spans->offset, raw,
+	    sizeof(raw), NULL, error);
 	if (status == FSIMG_DONE)
 		return (FSIMG_OK);
 	if (status != FSIMG_OK)
@@ -1673,7 +1673,7 @@ event_next(fsimg_stream_t *events, uint64_t *offset, event_t *event,
 	fsimg_status_t status;
 
 	*read = false;
-	status = fsimg_stream_next_fixed(events, offset, raw, sizeof(raw),
+	status = fsimg_stream_next(events, offset, raw, sizeof(raw), NULL,
 	    error);
 	if (status == FSIMG_DONE)
 		return (FSIMG_OK);
@@ -1729,8 +1729,8 @@ extents_bound(verify_t *v, fsimg_error_t *error)
 
 	status = fsimg_stream_seal(v->file_extents, error);
 	while (status == FSIMG_OK) {
-		status = fsimg_stream_next_fixed(v->file_extents, &at, raw,
-		    sizeof(raw), error);
+		status = fsimg_stream_next(v->file_extents, &at, raw,
+		    sizeof(raw), NULL, error);
 		if (status == FSIMG_DONE)
 			return (FSIMG_OK);
 		if (status != FSIMG_OK)
@@ -1866,7 +1866,7 @@ shared_load(verify_t *v, fsimg_array_t **array, uint64_t *count,
 		status = fsimg_array_new(&v->reader->session, SHARED_BYTES,
 		    *count, array, error);
 	for (uint64_t i = 0; status == FSIMG_OK && i < *count; i++) {
-		status = fsimg_stream_next_fixed(v->shared, &at, raw, 8, error);
+		status = fsimg_stream_next(v->shared, &at, raw, 8, NULL, error);
 		if (status == FSIMG_DONE)
 			return (apfs_corrupt(error, ROLE_VERIFY,
 			    "finds its list of linked inodes short"));
@@ -2048,18 +2048,19 @@ apfs_verify(fsimg_reader_t *reader, unsigned flags,
 		*error = detail;
 	if (status == FSIMG_OK)
 		status = fsimg_stream_new(&reader->session, CLAIM_BYTES,
-		    &v->main.claims, error);
+		    CLAIM_BYTES, &v->main.claims, error);
 	if (status == FSIMG_OK)
 		status = fsimg_stream_new(&reader->session, CLAIM_BYTES,
-		    &v->pool.claims, error);
+		    CLAIM_BYTES, &v->pool.claims, error);
 	if (status == FSIMG_OK)
 		status = fsimg_stream_new(&reader->session, EVENT_BYTES,
-		    &v->extent_events, error);
+		    EVENT_BYTES, &v->extent_events, error);
 	if (status == FSIMG_OK)
 		status = fsimg_stream_new(&reader->session,
-		    APFS_FEXT_CLAIM_BYTES, &v->file_extents, error);
+		    APFS_FEXT_CLAIM_BYTES, APFS_FEXT_CLAIM_BYTES,
+		    &v->file_extents, error);
 	if (status == FSIMG_OK)
-		status = fsimg_stream_new(&reader->session, 8, &v->shared,
+		status = fsimg_stream_new(&reader->session, 8, 8, &v->shared,
 		    error);
 	if (status == FSIMG_OK)
 		status = container_pass(v, error);

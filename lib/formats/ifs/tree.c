@@ -107,8 +107,8 @@ static fsimg_status_t group_table(fsimg_reader_t *, fsimg_error_t *);
 /* Component order as one byte loop: the separator ranks below every other
  * byte, and a path never holds a NUL, so mapping '/' to 0 orders a path
  * before its siblings' longer names ("a/b" before "a-b") and after its own
- * prefixes. Records too short to hold the fixed fields order by length so
- * the order stays total; path_entry_decode() rejects them later.
+ * prefixes. The stream's shape guarantees every record holds the fixed
+ * fields.
  */
 static int
 path_compare(const void *a, size_t a_length, const void *b, size_t b_length,
@@ -117,8 +117,6 @@ path_compare(const void *a, size_t a_length, const void *b, size_t b_length,
 	const unsigned char *left = a, *right = b;
 	size_t length;
 
-	if (a_length < IFS_PATH_ENTRY_FIXED || b_length < IFS_PATH_ENTRY_FIXED)
-		return ((a_length > b_length) - (a_length < b_length));
 	length = a_length < b_length ? a_length : b_length;
 	for (size_t i = IFS_PATH_ENTRY_FIXED; i < length; i++) {
 		unsigned l = left[i] == '/' ? 0 : left[i];
@@ -134,13 +132,11 @@ path_compare(const void *a, size_t a_length, const void *b, size_t b_length,
  * order within each parent.
  */
 static int
-parent_compare(const void *a, size_t a_length, const void *b, size_t b_length,
-    void *argument FSIMG_UNUSED)
+parent_compare(const void *a, size_t a_length FSIMG_UNUSED, const void *b,
+    size_t b_length FSIMG_UNUSED, void *argument FSIMG_UNUSED)
 {
 	uint64_t left, right;
 
-	if (a_length < IFS_CHILD_FIXED || b_length < IFS_CHILD_FIXED)
-		return ((a_length > b_length) - (a_length < b_length));
 	left = fsimg_load_le64(a);
 	right = fsimg_load_le64(b);
 	return ((left > right) - (left < right));
@@ -150,8 +146,7 @@ static fsimg_status_t
 path_entry_decode(const unsigned char *bytes, size_t length,
     path_entry_t *entry, fsimg_error_t *error)
 {
-	if (length < IFS_PATH_ENTRY_FIXED || length > IFS_PATH_ENTRY_BYTES ||
-	    bytes[IFS_PATH_ENTRY_KIND] < IFS_KIND_DIRECTORY ||
+	if (bytes[IFS_PATH_ENTRY_KIND] < IFS_KIND_DIRECTORY ||
 	    bytes[IFS_PATH_ENTRY_KIND] > IFS_KIND_FIFO)
 		return (ifs_corrupt(error, "invalid ImageFS path record"));
 	entry->table_offset = fsimg_load_le32(bytes +
@@ -496,8 +491,9 @@ ifs_tree_build(fsimg_reader_t *reader, fsimg_stream_t *paths,
 	}
 	bzero(pass, sizeof(*pass));
 	pass->reader = reader;
-	status = fsimg_stream_new(&reader->session, IFS_CHILD_BYTES,
-	    &pass->children, error);
+	/* A component is never empty, unlike the root's path record. */
+	status = fsimg_stream_new(&reader->session, IFS_CHILD_FIXED + 1,
+	    IFS_CHILD_BYTES, &pass->children, error);
 	if (status == FSIMG_OK)
 		status = child_pass(pass, sorted, error);
 	if (status == FSIMG_OK)
@@ -524,8 +520,7 @@ fsimg_status_t
 ifs_child_decode(const unsigned char *bytes, size_t length, ifs_child_t *child,
     fsimg_error_t *error)
 {
-	if (length <= IFS_CHILD_FIXED || length > IFS_CHILD_BYTES ||
-	    bytes[IFS_CHILD_KIND] < IFS_KIND_DIRECTORY ||
+	if (bytes[IFS_CHILD_KIND] < IFS_KIND_DIRECTORY ||
 	    bytes[IFS_CHILD_KIND] > IFS_KIND_FIFO)
 		return (ifs_corrupt(error, "invalid ImageFS child record"));
 	child->parent = fsimg_load_le64(bytes + IFS_CHILD_PARENT);

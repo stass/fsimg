@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "fsimg-endian.h"
+#include "meta-frame.h"
 #include "source.h"
 #include "test.h"
 #include "entry-log.h"
@@ -585,10 +586,15 @@ test_inspection_failure(void)
 	fixture_close(&fixture);
 }
 
+/* A child record too short for a parent, an ID and a one-byte name is
+ * damaged scratch: the children stream's shape refuses it before the child
+ * decoder loads a field.
+ */
 static void
 test_short_child_record(void)
 {
 	catalog_fixture_t fixture;
+	fsimg_error_t error;
 	unsigned char payload[12] = { 0 };
 
 	fixture_open(&fixture, 2);
@@ -596,12 +602,16 @@ test_short_child_record(void)
 	fixture.writer->state = FSIMG_WRITER_PREPARING;
 	CHECK(fsimg_array_new(&fixture.writer->session, FSIMG_CATALOG_INDEX_SIZE,
 	    2, &fixture.writer->index, NULL) == FSIMG_OK);
-	CHECK(fsimg_stream_new(&fixture.writer->session, 512,
-	    &fixture.writer->children, NULL) == FSIMG_OK);
-	CHECK(fsimg_stream_append(fixture.writer->children, payload,
-	    sizeof(payload), NULL, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_new(&fixture.writer->session, FSIMG_CATALOG_CHILD_MIN,
+	    fixture.writer->record_capacity, &fixture.writer->children,
+	    NULL) == FSIMG_OK);
+	append_scratch_frame(fixture.writer->children, payload, sizeof(payload));
 	CHECK(fsimg_stream_seal(fixture.writer->children, NULL) == FSIMG_OK);
-	CHECK(fsimg_catalog_count_children(fixture.writer, NULL) == FSIMG_ECORRUPT);
+	CHECK(fsimg_catalog_count_children(fixture.writer, &error) ==
+	    FSIMG_ECORRUPT);
+	CHECK(error.operation == FSIMG_OP_METADATA);
+	CHECK(strcmp(error.message,
+	    "metadata scratch record has the wrong length") == 0);
 	fixture_close(&fixture);
 }
 
@@ -609,7 +619,8 @@ static void
 test_child_order(void)
 {
 	catalog_fixture_t fixture;
-	unsigned char payload[18] = { 0 };
+	fsimg_error_t error;
+	unsigned char payload[FSIMG_CATALOG_CHILD_MIN] = { 0 };
 
 	for (unsigned scenario = 0; scenario < 2; scenario++) {
 		fixture_open(&fixture, 2);
@@ -617,7 +628,8 @@ test_child_order(void)
 		fixture.writer->state = FSIMG_WRITER_PREPARING;
 		CHECK(fsimg_array_new(&fixture.writer->session, FSIMG_CATALOG_INDEX_SIZE,
 		    5, &fixture.writer->index, NULL) == FSIMG_OK);
-		CHECK(fsimg_stream_new(&fixture.writer->session, 512,
+		CHECK(fsimg_stream_new(&fixture.writer->session,
+		    FSIMG_CATALOG_CHILD_MIN, fixture.writer->record_capacity,
 		    &fixture.writer->children, NULL) == FSIMG_OK);
 		fsimg_store_le64(payload, scenario == 0 ? 0 : 2);
 		fsimg_store_le64(payload + 8, scenario == 0 ? 2 : 3);
@@ -637,7 +649,11 @@ test_child_order(void)
 			    sizeof(payload), NULL, NULL) == FSIMG_OK);
 		}
 		CHECK(fsimg_stream_seal(fixture.writer->children, NULL) == FSIMG_OK);
-		CHECK(fsimg_catalog_count_children(fixture.writer, NULL) == FSIMG_ECORRUPT);
+		CHECK(fsimg_catalog_count_children(fixture.writer, &error) ==
+		    FSIMG_ECORRUPT);
+		CHECK(strcmp(error.message, scenario == 0 ?
+		    "catalog child names are not strictly ordered" :
+		    "catalog child parents are not ordered") == 0);
 		fixture_close(&fixture);
 	}
 }

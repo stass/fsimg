@@ -334,13 +334,11 @@ locator_visit(void *argument, const fsimg_extent_t *extent,
 }
 
 static int
-locator_compare(const void *a, size_t alen, const void *b, size_t blen,
-    void *argument FSIMG_UNUSED)
+locator_compare(const void *a, size_t alen FSIMG_UNUSED, const void *b,
+    size_t blen FSIMG_UNUSED, void *argument FSIMG_UNUSED)
 {
 	uint32_t left, right;
 
-	if (alen != LOCATOR_RECORD_BYTES || blen != LOCATOR_RECORD_BYTES)
-		return ((alen > blen) - (alen < blen));
 	left = fsimg_load_le32(a);
 	right = fsimg_load_le32(b);
 	return ((left > right) - (left < right));
@@ -360,7 +358,7 @@ qnx4_locator_build(fsimg_reader_t *reader, fsimg_extent_index_t *index,
 	locator->count = 0;
 	sorted = NULL;
 	status = fsimg_stream_new(&reader->session, LOCATOR_RECORD_BYTES,
-	    &fill.stream, error);
+	    LOCATOR_RECORD_BYTES, &fill.stream, error);
 	if (status == FSIMG_OK)
 		status = fsimg_extent_index_walk(index, locator_visit, &fill,
 		    error);
@@ -374,8 +372,8 @@ qnx4_locator_build(fsimg_reader_t *reader, fsimg_extent_index_t *index,
 		    fill.count, &locator->runs, error);
 	cursor = 0;
 	while (status == FSIMG_OK && locator->count < fill.count) {
-		status = fsimg_stream_next_fixed(sorted, &cursor, record,
-		    sizeof(record), error);
+		status = fsimg_stream_next(sorted, &cursor, record,
+		    sizeof(record), NULL, error);
 		if (status == FSIMG_OK)
 			status = fsimg_array_set(locator->runs, locator->count,
 			    record, error);

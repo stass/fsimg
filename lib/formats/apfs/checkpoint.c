@@ -394,8 +394,8 @@ candidates_select(apfs_container_t *container, fsimg_store_t *slots,
 		status = fsimg_stream_sort(candidates, candidate_compare, NULL,
 		    NULL, &sorted, error);
 	while (status == FSIMG_OK) {
-		status = fsimg_stream_next_fixed(sorted, &cursor, raw,
-		    sizeof(raw), error);
+		status = fsimg_stream_next(sorted, &cursor, raw,
+		    sizeof(raw), NULL, error);
 		if (status == FSIMG_DONE) {
 			status = FSIMG_OK;
 			break;
@@ -570,8 +570,8 @@ mappings_check(apfs_container_t *container, fsimg_stream_t *stream,
 	status = fsimg_stream_sort(stream, mapping_address_compare, NULL, NULL,
 	    &sorted, error);
 	while (status == FSIMG_OK) {
-		status = fsimg_stream_next_fixed(sorted, &cursor, raw,
-		    sizeof(raw), error);
+		status = fsimg_stream_next(sorted, &cursor, raw,
+		    sizeof(raw), NULL, error);
 		if (status == FSIMG_DONE) {
 			status = FSIMG_OK;
 			break;
@@ -610,8 +610,8 @@ mappings_index(apfs_container_t *container, fsimg_stream_t *stream,
 		status = fsimg_store_new(&container->reader->session,
 		    &container->mappings, error);
 	while (status == FSIMG_OK) {
-		status = fsimg_stream_next_fixed(sorted, &cursor, raw,
-		    sizeof(raw), error);
+		status = fsimg_stream_next(sorted, &cursor, raw,
+		    sizeof(raw), NULL, error);
 		if (status == FSIMG_DONE) {
 			status = FSIMG_OK;
 			break;
@@ -741,7 +741,7 @@ checkpoint_load(apfs_container_t *container, const apfs_nx_t *block0,
 	container->block_count = nx.block_count;
 
 	status = fsimg_stream_new(&container->reader->session, MAPPING_BYTES,
-	    &stream, error);
+	    MAPPING_BYTES, &stream, error);
 	for (uint32_t j = 0; status == FSIMG_OK && j + 1 < nx.desc_len; j++) {
 		slot = (uint32_t)(((uint64_t)nx.desc_index + j) % ring);
 		status = slot_get(slots, slot, &map, error);
@@ -824,7 +824,7 @@ apfs_checkpoint_open(fsimg_reader_t *reader, const apfs_obj_t *header,
 	status = fsimg_store_new(&reader->session, &slots, error);
 	if (status == FSIMG_OK)
 		status = fsimg_stream_new(&reader->session, CANDIDATE_BYTES,
-		    &candidates, error);
+		    CANDIDATE_BYTES, &candidates, error);
 	if (status == FSIMG_OK)
 		status = ring_scan(container, block0, window, slots, candidates,
 		    error);

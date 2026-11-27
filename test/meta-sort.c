@@ -5,6 +5,7 @@
 
 #include <sys/types.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 
 #include <errno.h>
 #include <fcntl.h>
@@ -32,6 +33,19 @@ typedef struct sort_record {
 	const void	*bytes;
 	size_t		 length;
 } sort_record_t;
+
+/* Damage written into the sort's spilled runs when the merge begins; see
+ * test_merge_refuses_wrong_shape.
+ */
+typedef struct merge_damage {
+	bool		 scratch_before[1024];
+	uint32_t	 minimum;
+	uint32_t	 maximum;
+	uint32_t	 length;
+	uint64_t	 comparisons;
+	uint64_t	 comparisons_at_damage;
+	bool		 damaged;
+} merge_damage_t;
 
 typedef struct sort_fixture {
 	fsimg_ctx_t	*ctx;
@@ -65,6 +79,12 @@ static void test_failures(void);
 static void test_cancellation(void);
 static void test_corruption_and_limits(void);
 static void test_scale(void);
+static bool scratch_descriptor(int);
+static int new_scratch_descriptor(const merge_damage_t *);
+static void damage_first_run(void *, const fsimg_progress_t *);
+static int shape_compare(const void *, size_t, const void *, size_t, void *);
+static void check_merge_refuses(uint32_t, uint32_t, uint32_t);
+static void test_merge_refuses_wrong_shape(void);
 static int scale_compare(const void *, size_t, const void *, size_t, void *);
 
 static bool
@@ -112,7 +132,7 @@ fixture_open(sort_fixture_t *fixture, uint32_t pages, bool scratch,
 	fsimg_session_init(&fixture->session, fixture->ctx, "sort fixture", 0);
 	CHECK(fsimg_test_meta_cache(fixture->ctx, pages, NULL) == FSIMG_OK);
 	CHECK(fsimg_ctx_get_stats(fixture->ctx, &fixture->baseline, NULL) == FSIMG_OK);
-	CHECK(fsimg_stream_new(&fixture->session, maximum, &fixture->input, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_new(&fixture->session, 0, maximum, &fixture->input, NULL) == FSIMG_OK);
 }
 
 static void
@@ -168,7 +188,7 @@ record_compare(const void *a, size_t a_length, const void *b, size_t b_length,
 	fixture->comparisons++;
 	if (fixture->check_reentry) {
 		CHECK(fsimg_ctx_get_stats(fixture->ctx, &stats, NULL) == FSIMG_ESTATE);
-		CHECK(fsimg_stream_new(&fixture->session, 1, &unexpected, NULL) == FSIMG_ESTATE);
+		CHECK(fsimg_stream_new(&fixture->session, 1, 1, &unexpected, NULL) == FSIMG_ESTATE);
 		CHECK(unexpected == NULL);
 		fsimg_stream_free(fixture->input);
 		fixture->check_reentry = false;
@@ -533,6 +553,145 @@ test_cancellation(void)
 	fixture_close(&fixture);
 }
 
+/* A metadata store's spill file: a regular file starting with its magic. */
+static bool
+scratch_descriptor(int fd)
+{
+	struct stat st;
+	unsigned char magic[6];
+
+	return (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+	    pread(fd, magic, sizeof(magic), 0) == (ssize_t)sizeof(magic) &&
+	    bcmp(magic, "FSMETA", sizeof(magic)) == 0);
+}
+
+/* The one spill file opened since the snapshot in damage->scratch_before. */
+static int
+new_scratch_descriptor(const merge_damage_t *damage)
+{
+	int found = -1;
+
+	for (int fd = 0; fd < 1024; fd++) {
+		if (!damage->scratch_before[fd] && scratch_descriptor(fd)) {
+			CHECK(found == -1);
+			found = fd;
+		}
+	}
+	CHECK(found != -1);
+	return (found);
+}
+
+/* Progress callback: at the merge's first poll, rewrite the length of the
+ * first record of the first spilled run. Run generation creates exactly one
+ * store, so the only spill file opened during the sort holds the runs. The
+ * record's frame follows the store's 16-byte file header and the run's
+ * 16-byte header; checking that frame first makes a layout change fail
+ * loudly rather than leave the merge undamaged. The rewrite reaches the
+ * merge only because the caller's two-page metadata cache has already
+ * evicted the runs store's first page; a cached copy would hide it and the
+ * sort would succeed.
+ */
+static void
+damage_first_run(void *argument, const fsimg_progress_t *state)
+{
+	const off_t store_header = 16, run_header = 16;
+	const off_t offset = store_header + run_header;
+	merge_damage_t *damage = argument;
+	unsigned char frame[8];
+	int runs_fd;
+
+	if (damage->damaged || state->phase == NULL ||
+	    strcmp(state->phase, "metadata merge") != 0)
+		return;
+	runs_fd = new_scratch_descriptor(damage);
+	CHECK(pread(runs_fd, frame, sizeof(frame), offset) ==
+	    (ssize_t)sizeof(frame));
+	CHECK(fsimg_load_le32(frame) == 1);
+	CHECK(fsimg_load_le32(frame + 4) >= damage->minimum &&
+	    fsimg_load_le32(frame + 4) <= damage->maximum);
+	fsimg_store_le32(frame + 4, damage->length);
+	CHECK(pwrite(runs_fd, frame, sizeof(frame), offset) ==
+	    (ssize_t)sizeof(frame));
+	damage->comparisons_at_damage = damage->comparisons;
+	damage->damaged = true;
+}
+
+/* Byte order, shorter first; every record compared must fit the shape. */
+static int
+shape_compare(const void *a, size_t a_length, const void *b, size_t b_length,
+    void *argument)
+{
+	merge_damage_t *damage = argument;
+	int order;
+
+	damage->comparisons++;
+	CHECK(a_length >= damage->minimum && a_length <= damage->maximum);
+	CHECK(b_length >= damage->minimum && b_length <= damage->maximum);
+	order = memcmp(a, b, a_length < b_length ? a_length : b_length);
+	if (order != 0)
+		return (order);
+	return ((a_length > b_length) - (a_length < b_length));
+}
+
+/* Sort 1024 well-formed records of shape [minimum, maximum] through runs of
+ * a few records each, damage the first spilled record to length when the
+ * merge begins, and expect the merge to refuse it as damaged scratch before
+ * it compares anything, publishing nothing.
+ */
+static void
+check_merge_refuses(uint32_t minimum, uint32_t maximum, uint32_t length)
+{
+	const fsimg_sort_options_t options = { .run_bytes = 1024 };
+	merge_damage_t damage = { .minimum = minimum, .maximum = maximum,
+	    .length = length };
+	sort_fixture_t fixture;
+	fsimg_stream_t *output;
+	fsimg_error_t error;
+	unsigned char record[64];
+
+	CHECK(maximum <= sizeof(record) && minimum >= 4);
+	fixture_open(&fixture, 2, true, maximum);
+	fsimg_stream_free(fixture.input);
+	CHECK(fsimg_stream_new(&fixture.session, minimum, maximum,
+	    &fixture.input, NULL) == FSIMG_OK);
+	/* The multiplicative hash scrambles the keys, so every run has to
+	 * be sorted and the merge has to interleave runs.
+	 */
+	for (uint32_t i = 0; i < 1024; i++) {
+		memset(record, (int)(i & 0xff), sizeof(record));
+		fsimg_store_be32(record, i * 2654435761u);
+		CHECK(fsimg_stream_append(fixture.input, record,
+		    minimum + i % (maximum - minimum + 1), NULL, NULL) == FSIMG_OK);
+	}
+	CHECK(fsimg_stream_seal(fixture.input, NULL) == FSIMG_OK);
+	for (int fd = 0; fd < 1024; fd++)
+		damage.scratch_before[fd] = scratch_descriptor(fd);
+	fixture.ctx->options.progress = damage_first_run;
+	fixture.ctx->options.progress_argument = &damage;
+	CHECK(fsimg_stream_sort(fixture.input, shape_compare, &damage,
+	    &options, &output, &error) == FSIMG_ECORRUPT);
+	CHECK(damage.damaged);
+	CHECK(output == NULL);
+	CHECK(error.operation == FSIMG_OP_METADATA);
+	CHECK(strcmp(error.message,
+	    "metadata scratch record has the wrong length") == 0);
+	CHECK(damage.comparisons == damage.comparisons_at_damage);
+	fixture_close(&fixture);
+}
+
+/* Run generation checks every input frame, so a record outside the shape
+ * can reach the merge only by damage to the spilled runs; the merge's own
+ * frame check refuses it, for a fixed-size and a variable-length shape.
+ */
+static void
+test_merge_refuses_wrong_shape(void)
+{
+	check_merge_refuses(8, 8, 7);
+	check_merge_refuses(8, 8, 9);
+	check_merge_refuses(8, 16, 7);
+	check_merge_refuses(8, 16, 17);
+}
+
 static void
 test_corruption_and_limits(void)
 {
@@ -694,6 +853,7 @@ main(int argc, char **argv)
 	test_failures();
 	test_cancellation();
 	test_corruption_and_limits();
+	test_merge_refuses_wrong_shape();
 	test_sort_memory_tracks_input();
 	test_run_buffer_limits();
 	return (0);

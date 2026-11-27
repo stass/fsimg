@@ -245,8 +245,8 @@ next_reservation(fat_alias_cursor_t *cursor, fsimg_error_t *error)
 	unsigned char raw[16];
 	fsimg_status_t status;
 
-	status = fsimg_stream_next_fixed(cursor->stream, &cursor->offset, raw,
-	    sizeof(raw), error);
+	status = fsimg_stream_next(cursor->stream, &cursor->offset, raw,
+	    sizeof(raw), NULL, error);
 	cursor->available = status == FSIMG_OK;
 	if (status == FSIMG_DONE)
 		return (FSIMG_OK);
@@ -367,11 +367,12 @@ fsimg_fat_write_names(fat_plan_t *plan, fsimg_error_t *error)
 	fsimg_status_t status;
 
 	names = reservations = sorted = NULL;
-	status = fsimg_stream_new(&plan->common.writer->session, 8 + FAT_KEY_BYTES,
-	    &names, error);
+	status = fsimg_stream_new(&plan->common.writer->session, 8,
+	    8 + FAT_KEY_BYTES, &names, error);
 	if (status != FSIMG_OK)
 		goto done;
-	status = fsimg_stream_new(&plan->common.writer->session, 16, &reservations, error);
+	status = fsimg_stream_new(&plan->common.writer->session, 16, 16,
+	    &reservations, error);
 	if (status != FSIMG_OK)
 		goto done;
 	status = collect_names(plan, names, reservations, error);

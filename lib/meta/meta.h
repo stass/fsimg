@@ -39,11 +39,22 @@ uint64_t fsimg_meta_cache_max_bytes(uint64_t);
  * record, including when the payload is empty. Offsets name frame starts.
  * end is the stream's length; the store beneath can be longer after a
  * rewind, and bytes past end are never read.
+ *
+ * A stream's record shape is fixed when it is created: every record is
+ * between min_record and max_record bytes long, and a fixed-size stream has
+ * the two equal. min_record is the prefix every consumer of the stream
+ * decodes without further checks. The shape is enforced where a frame's
+ * length is decoded (fsimg_record_length), so readers, the sort's run
+ * generation and merge, and every comparator only ever see records that
+ * fit it; a sorted stream has its input's shape. Appending a record that
+ * does not fit is a caller bug (FSIMG_ESTATE); reading one is damaged
+ * scratch (FSIMG_ECORRUPT).
  */
 struct fsimg_stream {
 	fsimg_store_t	*store;
 	uint64_t	 count;
 	uint64_t	 end;
+	uint32_t	 min_record;
 	uint32_t	 max_record;
 	bool		 sealed;
 };
@@ -58,21 +69,23 @@ typedef struct fsimg_stream_mark {
 	uint64_t	 count;
 } fsimg_stream_mark_t;
 
-fsimg_status_t fsimg_stream_new(fsimg_session_t *, uint32_t, fsimg_stream_t **,
-    fsimg_error_t *);
+/* Create a stream whose records are minimum to maximum bytes long. */
+fsimg_status_t fsimg_stream_new(fsimg_session_t *, uint32_t, uint32_t,
+    fsimg_stream_t **, fsimg_error_t *);
 void fsimg_stream_free(fsimg_stream_t *);
 fsimg_status_t fsimg_stream_append(fsimg_stream_t *, const void *, size_t,
     uint64_t *, fsimg_error_t *);
 fsimg_status_t fsimg_stream_seal(fsimg_stream_t *, fsimg_error_t *);
+/* Copy the record at the cursor into a buffer of the given capacity and
+ * advance past it. The length, when not NULL, receives the record's length.
+ * A reader of a fixed-size stream passes NULL, since the shape fixes it;
+ * a NULL length on any stream but a fixed one of exactly capacity bytes is
+ * FSIMG_ESTATE. A record that does not fit the stream's shape is
+ * FSIMG_ECORRUPT, one longer than the buffer FSIMG_ERANGE; each leaves the
+ * buffer and cursor unchanged.
+ */
 fsimg_status_t fsimg_stream_next(fsimg_stream_t *, uint64_t *, void *, size_t,
     size_t *, fsimg_error_t *);
-/* Read a record that must be exactly the given size, the read every reader
- * of fixed-size records uses. A record of any other length is damaged
- * scratch: FSIMG_ECORRUPT, with the buffer and cursor left unchanged, so a
- * caller never decodes the bytes of a wrong-length record.
- */
-fsimg_status_t fsimg_stream_next_fixed(fsimg_stream_t *, uint64_t *, void *,
-    size_t, fsimg_error_t *);
 fsimg_stream_mark_t fsimg_stream_mark(const fsimg_stream_t *);
 fsimg_status_t fsimg_stream_rewind(fsimg_stream_t *, fsimg_stream_mark_t,
     fsimg_error_t *);
@@ -208,9 +221,12 @@ fsimg_status_t fsimg_stream_sort(fsimg_stream_t *, fsimg_compare_fn_t,
 /* The default run buffer under a memory budget: an eighth, at most 4 MiB. */
 size_t fsimg_sort_run_bytes(uint64_t);
 
-/* Shared frame codec also bounds records inside a sort run. */
+/* Shared frame codec: decodes the length of the frame at an offset and
+ * refuses one outside the stream shape [minimum, maximum], for streams and
+ * for the records inside a sort run alike.
+ */
 fsimg_status_t fsimg_record_length(fsimg_store_t *, uint64_t, uint64_t,
-    uint32_t, uint32_t *, fsimg_error_t *);
+    uint32_t, uint32_t, uint32_t *, fsimg_error_t *);
 fsimg_status_t fsimg_record_append(fsimg_store_t *, const void *, uint32_t,
     fsimg_error_t *);
 

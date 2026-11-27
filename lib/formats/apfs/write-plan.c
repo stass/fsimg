@@ -644,11 +644,6 @@ check_collisions(apfs_planner_t *planner, fsimg_error_t *error)
 			    error);
 		if (status != FSIMG_OK)
 			break;
-		if (length < COLLISION_FIXED) {
-			status = writer_error(FSIMG_ESTATE,
-			    "APFS collision record is inconsistent", error);
-			break;
-		}
 		if (previous_length == length &&
 		    fsimg_load_le64(planner->previous) ==
 		    fsimg_load_le64(planner->frame) &&
@@ -1485,10 +1480,11 @@ apfs_write_plan(fsimg_writer_t *writer, fsimg_error_t *error)
 	planner->plan = plan;
 	planner->writer = writer;
 
-	status = fsimg_stream_new(&writer->session, COLLISION_MAX,
-	    &planner->collisions, error);
+	status = fsimg_stream_new(&writer->session, COLLISION_FIXED,
+	    COLLISION_MAX, &planner->collisions, error);
 	if (status == FSIMG_OK)
 		status = fsimg_stream_new(&writer->session,
+		    APFS_WRITE_FRAME_FIXED + APFS_JKEY_BYTES,
 		    APFS_WRITE_RECORD_MAX, &planner->unsorted, error);
 	if (status == FSIMG_OK)
 		status = run_passes(planner, error);

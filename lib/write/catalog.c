@@ -314,8 +314,7 @@ decode_entry(fsimg_writer_t *writer, const unsigned char *bytes, size_t length,
 	fsimg_status_t status;
 
 	bzero(out, sizeof(*out));
-	if (length <= FSIMG_CATALOG_HEADER ||
-	    strnlen((const char *)bytes + FSIMG_CATALOG_HEADER,
+	if (strnlen((const char *)bytes + FSIMG_CATALOG_HEADER,
 	    length - FSIMG_CATALOG_HEADER) != length - FSIMG_CATALOG_HEADER - 1)
 		return (fsimg_error_set(error, FSIMG_ECORRUPT, 0,
 		    FSIMG_OP_CATALOG, "invalid catalog record path framing"));
@@ -355,9 +354,8 @@ path_compare(const void *a, size_t a_length, const void *b, size_t b_length,
 
 	/* Delimiters sort before component bytes, independently of ASCII '/'.
 	 * This keeps every parent's descendants ahead of its longer siblings.
+	 * The entries stream's shape guarantees each record holds its header.
 	 */
-	if (a_length <= FSIMG_CATALOG_HEADER || b_length <= FSIMG_CATALOG_HEADER)
-		return ((a_length > b_length) - (a_length < b_length));
 	left += FSIMG_CATALOG_HEADER;
 	right += FSIMG_CATALOG_HEADER;
 	a_length -= FSIMG_CATALOG_HEADER;
@@ -401,8 +399,7 @@ entry_compare(const void *a, size_t a_length, const void *b, size_t b_length,
 	int order;
 
 	order = path_compare(a, a_length, b, b_length, argument);
-	if (order != 0 || a_length <= FSIMG_CATALOG_HEADER ||
-	    b_length <= FSIMG_CATALOG_HEADER)
+	if (order != 0)
 		return (order);
 	order = rank_compare(a, b);
 	if (order != 0)
@@ -419,8 +416,6 @@ child_compare(const void *a, size_t a_length, const void *b, size_t b_length,
 	size_t common;
 	int order;
 
-	if (a_length <= 16 || b_length <= 16)
-		return ((a_length > b_length) - (a_length < b_length));
 	a_parent = fsimg_load_le64(left);
 	b_parent = fsimg_load_le64(right);
 	if (a_parent != b_parent)
@@ -666,7 +661,7 @@ fsimg_catalog_decode_child(fsimg_writer_t *writer, size_t length,
 	fsimg_status_t status;
 
 	bzero(child, sizeof(*child));
-	if (length < 18 || length - 16 > writer->ctx->options.max_path_bytes)
+	if (length - 16 > writer->ctx->options.max_path_bytes)
 		goto invalid;
 	child->parent_id = fsimg_load_le64(writer->record);
 	child->id = fsimg_load_le64(writer->record + 8);
@@ -774,8 +769,8 @@ fsimg_catalog_prepare(fsimg_writer_t *writer, const fsimg_sort_options_t *option
 	    writer->collected + 1, &writer->index, error);
 	if (status != FSIMG_OK)
 		return (status);
-	status = fsimg_stream_new(&writer->session, writer->record_capacity,
-	    &children, error);
+	status = fsimg_stream_new(&writer->session, FSIMG_CATALOG_CHILD_MIN,
+	    writer->record_capacity, &children, error);
 	if (status != FSIMG_OK)
 		return (status);
 	status = index_entries(writer, children, error);

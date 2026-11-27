@@ -139,7 +139,7 @@ start_accounting(fsimg_reader_t *reader, fsimg_error_t *error)
 	fsimg_status_t status;
 
 	status = fsimg_stream_new(&reader->session, REFERENCE_BYTES,
-	    &qnx4->references, error);
+	    REFERENCE_BYTES, &qnx4->references, error);
 	if (status != FSIMG_OK)
 		return (status);
 	if (qnx4->names == NULL)
@@ -150,13 +150,11 @@ start_accounting(fsimg_reader_t *reader, fsimg_error_t *error)
 }
 
 static int
-reference_compare(const void *a, size_t alen, const void *b, size_t blen,
-    void *argument FSIMG_UNUSED)
+reference_compare(const void *a, size_t alen FSIMG_UNUSED, const void *b,
+    size_t blen FSIMG_UNUSED, void *argument FSIMG_UNUSED)
 {
 	uint32_t left, right;
 
-	if (alen != REFERENCE_BYTES || blen != REFERENCE_BYTES)
-		return ((alen > blen) - (alen < blen));
 	left = fsimg_load_le32(a);
 	right = fsimg_load_le32(b);
 	return ((left > right) - (left < right));
@@ -173,7 +171,7 @@ reference_next(fsimg_stream_t *sorted, uint64_t *cursor, uint64_t *next,
 	fsimg_status_t status;
 
 	*next = UINT64_MAX;
-	status = fsimg_stream_next_fixed(sorted, cursor, record, sizeof(record),
+	status = fsimg_stream_next(sorted, cursor, record, sizeof(record), NULL,
 	    error);
 	if (status == FSIMG_DONE)
 		return (FSIMG_OK);

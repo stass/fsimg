@@ -30,6 +30,8 @@ typedef struct sort_state {
 	fsimg_compare_fn_t compare;
 	void		*argument;
 	const char	*phase;
+	/* The input stream's record shape, enforced on every frame read. */
+	uint32_t	 minimum;
 	uint32_t	 maximum;
 } sort_state_t;
 
@@ -258,7 +260,7 @@ generate_runs(sort_state_t *sort, fsimg_stream_t *input, size_t run_bytes,
 		used = 0;
 		while (cursor < end && count < capacity) {
 			status = fsimg_record_length(input->store, cursor, end,
-			    sort->maximum, &length, error);
+			    sort->minimum, sort->maximum, &length, error);
 			if (status != FSIMG_OK)
 				goto done;
 			/* A record that does not fit ends the run; one that
@@ -352,7 +354,7 @@ advance_cursor(sort_state_t *sort, fsimg_store_t *store,
 		return (FSIMG_DONE);
 	}
 	status = fsimg_record_length(store, cursor->offset, cursor->end,
-	    sort->maximum, &cursor->length, error);
+	    sort->minimum, sort->maximum, &cursor->length, error);
 	if (status != FSIMG_OK)
 		return (status);
 	status = fsimg_store_read(store, cursor->offset + 8, record,
@@ -568,7 +570,8 @@ publish_result(sort_state_t *sort, fsimg_store_t *runs, uint64_t count,
 	uint64_t next;
 	fsimg_status_t status;
 
-	status = fsimg_stream_new(sort->session, sort->maximum, &result, error);
+	status = fsimg_stream_new(sort->session, sort->minimum, sort->maximum,
+	    &result, error);
 	if (status != FSIMG_OK)
 		return (status);
 	record = fsimg_alloc(sort->ctx, sort->maximum == 0 ? 1 : sort->maximum,
@@ -638,6 +641,7 @@ fsimg_stream_sort(fsimg_stream_t *input, fsimg_compare_fn_t compare,
 		    FSIMG_OP_METADATA, "missing sort argument"));
 	sort.ctx = fsimg_store_context(input->store);
 	sort.session = fsimg_store_session(input->store);
+	sort.minimum = input->min_record;
 	sort.maximum = input->max_record;
 	sort.phase = "metadata runs";
 	status = fsimg_ctx_ready(sort.ctx, error);

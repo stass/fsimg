@@ -170,8 +170,7 @@ record_parse(const fsimg_reader_t *reader, size_t length, record_view_t *view,
 	name_class_t class;
 	fsimg_status_t status;
 
-	if (length <= RECORD_NAME || (record[0] != NAME_DELIVERED &&
-	    record[0] != NAME_OMITTED))
+	if (record[0] != NAME_DELIVERED && record[0] != NAME_OMITTED)
 		return (corrupt(error, "invalid prepared directory record"));
 	view->name = (const char *)record + RECORD_NAME;
 	limit = length - RECORD_NAME < FSIMG_DIRECTORY_NAME_BYTES ?
@@ -320,8 +319,6 @@ key_compare(const void *a, size_t alen, const void *b, size_t blen,
 	size_t length;
 	int comparison;
 
-	if (alen < 8 || blen < 8)
-		return ((alen > blen) - (alen < blen));
 	length = alen < blen ? alen - 8 : blen - 8;
 	comparison = memcmp(left + 8, right + 8, length);
 	if (comparison != 0 || alen != blen)
@@ -439,10 +436,6 @@ validate_namespace(fsimg_directory_build_t *build, fsimg_error_t *error)
 		}
 		if (status != FSIMG_OK)
 			break;
-		if (length < 8) {
-			status = corrupt(error, "invalid namespace key record");
-			break;
-		}
 		if (previous_length == length &&
 		    bcmp(previous + 8, current + 8, length - 8) == 0 &&
 		    fsimg_load_le64(previous) != fsimg_load_le64(current)) {
@@ -485,8 +478,8 @@ build_listing(fsimg_directory_build_t *build, fsimg_error_t *failure)
 	fsimg_reader_t *reader = build->reader;
 	fsimg_status_t status;
 
-	status = fsimg_stream_new(&reader->session, KEY_RECORD_BYTES, &build->keys,
-	    failure);
+	status = fsimg_stream_new(&reader->session, 8, KEY_RECORD_BYTES,
+	    &build->keys, failure);
 	if (status != FSIMG_OK)
 		return (status);
 	status = reader->ops->prepare(reader, build, failure);
@@ -592,8 +585,8 @@ walk_start(fsimg_reader_t *reader, fsimg_error_t *error)
 	walk->omitted = fsimg_alloc(reader->ctx, classes, &detail);
 	if (walk->omitted == NULL)
 		goto failed;
-	status = fsimg_stream_new(&reader->session, FSIMG_DIRECTORY_RECORD_BYTES,
-	    &walk->records, error);
+	status = fsimg_stream_new(&reader->session, RECORD_NAME + 1,
+	    FSIMG_DIRECTORY_RECORD_BYTES, &walk->records, error);
 	if (status != FSIMG_OK)
 		goto released;
 	/* Only a complete walker is published; preparing the root needs it. */

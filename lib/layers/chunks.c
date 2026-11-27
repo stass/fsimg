@@ -251,14 +251,12 @@ record_decode(const unsigned char *raw, fsimg_chunk_t *chunk)
  * pass rejects, so their relative order does not matter.
  */
 static int
-record_compare(const void *left, size_t left_length, const void *right,
-    size_t right_length, void *argument FSIMG_UNUSED)
+record_compare(const void *left, size_t left_length FSIMG_UNUSED,
+    const void *right, size_t right_length FSIMG_UNUSED,
+    void *argument FSIMG_UNUSED)
 {
 	uint64_t a, b;
 
-	if (left_length != CHUNK_RECORD_BYTES || right_length != CHUNK_RECORD_BYTES)
-		return (left_length < right_length ? -1 :
-		    left_length > right_length);
 	a = fsimg_load_le64((const unsigned char *)left + RECORD_DISK_OFFSET);
 	b = fsimg_load_le64((const unsigned char *)right + RECORD_DISK_OFFSET);
 	return (a < b ? -1 : a > b);
@@ -283,8 +281,8 @@ fsimg_chunk_index_new(fsimg_session_t *session, const char *owner,
 	index->disk_bytes = disk_bytes;
 	index->data_offset = data_offset;
 	index->data_bytes = data_bytes;
-	status = fsimg_stream_new(session, CHUNK_RECORD_BYTES, &index->appended,
-	    error);
+	status = fsimg_stream_new(session, CHUNK_RECORD_BYTES,
+	    CHUNK_RECORD_BYTES, &index->appended, error);
 	if (status != FSIMG_OK) {
 		fsimg_dealloc(index);
 		return (status);
@@ -359,8 +357,8 @@ tile_records(fsimg_chunk_index_t *index, fsimg_stream_t *sorted,
 	expected = 0;
 	capacity = 0;
 	for (record = 0;; record++) {
-		status = fsimg_stream_next_fixed(sorted, &cursor, raw,
-		    sizeof(raw), error);
+		status = fsimg_stream_next(sorted, &cursor, raw,
+		    sizeof(raw), NULL, error);
 		if (status == FSIMG_DONE)
 			break;
 		if (status != FSIMG_OK)

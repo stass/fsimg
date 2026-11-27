@@ -142,7 +142,7 @@ prepare_names(exfat_plan_t *plan, fsimg_error_t *error)
 	status = exfat_layout_set(plan, 0, &row, error);
 	if (status != FSIMG_OK)
 		return (status);
-	status = fsimg_stream_new(&writer->session, 518, &keys, error);
+	status = fsimg_stream_new(&writer->session, 8, 518, &keys, error);
 	if (status != FSIMG_OK)
 		return (status);
 	for (uint64_t id = 1; id <= writer->count; id++) {

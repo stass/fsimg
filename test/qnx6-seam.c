@@ -9,6 +9,7 @@
 #include "test.h"
 #include "../lib/formats/qnx6/verify.c"
 #include "../lib/formats/qnx6/bitmap.c"
+#include "meta-frame.h"
 
 typedef struct memory_image {
 	unsigned char	*bytes;
@@ -96,16 +97,16 @@ open_reader(fsimg_ctx_t *ctx, memory_image_t *image, fsimg_io_t **io,
 	CHECK(fsimg_reader_open(ctx, *io, NULL, reader, NULL) == FSIMG_OK);
 }
 
-/* One sealed scratch record, with capacity for the supplied record. */
+/* A one-record fixed-size stream whose record may be damaged scratch. */
 static fsimg_stream_t *
 record_stream(fsimg_reader_t *reader, uint32_t capacity, const void *record,
     size_t length)
 {
 	fsimg_stream_t *stream;
 
-	CHECK(fsimg_stream_new(&reader->session, capacity, &stream, NULL) ==
-	    FSIMG_OK);
-	CHECK(fsimg_stream_append(stream, record, length, NULL, NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_new(&reader->session, capacity, capacity,
+	    &stream, NULL) == FSIMG_OK);
+	append_scratch_frame(stream, record, length);
 	CHECK(fsimg_stream_seal(stream, NULL) == FSIMG_OK);
 	return (stream);
 }
@@ -139,7 +140,7 @@ test_reference_next(fsimg_reader_t *reader)
 	fsimg_stream_free(stream);
 	CHECK(next == 0);
 
-	stream = record_stream(reader, sizeof(long_record), long_record,
+	stream = record_stream(reader, sizeof(record), long_record,
 	    sizeof(long_record));
 	cursor = 0;
 	next = 0;
@@ -176,7 +177,7 @@ test_owner_next(fsimg_reader_t *reader)
 	fsimg_stream_free(owners.stream);
 
 	owners = (qnx6_owner_cursor_t){ .first = 1, .end = 3, .owner = 11 };
-	owners.stream = record_stream(reader, sizeof(long_record), long_record,
+	owners.stream = record_stream(reader, sizeof(record), long_record,
 	    sizeof(long_record));
 	CHECK(owner_next(reader, &owners, NULL) == FSIMG_ECORRUPT);
 	CHECK(owners.first == 1 && owners.end == 3 && owners.owner == 11);
@@ -204,7 +205,7 @@ test_check_recorded(fsimg_reader_t *reader)
 	    sizeof(short_record));
 	CHECK(check_recorded(reader, NULL) == FSIMG_ECORRUPT);
 	fsimg_stream_free(qnx6->record);
-	qnx6->record = record_stream(reader, sizeof(long_record), long_record,
+	qnx6->record = record_stream(reader, sizeof(record), long_record,
 	    sizeof(long_record));
 	CHECK(check_recorded(reader, NULL) == FSIMG_ECORRUPT);
 	fsimg_stream_free(qnx6->record);

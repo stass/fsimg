@@ -236,13 +236,20 @@ separately from logical lengths; neither value describes secure erasure or
 device usage.
 
 Record streams encode a version and a 32-bit payload length in an eight-byte
-little-endian frame. A stream declares its maximum record length at creation;
-iteration validates the frame and remaining range before copying into a
-caller-provided bounded buffer. Empty records are valid. Byte offsets are stable
-record references. A reader of fixed-size records iterates with the
-fixed-record read, which takes the expected length and refuses any other as
-corrupt scratch without copying it or advancing, so a wrong-length record
-never reaches the reader's decoder. Sealing prohibits further appends. Fixed-record arrays use
+little-endian frame. A stream declares its record shape at creation: a
+minimum and a maximum record length, equal for a stream of fixed-size records.
+The minimum is the fixed prefix every consumer of the stream decodes. The
+shape is checked where a frame's length is decoded, the one codec that
+iteration, sort run generation and the sort's merge share, so a record outside
+it is corrupt scratch before any reader, decoder or comparator sees its bytes,
+and the iteration neither copies it nor advances. A sorted stream has its
+input's shape. Appending a record outside the shape is a caller's state error.
+Iteration validates the frame and remaining range before copying into a
+caller-provided bounded buffer. Empty records are valid in a stream whose
+minimum is zero. Byte offsets are stable record references. A consumer that
+reads past the fixed prefix, such as a comparator of a variable-length name,
+checks that span against the record's length itself. Sealing prohibits further
+appends. Fixed-record arrays use
 checked 64-bit multiplication and byte ranges, and bitsets use checked byte
 lengths rather than allocating a resident bit for every possible ID. Callers
 encode fields explicitly; native structs and their padding are not records.

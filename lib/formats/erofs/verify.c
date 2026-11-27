@@ -186,7 +186,7 @@ erofs_verify(fsimg_reader_t *reader, unsigned flags,
 	status = verifier_new(reader, &verifier, error);
 	if (status == FSIMG_OK)
 		status = fsimg_stream_new(&reader->session, REFERENCE_BYTES,
-		    &references, error);
+		    REFERENCE_BYTES, &references, error);
 	if (status != FSIMG_OK)
 		goto done;
 	if ((flags & FSIMG_VERIFY_PAYLOAD) != 0) {
@@ -308,11 +308,11 @@ verifier_new(fsimg_reader_t *reader, erofs_verifier_t **out,
 	if (verifier == NULL)
 		goto failed;
 	bzero(verifier, sizeof(*verifier));
-	status = fsimg_stream_new(&reader->session, CLAIM_BYTES,
+	status = fsimg_stream_new(&reader->session, CLAIM_BYTES, CLAIM_BYTES,
 	    &verifier->claims[EROFS_SPACE_PRIMARY], error);
 	if (status == FSIMG_OK && erofs_state(reader)->has_box)
 		status = fsimg_stream_new(&reader->session, CLAIM_BYTES,
-		    &verifier->claims[EROFS_SPACE_BOX], error);
+		    CLAIM_BYTES, &verifier->claims[EROFS_SPACE_BOX], error);
 	if (status == FSIMG_OK)
 		status = erofs_prefixes_load(reader, verifier, error);
 	if (status != FSIMG_OK) {
@@ -628,29 +628,25 @@ compare_u64(uint64_t a, uint64_t b)
 	return ((a > b) - (a < b));
 }
 
-/* By NID; a malformed length sorts by length, and decoding refuses it. */
+/* By NID. */
 static int
-reference_compare(const void *a, size_t alen, const void *b, size_t blen,
-    void *argument FSIMG_UNUSED)
+reference_compare(const void *a, size_t alen FSIMG_UNUSED, const void *b,
+    size_t blen FSIMG_UNUSED, void *argument FSIMG_UNUSED)
 {
-	if (alen != REFERENCE_BYTES || blen != REFERENCE_BYTES)
-		return ((alen > blen) - (alen < blen));
 	return (compare_u64(fsimg_load_le64(a), fsimg_load_le64(b)));
 }
 
 /*
  * By start, then length, class and owner, so identical claims are
- * adjacent; a malformed length sorts by length, and decoding refuses it.
+ * adjacent.
  */
 static int
-claim_compare(const void *a, size_t alen, const void *b, size_t blen,
-    void *argument FSIMG_UNUSED)
+claim_compare(const void *a, size_t alen FSIMG_UNUSED, const void *b,
+    size_t blen FSIMG_UNUSED, void *argument FSIMG_UNUSED)
 {
 	const unsigned char *x = a, *y = b;
 	int order;
 
-	if (alen != CLAIM_BYTES || blen != CLAIM_BYTES)
-		return ((alen > blen) - (alen < blen));
 	order = compare_u64(fsimg_load_le64(x), fsimg_load_le64(y));
 	if (order == 0)
 		order = compare_u64(fsimg_load_le64(x + 8),
@@ -686,7 +682,7 @@ reference_next(fsimg_reader_t *reader, fsimg_stream_t *sorted,
 	status = fsimg_session_charge(&reader->session, 0, 0, 1, error);
 	if (status != FSIMG_OK)
 		return (status);
-	status = fsimg_stream_next_fixed(sorted, cursor, record, sizeof(record),
+	status = fsimg_stream_next(sorted, cursor, record, sizeof(record), NULL,
 	    error);
 	if (status == FSIMG_DONE)
 		return (FSIMG_OK);
@@ -834,7 +830,7 @@ claim_next(fsimg_reader_t *reader, fsimg_stream_t *sorted, uint64_t limit,
 	status = fsimg_session_charge(&reader->session, 0, 0, 1, error);
 	if (status != FSIMG_OK)
 		return (status);
-	status = fsimg_stream_next_fixed(sorted, cursor, record, sizeof(record),
+	status = fsimg_stream_next(sorted, cursor, record, sizeof(record), NULL,
 	    error);
 	if (status == FSIMG_DONE)
 		return (FSIMG_OK);

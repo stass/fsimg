@@ -45,6 +45,7 @@
 #define VERIFY_BUFFER_BYTES	65536u
 #define CLAIM_BYTES		18u	/* start, end (be64), class, hierarchy */
 #define PATH_BYTES_MAX		(8u + 255u)	/* extent, parent (be32), name */
+#define PATH_BYTES_MIN		(8u + 1u)	/* an identifier of one byte */
 #define PATH_RECORD_MIN		10u	/* header, one identifier byte, pad */
 #define PATH_RECORDS_MAX	65535u	/* parent numbers are 16 bits */
 #define RELOCATION_BYTES	4u	/* directory (be32) */
@@ -299,8 +300,8 @@ claims_sweep(fsimg_session_t *session, fsimg_stream_t *claims,
 	cursor = data_end = covered = 0;
 	have_metadata = false;
 	for (;;) {
-		status = fsimg_stream_next_fixed(claims, &cursor, raw,
-		    sizeof(raw), error);
+		status = fsimg_stream_next(claims, &cursor, raw,
+		    sizeof(raw), NULL, error);
 		if (status == FSIMG_DONE)
 			return (FSIMG_OK);
 		if (status == FSIMG_OK)
@@ -872,8 +873,8 @@ path_tables_check(fsimg_reader_t *reader, unsigned hierarchy,
 	parents = NULL;
 	status = fsimg_array_new(&reader->session, 4, count, &parents, error);
 	if (status == FSIMG_OK)
-		status = fsimg_stream_new(&reader->session, PATH_BYTES_MAX,
-		    &records, error);
+		status = fsimg_stream_new(&reader->session, PATH_BYTES_MIN,
+		    PATH_BYTES_MAX, &records, error);
 	if (status == FSIMG_OK)
 		status = path_tables_decode(reader, descriptor, hierarchy,
 		    parents, records, error);
@@ -1020,16 +1021,17 @@ verify_new(fsimg_reader_t *reader, fsimg_error_t *error)
 	}
 	bzero(verify, sizeof(*verify));
 	iso->verify = verify;
-	status = fsimg_stream_new(session, CLAIM_BYTES, &verify->claims, error);
+	status = fsimg_stream_new(session, CLAIM_BYTES, CLAIM_BYTES,
+	    &verify->claims, error);
 	for (unsigned i = 0; status == FSIMG_OK && i < HIERARCHIES; i++)
-		status = fsimg_stream_new(session, PATH_BYTES_MAX,
-		    &verify->paths[i], error);
+		status = fsimg_stream_new(session, PATH_BYTES_MIN,
+		    PATH_BYTES_MAX, &verify->paths[i], error);
 	if (status == FSIMG_OK)
 		status = fsimg_stream_new(session, RELOCATION_BYTES,
-		    &verify->placeholders, error);
+		    RELOCATION_BYTES, &verify->placeholders, error);
 	if (status == FSIMG_OK)
 		status = fsimg_stream_new(session, RELOCATION_BYTES,
-		    &verify->relocated, error);
+		    RELOCATION_BYTES, &verify->relocated, error);
 	return (status);
 }
 

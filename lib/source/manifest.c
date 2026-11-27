@@ -500,9 +500,9 @@ append_claim(manifest_import_t *import, const fsimg_mtree_entry_t *entry,
 	fsimg_status_t status;
 
 	if (writer->generated_digests == NULL) {
-		status = fsimg_stream_new(&writer->session,
-		    (uint32_t)import->claim_capacity, &writer->generated_digests,
-		    error);
+		status = fsimg_stream_new(&writer->session, CLAIM_HEADER,
+		    (uint32_t)import->claim_capacity,
+		    &writer->generated_digests, error);
 		if (status != FSIMG_OK)
 			return (status);
 	}
@@ -532,8 +532,6 @@ decode_claim(const unsigned char *record, size_t length, digest_claim_t *out)
 	size_t path_length;
 	const char *path;
 
-	if (length < CLAIM_HEADER)
-		return (false);
 	out->line = fsimg_load_le64(record + CLAIM_LINE);
 	out->line_offset = fsimg_load_le64(record + CLAIM_LINE_OFFSET);
 	bcopy(record + CLAIM_DIGEST, out->digest, sizeof(out->digest));

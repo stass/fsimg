@@ -33,8 +33,8 @@ check_recorded(fsimg_reader_t *reader, fsimg_error_t *error)
 		return (status);
 	cursor = 0;
 	for (;;) {
-		status = fsimg_stream_next_fixed(qnx6->record, &cursor, record,
-		    sizeof(record), error);
+		status = fsimg_stream_next(qnx6->record, &cursor, record,
+		    sizeof(record), NULL, error);
 		if (status == FSIMG_DONE)
 			return (FSIMG_OK);
 		if (status != FSIMG_OK)
@@ -99,7 +99,7 @@ qnx6_bitmap_open(fsimg_reader_t *reader, fsimg_error_t *error)
 	};
 	fsimg_status_t status;
 
-	status = fsimg_stream_new(&reader->session, 4, &qnx6->record, error);
+	status = fsimg_stream_new(&reader->session, 4, 4, &qnx6->record, error);
 	if (status != FSIMG_OK)
 		return (status);
 	status = qnx6_index_build(reader, &bitmap, &qnx6->bitmap, error);

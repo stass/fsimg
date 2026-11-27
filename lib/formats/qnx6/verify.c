@@ -70,20 +70,16 @@ compare_u64(uint64_t a, uint64_t b)
  * their relative order does not matter.
  */
 static int
-owner_compare(const void *a, size_t alen, const void *b, size_t blen,
-    void *argument FSIMG_UNUSED)
+owner_compare(const void *a, size_t alen FSIMG_UNUSED, const void *b,
+    size_t blen FSIMG_UNUSED, void *argument FSIMG_UNUSED)
 {
-	if (alen != OWNER_RECORD_BYTES || blen != OWNER_RECORD_BYTES)
-		return ((alen > blen) - (alen < blen));
 	return (compare_u64(fsimg_load_le32(a), fsimg_load_le32(b)));
 }
 
 static int
-reference_compare(const void *a, size_t alen, const void *b, size_t blen,
-    void *argument FSIMG_UNUSED)
+reference_compare(const void *a, size_t alen FSIMG_UNUSED, const void *b,
+    size_t blen FSIMG_UNUSED, void *argument FSIMG_UNUSED)
 {
-	if (alen != 4 || blen != 4)
-		return ((alen > blen) - (alen < blen));
 	return (compare_u64(fsimg_load_le32(a), fsimg_load_le32(b)));
 }
 
@@ -132,8 +128,8 @@ owner_next(fsimg_reader_t *reader, qnx6_owner_cursor_t *owners,
 	fsimg_status_t status;
 
 	blocks = qnx6_state(reader)->geometry.blocks;
-	status = fsimg_stream_next_fixed(owners->stream, &owners->cursor,
-	    record, sizeof(record), error);
+	status = fsimg_stream_next(owners->stream, &owners->cursor,
+	    record, sizeof(record), NULL, error);
 	if (status == FSIMG_DONE) {
 		owners->exhausted = true;
 		return (FSIMG_OK);
@@ -234,7 +230,7 @@ reference_next(fsimg_stream_t *sorted, uint64_t *cursor, uint32_t *next,
 	fsimg_status_t status;
 
 	*next = 0;
-	status = fsimg_stream_next_fixed(sorted, cursor, record, sizeof(record),
+	status = fsimg_stream_next(sorted, cursor, record, sizeof(record), NULL,
 	    error);
 	if (status == FSIMG_DONE)
 		return (FSIMG_OK);
@@ -330,10 +326,10 @@ qnx6_verify(fsimg_reader_t *reader, unsigned flags,
 	buffer = NULL;
 	reader->session.progress.phase = "QNX6 verification";
 	status = fsimg_stream_new(&reader->session, OWNER_RECORD_BYTES,
-	    &qnx6->owners, error);
+	    OWNER_RECORD_BYTES, &qnx6->owners, error);
 	if (status == FSIMG_OK)
-		status = fsimg_stream_new(&reader->session, 4, &qnx6->references,
-		    error);
+		status = fsimg_stream_new(&reader->session, 4, 4,
+		    &qnx6->references, error);
 	if (status == FSIMG_OK)
 		status = own_system_trees(reader, error);
 	if (status != FSIMG_OK)

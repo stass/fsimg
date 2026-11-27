@@ -18,6 +18,7 @@
 #include "format.h"
 #include "internal.h"
 #include "meta.h"
+#include "meta-frame.h"
 #include "test.h"
 #include "write-iso9660.h"
 
@@ -3238,15 +3239,15 @@ test_path_record_lengths(void)
 	fsimg_stream_t *stream;
 	fsimg_error_t error;
 	iso_path_t path;
-	unsigned char raw[ISO_PATH_STREAM_MAX];
+	unsigned char raw[ISO_PATH_STREAM_MAX], sentinel[ISO_PATH_STREAM_MAX];
 	uint64_t cursor;
 
 	fsimg_options_init(&options);
 	CHECK(fsimg_ctx_new(&options, &ctx, NULL) == FSIMG_OK);
 	fsimg_session_init(&session, ctx, "ISO 9660 path records", 0);
 
-	CHECK(fsimg_stream_new(&session, ISO_PATH_STREAM_MAX, &stream,
-	    NULL) == FSIMG_OK);
+	CHECK(fsimg_stream_new(&session, ISO_PATH_STREAM_HEADER + 1,
+	    ISO_PATH_STREAM_MAX, &stream, NULL) == FSIMG_OK);
 	CHECK(fsimg_stream_append(stream, record, sizeof(record), NULL,
 	    NULL) == FSIMG_OK);
 	cursor = 0;
@@ -3261,16 +3262,19 @@ test_path_record_lengths(void)
 
 	for (size_t i = 0; i < sizeof(invalid_lengths) /
 	    sizeof(invalid_lengths[0]); i++) {
-		CHECK(fsimg_stream_new(&session, ISO_PATH_STREAM_MAX, &stream,
-		    NULL) == FSIMG_OK);
-		CHECK(fsimg_stream_append(stream, record, invalid_lengths[i],
-		    NULL, NULL) == FSIMG_OK);
+		CHECK(fsimg_stream_new(&session, ISO_PATH_STREAM_HEADER + 1,
+		    ISO_PATH_STREAM_MAX, &stream, NULL) == FSIMG_OK);
+		append_scratch_frame(stream, record, invalid_lengths[i]);
+		memset(sentinel, 0xa5, sizeof(sentinel));
+		bcopy(sentinel, raw, sizeof(raw));
 		cursor = 0;
 		CHECK(iso_path_next(stream, &cursor, raw, &path, &error) ==
 		    FSIMG_ECORRUPT);
-		CHECK(error.operation == FSIMG_OP_WRITER);
+		CHECK(error.operation == FSIMG_OP_METADATA);
+		CHECK(cursor == 0);
+		CHECK(bcmp(raw, sentinel, sizeof(raw)) == 0);
 		CHECK(iso_path_next(stream, &cursor, raw, &path, &error) ==
-		    FSIMG_DONE);
+		    FSIMG_ECORRUPT);
 		fsimg_stream_free(stream);
 	}
 	fsimg_ctx_free(ctx);

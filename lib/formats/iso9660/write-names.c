@@ -42,7 +42,9 @@
 
 #define ALIAS_DIGITS		7u
 #define ALIAS_SUFFIX		(1u + ALIAS_DIGITS)	/* "_" and the digits */
-#define NATURAL_RECORD_MAX	(16u + ISO_JOLIET_IDENTIFIER_MAX)
+/* A natural record: parent and ID, then an identifier of at least a byte. */
+#define NATURAL_HEADER		16u
+#define NATURAL_RECORD_MAX	(NATURAL_HEADER + ISO_JOLIET_IDENTIFIER_MAX)
 
 /* Stream records: a natural identifier is (parent, ID, identifier), an
  * alias request (parent, ID) and a reservation (parent, number), each
@@ -531,9 +533,12 @@ natural_key_compare(iso_hierarchy_t hierarchy, const unsigned char *a,
 	int order;
 
 	if (hierarchy == ISO_JOLIET) {
+		/* Whole UTF-16 units only: an odd length is damaged scratch,
+		 * and its last byte is never paired with the byte past it.
+		 */
 		an = joliet_key_length(a, an);
 		bn = joliet_key_length(b, bn);
-		common = an < bn ? an : bn;
+		common = (an < bn ? an : bn) & ~(size_t)1;
 		for (size_t i = 0; i < common; i += 2) {
 			av = fsimg_unicode_upper(fsimg_load_be16(a + i));
 			bv = fsimg_unicode_upper(fsimg_load_be16(b + i));
@@ -567,8 +572,9 @@ natural_compare(const void *a, size_t a_length, const void *b,
 	bv = fsimg_load_le64(right);
 	if (av != bv)
 		return (av < bv ? -1 : 1);
-	order = natural_key_compare(*hierarchy, left + 16, a_length - 16,
-	    right + 16, b_length - 16);
+	order = natural_key_compare(*hierarchy, left + NATURAL_HEADER,
+	    a_length - NATURAL_HEADER, right + NATURAL_HEADER,
+	    b_length - NATURAL_HEADER);
 	if (order != 0)
 		return (order);
 	av = fsimg_load_le64(left + 8);
@@ -596,7 +602,9 @@ padded_units_compare(const unsigned char *a, size_t a_units,
 /* Joliet's order, the primary rule over UTF-16 units: the name before the
  * first '.', then the extension up to ";1", each padded with U+0020; a
  * directory's whole identifier is its name. Every writer file carries
- * version 1, so versions never decide.
+ * version 1, so versions never decide. A file identifier too short to hold
+ * ";1" comes only from damaged scratch and is ordered whole, so the span
+ * never wraps.
  */
 static int
 joliet_order(const unsigned char *a, size_t a_length, bool a_directory,
@@ -609,7 +617,8 @@ joliet_order(const unsigned char *a, size_t a_length, bool a_directory,
 	int order;
 
 	for (unsigned s = 0; s < 2; s++) {
-		size_t units = directory[s] ? length[s] : length[s] - 2;
+		size_t units = directory[s] || length[s] < 2 ? length[s] :
+		    length[s] - 2;
 
 		name[s] = units;
 		extension_start[s] = units;
@@ -714,7 +723,7 @@ iso_name_next(fsimg_stream_t *stream, uint64_t *cursor, unsigned char *raw,
 	    &length, error);
 	if (status != FSIMG_OK)
 		return (status);
-	if (length <= ISO_NAME_HEADER || raw[16] > ISO_NAME_RELOCATED)
+	if (raw[16] > ISO_NAME_RELOCATED)
 		return (fsimg_error_set(error, FSIMG_ECORRUPT, 0,
 		    FSIMG_OP_WRITER, "invalid ISO 9660 name record"));
 	name->parent = fsimg_load_le64(raw);
@@ -805,9 +814,6 @@ keep_naturals(names_pass_t *pass, fsimg_error_t *error)
 			    &plan->common.writer->session, 0, 0, 1, error);
 		if (status != FSIMG_OK)
 			return (status);
-		if (length <= 16)
-			return (fsimg_error_set(error, FSIMG_ECORRUPT, 0,
-			    FSIMG_OP_WRITER, "invalid ISO 9660 name record"));
 		parent = fsimg_load_le64(raw);
 		id = fsimg_load_le64(raw + 8);
 		if (previous_length != 0 &&
@@ -844,8 +850,8 @@ next_reservation(reservation_cursor_t *cursor, fsimg_error_t *error)
 	unsigned char raw[16];
 	fsimg_status_t status;
 
-	status = fsimg_stream_next_fixed(cursor->stream, &cursor->offset, raw,
-	    sizeof(raw), error);
+	status = fsimg_stream_next(cursor->stream, &cursor->offset, raw,
+	    sizeof(raw), NULL, error);
 	cursor->available = status == FSIMG_OK;
 	if (status == FSIMG_DONE)
 		return (FSIMG_OK);
@@ -882,8 +888,8 @@ assign_aliases(names_pass_t *pass, fsimg_error_t *error)
 	current = UINT64_MAX;
 	candidate = 1;
 	for (;;) {
-		status = fsimg_stream_next_fixed(pass->aliases, &cursor, raw,
-		    sizeof(raw), error);
+		status = fsimg_stream_next(pass->aliases, &cursor, raw,
+		    sizeof(raw), NULL, error);
 		if (status == FSIMG_DONE)
 			return (FSIMG_OK);
 		if (status == FSIMG_OK)
@@ -946,8 +952,8 @@ build_name_stream(names_pass_t *pass, fsimg_error_t *error)
 	bool directory;
 	fsimg_status_t status;
 
-	status = fsimg_stream_new(&writer->session, ISO_NAME_RECORD_MAX,
-	    &plan->names[pass->hierarchy], error);
+	status = fsimg_stream_new(&writer->session, ISO_NAME_HEADER + 1,
+	    ISO_NAME_RECORD_MAX, &plan->names[pass->hierarchy], error);
 	if (status != FSIMG_OK)
 		return (status);
 	for (uint64_t id = 1; id <= writer->count; id++) {
@@ -1055,14 +1061,14 @@ iso_write_names(iso_plan_t *plan, iso_hierarchy_t hierarchy,
 	names_pass_t pass = { .plan = plan, .hierarchy = hierarchy };
 	fsimg_status_t status;
 
-	status = fsimg_stream_new(session, NATURAL_RECORD_MAX, &pass.naturals,
-	    error);
+	status = fsimg_stream_new(session, NATURAL_HEADER + 1,
+	    NATURAL_RECORD_MAX, &pass.naturals, error);
 	if (status != FSIMG_OK)
 		goto done;
-	status = fsimg_stream_new(session, 16, &pass.aliases, error);
+	status = fsimg_stream_new(session, 16, 16, &pass.aliases, error);
 	if (status != FSIMG_OK)
 		goto done;
-	status = fsimg_stream_new(session, 16, &pass.reservations, error);
+	status = fsimg_stream_new(session, 16, 16, &pass.reservations, error);
 	if (status != FSIMG_OK)
 		goto done;
 	status = collect_naturals(&pass, error);
@@ -1112,7 +1118,7 @@ iso_write_relocated_names(iso_plan_t *plan, fsimg_error_t *error)
 	fsimg_status_t status;
 
 	status = fsimg_stream_new(&plan->common.writer->session,
-	    ISO_NAME_RECORD_MAX, &rewritten, error);
+	    ISO_NAME_HEADER + 1, ISO_NAME_RECORD_MAX, &rewritten, error);
 	if (status != FSIMG_OK)
 		return (status);
 	for (;;) {

@@ -13,6 +13,10 @@
 #define FSIMG_CATALOG_HEADER 192u
 #define FSIMG_CATALOG_INDEX_SIZE 24u
 #define FSIMG_CATALOG_TIME_BYTES 32u
+/* A child record: parent and ID as u64, then a name of at least one byte
+ * and its NUL.
+ */
+#define FSIMG_CATALOG_CHILD_MIN 18u
 
 /* A catalog entry record is a fixed little-endian header followed by the
  * NUL-terminated UTF-8 path at FSIMG_CATALOG_HEADER. Size and source ID are
@@ -329,6 +333,7 @@ fsimg_status_t fsimg_writer_output_floor(fsimg_writer_t *, uint64_t,
 /* Source lookup uses its own record buffer and preserves current snapshot. */
 fsimg_status_t fsimg_catalog_read_source(fsimg_writer_t *, uint64_t,
     fsimg_catalog_entry_t *, fsimg_error_t *);
+/* Decode a record read from writer->children, whose shape bounds length. */
 fsimg_status_t fsimg_catalog_decode_child(fsimg_writer_t *, size_t,
     fsimg_catalog_child_t *, fsimg_error_t *);
 /* Catalog build phase: validate the sorted child stream and derive counts. */

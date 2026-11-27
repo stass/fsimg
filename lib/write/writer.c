@@ -601,12 +601,17 @@ fsimg_writer_collect_new(fsimg_ctx_t *ctx, fsimg_writer_t **out,
 			*error = detail;
 		goto fail;
 	}
-	status = fsimg_stream_new(&writer->session, (uint32_t)capacity,
-	    &writer->entries, error);
+	/* An entry is its header and a NUL-terminated absolute path. */
+	status = fsimg_stream_new(&writer->session, FSIMG_CATALOG_HEADER + 2,
+	    (uint32_t)capacity, &writer->entries, error);
 	if (status != FSIMG_OK)
 		goto fail;
-	status = fsimg_stream_new(&writer->session, (uint32_t)source_capacity,
-	    &writer->host_sources, error);
+	/* Host and generated source records share the stream, each read by
+	 * reference by a reader that knows its kind; the shorter header bounds
+	 * both, and the host reader checks its longer one.
+	 */
+	status = fsimg_stream_new(&writer->session, FSIMG_GENERATED_HEADER,
+	    (uint32_t)source_capacity, &writer->host_sources, error);
 	if (status != FSIMG_OK)
 		goto fail;
 	*out = writer;

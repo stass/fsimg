@@ -325,8 +325,8 @@ ifs_volume_open(fsimg_reader_t *reader, fsimg_stream_t **paths,
 	status = read_mountpoint(reader, error);
 	if (status != FSIMG_OK)
 		return (status);
-	status = fsimg_stream_new(&reader->session, IFS_PATH_ENTRY_BYTES, paths,
-	    error);
+	status = fsimg_stream_new(&reader->session, IFS_PATH_ENTRY_FIXED,
+	    IFS_PATH_ENTRY_BYTES, paths, error);
 	if (status == FSIMG_OK)
 		status = table_walk(reader, *paths, error);
 	if (status == FSIMG_OK)

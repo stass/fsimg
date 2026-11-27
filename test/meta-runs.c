@@ -17,6 +17,7 @@
 #include "fsimg-endian.h"
 #include "host.h"
 #include "meta.h"
+#include "meta-frame.h"
 #include "test.h"
 
 /* Exclusive ownership runs. The
@@ -479,8 +480,8 @@ test_lifecycle(void)
 	fixture_close(&fixture);
 }
 
-/* Scratch is untrusted. Short records reach the comparator without being
- * decoded and fail at the cursor as scratch damage; valid-length records
+/* Scratch is untrusted. A short record fails the stream's fixed shape when
+ * sealing sorts it, before the comparator decodes it; valid-length records
  * whose fields changed after sorting fail scratch or overlap checks before
  * anything is published; damaged framing fails in the stream layer.
  */
@@ -522,15 +523,14 @@ test_scratch_corruption(void)
 		    &runs, NULL) == FSIMG_OK);
 		CHECK(fsimg_owner_runs_append(runs, 8, 2, NULL) == FSIMG_OK);
 		memset(record, 0xff, sizeof(record));
-		CHECK(fsimg_stream_append(fsimg_test_owner_runs_stream(runs),
-		    record, length, NULL, NULL) == FSIMG_OK);
+		append_scratch_frame(fsimg_test_owner_runs_stream(runs), record,
+		    length);
 		CHECK(fsimg_owner_runs_append(runs, 2, 2, NULL) == FSIMG_OK);
-		CHECK(fsimg_owner_runs_seal(runs, NULL) == FSIMG_OK);
-		/* Shorter records order first: the cursor meets one at once. */
-		CHECK(fsimg_owner_runs_next(runs, &run, &error) ==
-		    FSIMG_ECORRUPT);
+		CHECK(fsimg_owner_runs_seal(runs, &error) == FSIMG_ECORRUPT);
 		CHECK(error.operation == FSIMG_OP_METADATA);
-		CHECK(strstr(error.message, "scratch") != NULL);
+		CHECK(strcmp(error.message,
+		    "metadata scratch record has the wrong length") == 0);
+		CHECK(fsimg_owner_runs_next(runs, &run, NULL) == FSIMG_ESTATE);
 		CHECK(run.first == 0 && run.end == 0);
 		fsimg_owner_runs_free(runs);
 	}
