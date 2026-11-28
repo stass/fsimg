@@ -1,6 +1,6 @@
 # fsimg
 
-Create, inspect, verify, and extract filesystem images without mounting them.
+Create, inspect, verify, and extract filesystem images and partitions without mounting them.
 
 fsimg brings a tar-style interface to disk images: list a volume, read a file
 to stdout, extract a directory, or build a new image from a source tree.
