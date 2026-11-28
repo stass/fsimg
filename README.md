@@ -69,7 +69,7 @@ required` asks it to refuse. CI checks macOS 15, Ubuntu 24.04 and FreeBSD.
   files, and keeps the smallest volume. For 2,000 small configuration files,
   a QNX6 image shrinks from 2.6 MiB to 1.6 MiB. The result is as
   reproducible as any other build, which suits firmware and embedded images.
-- **Huge images, small memory.** Memory use follows a budget you set
+- **Handles huge images efficiently.** Memory use follows a budget you set
   (256 MiB by default, 16 MiB at least), not the image's size or file
   count. Large metadata spills to scratch files, and empty space is never
   scanned, so a terabyte volume costs about what its files do.
