@@ -184,15 +184,15 @@ class IsoWriterTest < Minitest::Test
     entry = { "kind" => "file", "size" => 1 }.freeze
     expected = { "/caf\u00e9.txt" => entry }
     observed = { "/cafe\u0301.txt" => entry }
-    assert_equal IsoWriter.libarchive_joliet_projection(rows: expected),
-      IsoWriter.libarchive_joliet_projection(rows: observed)
+    assert_equal IsoWriter.macos_joliet_projection(rows: expected),
+      IsoWriter.macos_joliet_projection(rows: observed)
   end
 
   def test_joliet_adapter_rejects_collapsed_distinct_names_in_either_set
     distinct = { "/caf\u00e9.txt" => { "kind" => "file", "size" => 1 },
                  "/cafe\u0301.txt" => { "kind" => "file", "size" => 2 } }
-    assert_raises(IsoWriter::Error) { IsoWriter.libarchive_joliet_projection(rows: distinct) }
-    assert_raises(IsoWriter::Error) { IsoWriter.libarchive_joliet_projection(rows: distinct.to_a.reverse.to_h) }
+    assert_raises(IsoWriter::Error) { IsoWriter.macos_joliet_projection(rows: distinct) }
+    assert_raises(IsoWriter::Error) { IsoWriter.macos_joliet_projection(rows: distinct.to_a.reverse.to_h) }
   end
 
   def test_libarchive_link_exception_requires_the_exact_separator_loss

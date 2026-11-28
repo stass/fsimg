@@ -41,6 +41,8 @@ module IsoWriter
 
   def options(image:, view:) = ["-S", "off", "-F", "iso9660", "-o", "view=#{view}", "-f", image]
 
+  def macos? = RUBY_PLATFORM.include?("darwin")
+
   def unique(pairs)
     result = pairs.to_h
     raise Error, "duplicate manifest path" unless pairs.size == result.size
@@ -201,10 +203,10 @@ module IsoWriter
     end
   end
 
-  # macOS libarchive converts Joliet names to decomposed UTF-8. This adapter
-  # compares canonical equivalence, not original byte spelling. Applying it
-  # independently to both sets rejects any many-to-one name normalization.
-  def libarchive_joliet_projection(rows:)
+  # macOS libarchive and p7zip convert Joliet names to decomposed UTF-8. This
+  # adapter compares canonical equivalence, not original byte spelling. Applying
+  # it independently to both sets rejects any many-to-one name normalization.
+  def macos_joliet_projection(rows:)
     unique(rows.map { |path, row| [path.unicode_normalize(:nfc), row] })
   end
 
@@ -224,8 +226,8 @@ module IsoWriter
   def libarchive_paths(rows:, view:)
     if view == "primary"
       libarchive_primary_projection(rows: rows)
-    elsif view == "joliet" && RUBY_PLATFORM.include?("darwin")
-      libarchive_joliet_projection(rows: rows)
+    elsif view == "joliet" && macos?
+      macos_joliet_projection(rows: rows)
     else
       rows
     end
@@ -310,7 +312,7 @@ module IsoWriter
          "gid" => row.fetch(:gid), "target" => row.fetch(:target), "modified_date" => row.fetch(:date),
          "archive_path" => path }]
     end)
-    if view == "joliet" && RUBY_PLATFORM.include?("darwin")
+    if view == "joliet" && macos?
       puts "ADAPTER: macOS libarchive Joliet path spelling is compared by canonical Unicode equivalence"
     elsif view == "primary"
       puts "ADAPTER: libarchive primary trailing-dot display convention; injective paths and exact content compared"
@@ -372,6 +374,11 @@ module IsoWriter
                "modified" => Time.iso8601(row.fetch("Modified").tr(" ", "T") + "Z").to_i }]
     end)
     wanted = expected.transform_values { _1.slice("kind", "size", "modified") }
+    if macos?
+      puts "ADAPTER: macOS p7zip Joliet path spelling is compared by canonical Unicode equivalence"
+      wanted = macos_joliet_projection(rows: wanted)
+      actual = macos_joliet_projection(rows: actual)
+    end
     compare(expected: wanted, actual: actual, context: "7z Joliet listing", metadata: false)
     if fixture.profile == :large || !case_sensitive?(directory: scratch)
       puts "SKIP: 7z whole-tree extraction on case-insensitive host filesystem" unless fixture.profile == :large
@@ -387,8 +394,9 @@ module IsoWriter
     root = File.join(scratch, "7z")
     Dir.mkdir(root, 0o700)
     command(program, "x", "-y", "-o#{root}", image)
-    compare(expected: expected, actual: host_manifest(root: root, view: "joliet"),
-            context: "7z Joliet extraction", metadata: false)
+    wanted, extracted = [expected, host_manifest(root: root, view: "joliet")]
+      .map { macos? ? macos_joliet_projection(rows: _1) : _1 }
+    compare(expected: wanted, actual: extracted, context: "7z Joliet extraction", metadata: false)
   end
 
   def call(build:)
