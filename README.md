@@ -2,7 +2,7 @@
 
 Create, inspect, verify, and extract filesystem images and partitions without mounting them.
 
-fsimg brings a tar-style interface to disk images: list a volume, read a file
+fsimg is a familiar tar-style interface to disk images: list a volume, read a file
 to stdout, extract a directory, or build a new image from a source tree.
 It runs on 64-bit Linux, FreeBSD, and macOS, with no root privileges, kernel
 filesystem driver, or external filesystem utilities required for image files.
