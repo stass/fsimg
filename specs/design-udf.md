@@ -19,8 +19,9 @@ images. The writer emits one profile: UDF 2.01 with extended file entries in
 one overwritable physical partition with a space bitmap. The
 [driver design](design-udf-driver.md) maps the rules below onto the modules
 of `lib/formats/udf/`; the [research record](../docs/udf-research.md) holds
-the observations and the open questions. The research draft that supplied
-the questions is not a source of rules.
+the observations and the open questions. The research draft
+(`fsspecs/fsimg-udf-spec.md` at commit `bebf5fe`) that supplied the questions
+is not a source of rules.
 
 This document is an original description of disk-format facts and fsimg
 requirements. It contains no imported source, copied declarations or copied

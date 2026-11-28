@@ -17,7 +17,7 @@ and file structure and its Annex C for Joliet, the IEEE P1281 (SUSP) and
 P1282 (RRIP) drafts, and the El Torito 1.0 specification. They are factual
 references: this design restates their layouts in its own words and copies
 no prose. The research draft
-[fsimg_iso9660_spec.md](../fsspecs/fsimg_iso9660_spec.md) informed it and is
+`fsspecs/fsimg_iso9660_spec.md` at commit `bebf5fe` informed it and is
 not normative; the plan lists where this design departs from it.
 
 Every rule below is one of three kinds:
@@ -1329,5 +1329,5 @@ shown, when reading unless the row says at verification.
   `TF`, `SF`.
 * El Torito Bootable CD-ROM Format Specification 1.0: the boot record,
   validation entry, default entry, section header and section entry.
-* The research draft [fsimg_iso9660_spec.md](../fsspecs/fsimg_iso9660_spec.md)
+* The research draft `fsspecs/fsimg_iso9660_spec.md` at commit `bebf5fe`
   for the test families and oracle matrix.

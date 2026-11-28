@@ -23,7 +23,7 @@ so the driver reads a bare APFS container whose block 0 is its superblock;
 This document is an original description of disk-format facts and fsimg
 requirements. It contains no copied reference prose, C declarations, or code.
 Its input is the research draft
-[APFS on-disk format and fsimg implementation specification](../fsspecs/fsimg_apfs_spec.md)
+APFS on-disk format and fsimg implementation specification `fsspecs/fsimg_apfs_spec.md` at commit `bebf5fe`
 ("the draft"), which is not itself authoritative; the
 [implementation plan](../docs/apfs-plan.md) records where this design departs
 from it. The research record, `docs/apfs-research.md`, which the plan's
@@ -2465,10 +2465,10 @@ sufficient.
 | Key | Source | Standing |
 | --- | --- | --- |
 | A1 | Apple, *Apple File System Reference*, 2020-06-22 | Public format documentation; facts paraphrased, no prose or declarations copied |
-| A2 | Apple, *File System Programming Guide*, APFS FAQ | Behavior and limits |
+| A2 | Apple, *File System Programming Guide*, APFS FAQ, <https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/APFS_Guide/FAQ/FAQ.html> | Behavior and limits |
 | A3 | macOS `newfs_apfs(8)`, `fsck_apfs(8)`, `hdiutil(1)`, `diskutil(8)` | Native oracles, run on disposable images only |
 | U1 | Unicode Character Database 17.0.0 (E4): `UnicodeData.txt`, `CaseFolding.txt`, `NormalizationTest.txt` | Unicode-3.0 licensed data; generated tables and test vectors |
 | Z1 | `lzfse` reference implementation | BSD-3-Clause; decoder files imported with their notice |
 | L1 | `apfsprogs` (`apfsck`, `mkapfs`), `apfs-fuse`, `libfsapfs` | GPL-2.0 and LGPL-3.0 external oracles; no code, declarations or identifiers enter the tree |
 | G1 | `go-filesystems/apfs` | BSD-3-Clause comparison point for structural questions; no code imported |
-| D1 | [Research draft](../fsspecs/fsimg_apfs_spec.md) | Original project research; not authoritative |
+| D1 | Research draft `fsspecs/fsimg_apfs_spec.md` at commit `bebf5fe` | Original project research; not authoritative |

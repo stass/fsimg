@@ -5,7 +5,7 @@ and the [driver design](../specs/design-hfsplus-driver.md): the sources and
 their standing, the tools that produce observations and their identities, the
 captures' location and naming, and the result of each experiment the
 [HFS Plus plan](hfsplus-plan.md#1-native-evidence-corpus) defines. The
-research draft [`fsspecs/HFSPLUS_HFSX_FSIMG_SPEC.md`](../fsspecs/HFSPLUS_HFSX_FSIMG_SPEC.md)
+research draft `fsspecs/HFSPLUS_HFSX_FSIMG_SPEC.md` at commit `bebf5fe`
 supplied questions, not rules; where an observation contradicts it, the
 observation wins and the departure is listed in the plan.
 
@@ -13,7 +13,7 @@ observation wins and the departure is listed in the plan.
 
 | Input | Standing | Use |
 | --- | --- | --- |
-| The research draft | Research draft, original prose | Questions, invariants, test matrix. Every uncertainty in its section 20 is a gate, never a default |
+| The research draft `fsspecs/HFSPLUS_HFSX_FSIMG_SPEC.md` at commit `bebf5fe` | Research draft, original prose | Questions, invariants, test matrix. Every uncertainty in its section 20 is a gate, never a default |
 | Apple TN1150 | Vendor documentation; facts paraphrased, no text or sample code reproduced | Layout, B-trees, catalog, Unicode rules, hard links, journal, wrapper |
 | Apple `hfs_format.h`, `hfs_catalog.c`, `hfs_link.c` and xnu `decmpfs.h` | APSL 2.0; facts only, no code or declarations | Modern flags, the attribute key and records, private names, the link-stub tests and dates, the compression header and types |
 | Apple open-source `hfs` at tag `hfs-715.120.4` (commit `124b970fd5390f1c2cd6f985478616a04f6eeb1f`, <https://github.com/apple-oss-distributions/hfs>) and `xnu` at tag `xnu-12377.121.6` (commit `ac9718fb1af618d5ce8678d0dc6e8a58f252216f`, <https://github.com/apple-oss-distributions/xnu>), read-only, outside the tree | APSL 2.0; facts only, paraphrased, no code, table, declaration or identifier enters the repository; tables are compared by a throwaway script and only the result is recorded | The [Apple source cross-check](#apple-source-cross-check) |
@@ -27,6 +27,28 @@ observation wins and the departure is listed in the plan.
 | hfsfuse `hfsdump`, built from a pinned revision outside the tree | MIT and bundled terms, external | Independent reader |
 | The Sleuth Kit `fls`, `istat`, `icat` | Mixed licenses, external | Independent forensic reader |
 | Linux kernel `hfsplus` | GPL-2.0, reference only | No harness compares against it; a mount comparison is [open work](todo-hfsplus.md). No code, declarations or identifiers enter the tree |
+
+### Other implementations, oracles and references
+
+Links only. None of this code is copied; each license is that of the
+repository's main work and a file may differ.
+
+| Item | License | Link |
+| --- | --- | --- |
+| NetBSD `sys/fs/hfs` (`libhfs.h`, `unicode.c`, `unicode.h`, `hfs_vfsops.c`, `hfs_vnops.c`) | BSD-2-Clause; recheck each file header | <https://github.com/NetBSD/src/tree/trunk/sys/fs/hfs>, <https://ftp.netbsd.org/pub/NetBSD/NetBSD-current/src/sys/fs/hfs/>, <https://github.com/NetBSD/src/blob/trunk/sys/fs/hfs/libhfs.h>, <https://github.com/NetBSD/src/blob/trunk/sys/fs/hfs/unicode.c>, <https://www.netbsd.org/about/redistribution.html> |
+| NetBSD report of HFSX prefix names (`abc`, `abcd`) finding the wrong file, 2023 | n/a | <https://mail-index.netbsd.org/netbsd-bugs/2023/04/01/msg077752.html> |
+| hfsfuse | MIT, bundled dependencies vary | <https://github.com/0x09/hfsfuse/blob/master/COPYING> |
+| The Sleuth Kit | Mixed by component | <https://github.com/sleuthkit/sleuthkit>, <https://github.com/sleuthkit/sleuthkit/wiki/HFS>, <https://www.sleuthkit.org/sleuthkit/man/> |
+| libyal `libfshfs` | LGPL-3.0 and GPL-3.0 parts | <https://github.com/libyal/libfshfs> |
+| HFSExplorer (`unhfs`) | GPLv3+ | <https://github.com/unsound/hfsexplorer> |
+| Rust `hfsplus` crate | MIT | <https://docs.rs/crate/hfsplus/latest> |
+| Linux `fs/hfsplus` | GPL-2.0 | <https://github.com/torvalds/linux/tree/master/fs/hfsplus>, <https://github.com/torvalds/linux/blob/master/fs/hfsplus/hfsplus_fs.h>, <https://github.com/torvalds/linux/blob/master/fs/hfsplus/hfsplus_raw.h>, <https://www.kernel.org/doc/html/latest/filesystems/hfsplus.html> |
+| Debian `hfsplus` userland (`hpmount`, `hpcopy`, `hpmkdir`, `hpfsck`) | GPL | <https://manpages.debian.org/unstable/hfsplus/hfsplus.7.en.html>, <https://manpages.debian.org/unstable/hfsplus/hpmount.1.en.html>, <https://manpages.debian.org/unstable/hfsplus/hpcopy.1.en.html>, <https://manpages.debian.org/unstable/hfsplus/hpmkdir.1.en.html>, <https://manpages.debian.org/unstable/hfsplus/hpfsck.1.en.html>, <https://sources.debian.org/src/hfsplus/> |
+| FreeBSD experimental HFS+ port, partly APSL-derived | APSL parts | <https://github.com/stupendoussuperpowers/freebsd_hfs>, <https://www.freebsd.org/status/report-2025-04-2025-06/hfs/> |
+| JetBrains `go-dmg-writer`, a write-once HFS+ builder | not recorded | <https://github.com/jetbrains/go-dmg-writer>, <https://pkg.go.dev/github.com/jetbrains/go-dmg-writer/internal/hfsplus> |
+| `hfsprogs` (`mkfs.hfsplus`, `fsck.hfsplus`), APSL-derived; binaries are external tools only | APSL | <https://manpages.debian.org/unstable/hfsprogs/mkfs.hfsplus.8.en.html>, <https://manpages.debian.org/testing/hfsprogs/fsck.hfsplus.8.en.html>, <https://github.com/Artoria2e5/hfsprogs>, <https://sources.debian.org/src/hfsprogs/332.25-10/include/hfs/hfs_format.h> |
+| decmpfs references | not evaluated | <https://docs.rs/fstool/latest/fstool/fs/hfs_plus/decmpfs/index.html>, <https://docs.rs/cmpfs/latest/cmpfs/> |
+| macOS man pages `hdiutil`, `newfs_hfs`, `fsck_hfs`, `ditto` | Apple documentation | <https://keith.github.io/xcode-man-pages/hdiutil.1.html>, <https://keith.github.io/xcode-man-pages/newfs_hfs.8.html>, <https://keith.github.io/xcode-man-pages/fsck_hfs.8.html>, <https://keith.github.io/xcode-man-pages/ditto.1.html> |
 
 ## Tool identities
 

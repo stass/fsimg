@@ -4,7 +4,7 @@ This plan defines and orders the work that adds HFS Plus and HFSX to fsimg:
 first a reader and full verifier for native volumes, compressed files
 included, then a writer whose output native macOS checks, mounts, modifies
 and remounts. Its input is the research draft
-[HFS+ / HFSX on-disk filesystem specification](../fsspecs/HFSPLUS_HFSX_FSIMG_SPEC.md)
+`fsspecs/HFSPLUS_HFSX_FSIMG_SPEC.md` at commit `bebf5fe`
 ("the draft"). The draft is not the specification. The authoritative designs
 are [the format design](../specs/design-hfsplus.md) and
 [the driver design](../specs/design-hfsplus-driver.md), original documents in
@@ -66,7 +66,7 @@ Non-goals:
 
 | Input | Standing | Use |
 | --- | --- | --- |
-| [The draft](../fsspecs/HFSPLUS_HFSX_FSIMG_SPEC.md) | Research draft, original prose | Questions, invariants (section 15), test matrix (section 17). Every uncertainty in its section 20 is a gate here, never a default |
+| The draft, `fsspecs/HFSPLUS_HFSX_FSIMG_SPEC.md` at commit `bebf5fe` | Research draft, original prose | Questions, invariants (section 15), test matrix (section 17). Every uncertainty in its section 20 is a gate here, never a default |
 | Apple TN1150 | Vendor documentation; facts paraphrased, no text or sample code reproduced | Layout, B-trees, catalog, Unicode rules, hard links, journal, wrapper |
 | Apple `hfs_format.h`, `hfs_catalog.c`, `hfs_link.c` and xnu `decmpfs.h` | APSL 2.0; facts only, no code or declarations | Modern flags, the attribute key and records, private names, the link-stub tests and dates, the compression header and types |
 | The Apple `hfs` and `xnu` trees at tags `hfs-715.120.4` and `xnu-12377.121.6`: the kernel's and `fsck_hfs`'s folding tables, the name conversion and its data, the illegal-name repair routine, the link and journal paths, the volume flush and `decmpfs.c` | APSL 2.0; facts only, compared in the record's Apple source cross-check; their gap to the host's `hfs-715.160.9` and `xnu-12377.161.14` is stated there and not closed | Confirmation of the Unicode tables on every row, the 23 `fsck_hfs` sequences, the stub dates, the journal's offset base and bounds, the alternate header's triggers, the inline attribute bound. Compression types and chunk tables stay evidence from E6: the compression kext's source is not public |

@@ -21,7 +21,7 @@ after its own qualification.
 This document is an original description of disk-format facts and fsimg
 requirements. It contains no copied reference prose, C declarations or
 code. Its input is the research draft
-[EROFS filesystem: on-disk specification and fsimg implementation plan](../fsspecs/EROFS_fsimg_spec.md)
+EROFS filesystem: on-disk specification and fsimg implementation plan `fsspecs/EROFS_fsimg_spec.md` at commit `bebf5fe`
 ("the draft"), which is not itself authoritative; the
 [implementation plan](../docs/erofs-plan.md) records where this design
 departs from it. The research record, `docs/erofs-research.md`, which the
@@ -1885,4 +1885,4 @@ Self round trips are necessary and never sufficient.
 | K1 | The Linux kernel's EROFS implementation in the Linux check environment | External oracle by mounting only; its source is GPL and is not read for code |
 | R1 | `rust-fs-erofs` | MIT; independent external reader; no code imported |
 | X1 | XXH32 and LZ4 block format descriptions by their author: for XXH32, the xxHash specification `doc/xxhash_spec.md` (version 0.2.0) by Yann Collet in the `Cyan4973/xxHash` repository at commit `d66a9cb6f223b1f15cceebee39bc07ed0bd4ad3d`, fetched on 2026-11-06, whose notice permits copying and distribution with the copyright notice preserved | Public format descriptions; the codec design's clean-room procedure applies. The name-filter hash is written from the XXH32 section alone and checked against `xxhsum -H0`; no xxHash implementation is read |
-| T1 | [Research draft](../fsspecs/EROFS_fsimg_spec.md) | Original project research; not authoritative |
+| T1 | Research draft `fsspecs/EROFS_fsimg_spec.md` at commit `bebf5fe` | Original project research; not authoritative |

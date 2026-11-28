@@ -5,8 +5,8 @@ fsimg: first a reader and full verifier for the DVD and Blu-ray images found
 in the wild, then a writer whose output independent checkers accept and
 native systems mount, modify and remount, then the packet-media partition
 types. Its input is the research draft
-[UDF filesystem format specification and fsimg implementation plan](../fsspecs/fsimg-udf-spec.md)
-("the draft"). The draft is not the specification. The authoritative
+`fsspecs/fsimg-udf-spec.md` at commit `bebf5fe` ("UDF filesystem format
+specification and fsimg implementation plan", "the draft"). The draft is not the specification. The authoritative
 designs are [`specs/design-udf.md`](../specs/design-udf.md) and
 [`specs/design-udf-driver.md`](../specs/design-udf-driver.md), original
 designs in the present tense that cite their evidence; the
@@ -60,11 +60,11 @@ Non-goals:
 
 | Input | Standing | Use |
 | --- | --- | --- |
-| [The draft](../fsspecs/fsimg-udf-spec.md) | Research draft, original prose | Layout tables, the threat model (section 9), the fixture dimensions and reader, mutation and writer matrices (section 12). Its observed-contracts table (section 0.1) predates several fsimg contracts and is superseded by the designs |
+| The draft (`fsspecs/fsimg-udf-spec.md` at commit `bebf5fe`) | Research draft, original prose | Layout tables, the threat model (section 9), the fixture dimensions and reader, mutation and writer matrices (section 12). Its observed-contracts table (section 0.1) predates several fsimg contracts and is superseded by the designs |
 | ECMA-167 3rd edition and ECMA TR/112 parts 2 to 7 | Public standards, not code; facts paraphrased | The normative layout and rules. Unreachable from the environment that wrote the designs; stage 1 confirms every rule marked E1 or U1 |
 | NetBSD `sys/fs/udf/ecma167-udf.h` | BSD-2-Clause | Offset cross-check only. Per-file license review precedes any adaptation of NetBSD code, and none is planned |
 | udftools (`mkudffs`, `udfinfo`), genisoimage, pycdlib, 7-Zip, the Linux driver, libudfread | GPL or LGPL | Black-box oracles outside the repository. No code, declarations or identifiers enter the tree |
-| NetBSD `makefs -t udf`, `newfs_udf`, `fsck_udf`, `mount_udf` | BSD; run in a guest | The strongest independent writer, formatter and checker (draft section 11.3) |
+| NetBSD `makefs -t udf`, `newfs_udf`, `fsck_udf`, `mount_udf` | BSD; run in a guest | The strongest independent writer, formatter and checker (draft section 11.3). [Source and tool links](udf-research.md#oracle-links-and-notes) |
 | Windows `format /FS:UDF` and its reader; macOS `hdiutil makehybrid -udf` and its reader | Proprietary executables | Black-box writers and readers on disposable VM volumes |
 | DVD-Video and BD-ROM discs the owner holds | Not redistributable | Structure-only surveys, as the QNX research did with the PCM drive |
 

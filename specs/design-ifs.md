@@ -19,8 +19,8 @@ application image, plus the three x86 boot images of the QNX 6.5.0 live CD
 [driver design](design-ifs-driver.md) maps the rules below onto the modules
 of `lib/formats/ifs/`; the [research record](../docs/ifs-research.md) holds
 the native evidence, and the [IFS plan](../docs/ifs-plan.md) orders the work
-and records the owner's decisions. The research draft that supplied the
-questions is not a source of rules.
+and records the owner's decisions. The research draft `fsspecs/QNX_IFS_fsimg_spec.md` at commit
+`bebf5fe` supplied the questions; it is not a source of rules.
 
 Everything that surrounds an ImageFS belongs to other owners and is only
 referenced here. The startup header, boot prefix, startup section, chunk

@@ -13,7 +13,7 @@ captures and the HDD image) lives outside the repository, as described in
 
 The [QNX6 research boundary](qnx6-research.md#research-boundary) applies
 unchanged. The research draft
-[QNX4 disk format and fsimg plan](../fsspecs/QNX4_fsimg_spec.md) ("the
+`fsspecs/QNX4_fsimg_spec.md` at commit `bebf5fe` ("QNX4 disk format and fsimg plan", "the
 draft") supplied the questions; this record answers them from native
 behavior only. No Linux, qnxprobe, dissect.qnxfs or FsRover code was read
 for this record. QNX 6.5.0's `dinit`, `chkfsys` and `fs-qnx4.so` were run as
@@ -31,7 +31,48 @@ no names, contents, identities or timestamps.
 | X1 | QNX 6.5.0 x86 live CD, build 201007091524 | Native formatter, checker and filesystem module, run in the QEMU VM |
 | H1 | Owner's PCM 3.1 HDD, partition 3 (type `0x4f`, sectors 6313545 + 102767805) | Native populated volume, structure only |
 | H3 | PCM 3.1 update disc v4.76, recovery and main IFS | Head-unit `dinit`, `chkfsys` and `fs-qnx4.so` identities |
-| D | [The draft](../fsspecs/QNX4_fsimg_spec.md) | Questions and the vendor documentation it cites |
+| D | The draft (`fsspecs/QNX4_fsimg_spec.md` at commit `bebf5fe`) | Questions; its vendor documentation links are listed below |
+
+## Vendor documentation and comparison tools
+
+Vendor documentation is public and copyrighted; facts are paraphrased.
+
+* QNX 6.4 recovery guide (`.longfilenames`):
+  https://qnx.com/developers/docs/6.4.0/neutrino/user_guide/lost_data.html
+* QNX 6.4.1 working with filesystems (long names, `-N`, forbidden bytes):
+  https://support.qnx.com/developers/docs/6.4.1/neutrino/user_guide/fsystems.html
+* QNX 6.5 `dinit`:
+  https://www.qnx.com/developers/docs/6.5.0SP1.update/com.qnx.doc.neutrino_utilities/d/dinit.html
+* QNX 6.6 `fs-qnx4.so`:
+  https://qnx.com/developers/docs/6.6.0_anm11_wf10/com.qnx.doc.neutrino.utilities/topic/f/fs-qnx4.so.html
+* QNX 6.4 `fs-qnx4.so` options (`noembed`, `overalloc`, `unbusy`):
+  https://www.qnx.net/developers/docs/6.4.0/neutrino/utilities/f/fs-qnx4.so.html
+* QNX 6.5 `chkfsys`:
+  https://qnx.com/developers/docs/6.5.0SP1.update/com.qnx.doc.neutrino_utilities/c/chkfsys.html
+* QNX 6.5 `mount`:
+  https://www.qnx.com/developers/docs/6.5.0SP1.update/com.qnx.doc.neutrino_utilities/m/mount.html
+* QNX 6.4 `mcd` (case sensitivity):
+  https://qnx.com/developers/docs/6.4.0/neutrino/utilities/m/mcd.html
+* QNX 4.25 `dinit` and `chkfsys` (options differ from Neutrino; they back the
+  non-goal of pre-Neutrino formatter profiles):
+  https://www.qnx.com/developers/docs/qnx_4.25_docs/qnx4/utils/d/dinit.html
+  and
+  https://www.qnx.com/developers/docs/qnx_4.25_docs/qnx4/utils/c/chkfsys.html
+
+External comparison tools, run at pinned revisions outside the repository:
+
+| Tool | Location | License |
+| --- | --- | --- |
+| Linux `fs/qnx4` | https://github.com/torvalds/linux/tree/master/fs/qnx4 | GPL-2.0 |
+| qnxprobe | https://github.com/abrignoni/qnxprobe | MIT |
+| FsRover | https://github.com/a1ive/FsRover | GPL-3.0-or-later |
+| dissect.qnxfs | https://github.com/fox-it/dissect.qnxfs | AGPL-3.0 |
+
+Historical Linux-side material, license and contents unaudited: Anders
+Larsen's page https://alarsen.net/posts/qnx4fs.html links Peter Waechtler's
+`dinit` formatter (https://alarsen.net/files/dinit.tgz), which could serve as
+a third writer oracle in a disposable VM, and an older read-write Linux
+driver (http://qnxfs.narod.ru/, possibly unavailable).
 
 ## Tool identities
 

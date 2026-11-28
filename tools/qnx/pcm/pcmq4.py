@@ -9,7 +9,7 @@
 # Research aid for trusted local images (the owner's HDD), not a test oracle:
 # it bounds nothing beyond a visited set, so a malformed image can exhaust
 # memory or raise. Offsets follow docs/qnx4-research.md and the draft
-# fsspecs/QNX4_fsimg_spec.md sections 3 to 9.
+# fsspecs/QNX4_fsimg_spec.md at commit bebf5fe sections 3 to 9.
 import collections, mmap, struct, sys
 
 path, base, size = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])

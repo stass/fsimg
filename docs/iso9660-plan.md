@@ -10,8 +10,8 @@ This plan defines and orders the work that adds ISO 9660 to fsimg:
   relocation, and El Torito boot entries for BIOS and EFI images.
 
 Its input is the research draft
-[ISO 9660, Rock Ridge, Joliet, El Torito specification](../fsspecs/fsimg_iso9660_spec.md)
-("the draft"). The draft is not the specification. The
+`fsspecs/fsimg_iso9660_spec.md` at commit `bebf5fe` ("ISO 9660, Rock Ridge,
+Joliet, El Torito specification", "the draft"). The draft is not the specification. The
 [format design](../specs/design-iso9660.md) and the
 [driver design](../specs/design-iso9660-driver.md) are, written in the
 present tense from the references and the draft's findings; section
@@ -96,7 +96,7 @@ Non-goals:
 
 | Input | Standing | Use |
 | --- | --- | --- |
-| [The draft](../fsspecs/fsimg_iso9660_spec.md) | Research draft, original prose | Layout tables, rule inventory (section 17.2), generator families (17.3), oracle matrix (18, 19), adversarial list (16.3), open questions (22) |
+| The draft (`fsspecs/fsimg_iso9660_spec.md` at commit `bebf5fe`) | Research draft, original prose | Layout tables, rule inventory (section 17.2), generator families (17.3), oracle matrix (18, 19), adversarial list (16.3), open questions (22) |
 | ECMA-119 6th edition, Annex C | Published standard; facts paraphrased | Volume and file structure, Joliet |
 | IEEE P1281 and P1282 drafts 1.12 | Copyrighted drafts; facts paraphrased | SUSP and Rock Ridge entries |
 | El Torito 1.0; UEFI 2.10 media chapter | Published specifications; facts paraphrased | Boot record, boot catalog, EFI entries |

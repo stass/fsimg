@@ -263,7 +263,10 @@ are the normative references for the [UDF design](../specs/design-udf.md);
 they are public standards, paraphrased, never copied. NetBSD's BSD-licensed
 `ecma167-udf.h` cross-checks field offsets; no NetBSD code is adapted.
 udftools, genisoimage, pycdlib, 7-Zip and the Linux driver are GPL or LGPL
-black-box oracles, and the NetBSD tools, Windows and macOS are run as
+black-box oracles (some BSD UDF trees carry Unicode compression routines
+from OSTA sample code, such as `udf_osta.c`, so a BSD license on the
+directory does not make those functions BSD and the CS0 codec stays
+original), and the NetBSD tools, Windows and macOS are run as
 external programs. The [UDF evidence record](udf-research.md) pins their
 versions and records what each image showed. No third-party code, captured
 image or disc survey enters the repository.
@@ -276,8 +279,43 @@ file structure reference. The IEEE P1281 (SUSP) and P1282 (RRIP) drafts at
 version 1.12 and the El Torito 1.0 specification define the system-use
 protocol, Rock Ridge and boot catalogs. These documents are copyrighted:
 the [format design](../specs/design-iso9660.md) restates their layouts in
-project prose and copies no text, and the research draft
-[fsimg_iso9660_spec.md](../fsspecs/fsimg_iso9660_spec.md) records the links.
+project prose and copies no text. Links:
+
+* ECMA-119, 6th edition:
+  [PDF](https://ecma-international.org/wp-content/uploads/ECMA-119_6th_edition_december_2025.pdf);
+  the 2nd edition (1987) is
+  [archived](https://www.ecma-international.org/wp-content/uploads/ECMA-119_2nd_edition_december_1987.pdf).
+  Joliet is its Annex C; a
+  [historical text mirror](https://pismotec.com/cfs/jolspec.html) exists.
+* IEEE P1281 (SUSP) draft 1.12:
+  [reading mirror](https://studylib.net/doc/18849138/ieee-p1281-system-use-sharing-protocol-draft),
+  [archived PDF](https://web.archive.org/web/20170404132301/http://www.ymi.com/ymi/sites/default/files/pdf/Systems%20Use%20P1281.pdf).
+* IEEE P1282 (RRIP) draft 1.12:
+  [PDF](https://people.freebsd.org/~emaste/rrip112.pdf).
+* El Torito 1.0: [PDF](https://misc.manty.net/eltorito.pdf).
+* UEFI 2.10 optical boot:
+  [media protocols](https://uefi.org/specs/UEFI/2.10/13_Protocols_Media_Access.html).
+* zisofs format: [Kaitai description](https://formats.kaitai.io/zisofs/).
+
+Behavioural references and oracles:
+
+* FreeBSD [`sys/fs/cd9660`](https://github.com/freebsd/freebsd-src/tree/main/sys/fs/cd9660)
+  and [`usr.sbin/makefs`](https://github.com/freebsd/freebsd-src/tree/main/usr.sbin/makefs)
+  (BSD); the makefs ATF test
+  [`makefs_cd9660_tests.sh`](https://github.com/freebsd/freebsd-src/blob/main/usr.sbin/makefs/tests/makefs_cd9660_tests.sh)
+  and the duplicate-truncated-directory-name fix
+  [D48251](https://reviews.freebsd.org/D48251).
+* libarchive
+  [`archive_read_support_format_iso9660.c`](https://github.com/libarchive/libarchive/blob/master/libarchive/archive_read_support_format_iso9660.c)
+  and
+  [`archive_write_set_format_iso9660.c`](https://github.com/libarchive/libarchive/blob/master/libarchive/archive_write_set_format_iso9660.c)
+  (BSD-2-Clause).
+* [kusumi/makefs](https://github.com/kusumi/makefs), a cross-platform makefs
+  fork.
+* [xorriso](https://www.gnu.org/software/xorriso/) (GPL),
+  [pycdlib](https://github.com/clalancette/pycdlib) (LGPL) and the Linux
+  [`fs/isofs`](https://github.com/torvalds/linux/tree/master/fs/isofs) tree
+  (GPL), used as external programs or readers only.
 
 libarchive's ISO reader and writer (BSD-2-Clause) and FreeBSD's `cd9660`
 and `makefs` (BSD) are behavioural references and oracles; no code from

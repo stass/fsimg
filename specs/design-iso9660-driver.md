@@ -616,7 +616,9 @@ extended attribute records, SUSP streams with continuation chains, every
 Rock Ridge entry, relocation, and El Torito boot catalogs, and it mutates
 them for the format design's [acceptance matrix](design-iso9660.md#acceptance-matrix).
 Every valid fixture has a paired mutation that must fail with its class,
-which proves the check ran. Reading tests compare `i`, `t`, `x -O` and `x`
+which proves the check ran. A file read in chunks of 1, 511, 512, 2047,
+2048, 2049 bytes and random sizes concatenates to the same bytes as a whole
+read, across section boundaries and gaps. Reading tests compare `i`, `t`, `x -O` and `x`
 in each view on the fixtures and on the external corpus.
 
 `test/iso9660-write.c` creates images through the public API and reads
@@ -625,7 +627,8 @@ design like the generator, as well as through the reader and verifier in
 all three views. It compares bytes across source order, metadata cache
 size, scratch placement and time zone, scans every padding byte for
 poison, and pins the alias, fragment-chain and relocation rules with
-trees built to hit each boundary. Fault tests inject allocation, scratch,
+trees built to hit each boundary, including directories whose names collide
+once truncated to the identifier limit. Fault tests inject allocation, scratch,
 short-read, short-write, EOF, source-change and cancellation failures at
 every stage and check cleanup.
 

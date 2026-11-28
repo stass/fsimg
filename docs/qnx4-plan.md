@@ -3,8 +3,8 @@
 This plan defines and orders the work that adds the QNX4 filesystem to fsimg:
 first a reader and full verifier for native volumes, then a writer whose
 output native QNX checks, mounts, modifies and remounts. Its input is the
-research draft [QNX4 disk format and fsimg plan](../fsspecs/QNX4_fsimg_spec.md)
-("the draft"). The draft is not the specification. Stage 2 writes
+research draft `fsspecs/QNX4_fsimg_spec.md` at commit `bebf5fe` ("QNX4 disk
+format and fsimg plan", "the draft"). The draft is not the specification. Stage 2 writes
 `specs/design-qnx4.md` and `specs/design-qnx4-driver.md`. These are original
 designs in the present tense that cite their evidence, and they become
 authoritative. Section numbers below such as "draft section 16" refer to the
@@ -64,8 +64,8 @@ Non-goals:
 
 | Input | Standing | Use |
 | --- | --- | --- |
-| [The draft](../fsspecs/QNX4_fsimg_spec.md) | Research draft 1.0, original prose | Layout, open questions (section 16) and test matrix (section 15.2). Its A, B and C marks map onto the design's established layout, observation and compatibility gates. Every C item is a gate, never a default |
-| QNX 4.25 and Neutrino 6.4 to 6.6 documentation (draft section 17.1) | Vendor prose; facts paraphrased | Layout, utilities, limits |
+| The draft (`fsspecs/QNX4_fsimg_spec.md` at commit `bebf5fe`) | Research draft 1.0, original prose | Layout, open questions (section 16) and test matrix (section 15.2). Its A, B and C marks map onto the design's established layout, observation and compatibility gates. Every C item is a gate, never a default |
+| QNX 4.25 and Neutrino 6.4 to 6.6 documentation (draft section 17.1; the links are in [the research record](qnx4-research.md#vendor-documentation-and-comparison-tools)) | Vendor prose; facts paraphrased | Layout, utilities, limits |
 | Linux `qnx4` driver and header | GPL-2.0, reference only | External read-only oracle on a Linux host. No code, declarations or identifiers enter the tree |
 | qnxprobe (MIT), dissect.qnxfs (AGPL-3.0), FsRover (GPL-3.0) | External tools | Comparison only, at pinned revisions, outside the repository. qnxprobe and Linux count as one oracle family (draft section 15.1) |
 | QNX 6.5.0 live CD and VM ([infrastructure](qnx6-infrastructure.md)) | Licensed, not redistributable | Native `dinit`, `chkfsys` and `fs-qnx4.so`. The CD's runtime-kit file lists name `x86/sbin/dinit`, `x86/sbin/chkfsys` and `x86/lib/dll/fs-qnx4.so`. Whether the live shell can run them is checked first in stage 0 |

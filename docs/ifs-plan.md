@@ -10,7 +10,7 @@ fsimg. The work comes in three parts:
   startup program and header settings the caller supplies.
 
 Its input is the research draft
-[QNX IFS / ImageFS interoperability specification](../fsspecs/QNX_IFS_fsimg_spec.md)
+`fsspecs/QNX_IFS_fsimg_spec.md` at commit `bebf5fe`
 ("the draft"). The draft is not the specification. Stage 2 writes the
 format, driver, layer-profile and codec designs. These are original designs
 in the present tense that cite their evidence, and they become
@@ -93,7 +93,7 @@ Non-goals:
 
 | Input | Standing | Use |
 | --- | --- | --- |
-| [The draft](../fsspecs/QNX_IFS_fsimg_spec.md) | Research draft, original prose | Layout, open questions (section 17), test matrix (section 14.1) and malformed cases (section 15). Its D, O, P and V marks map onto the design's established layout, observation, fsimg policy and evidence gates. Every V item is a gate, never a default |
+| The draft, `fsspecs/QNX_IFS_fsimg_spec.md` at commit `bebf5fe` | Research draft, original prose | Layout, open questions (section 17), test matrix (section 14.1) and malformed cases (section 15). Its D, O, P and V marks map onto the design's established layout, observation, fsimg policy and evidence gates. Every V item is a gate, never a default |
 | QNX 6.5 to 8.0 documentation (draft section 18.1) | Vendor prose; facts paraphrased | Field purposes, `mkifs` attributes, utilities |
 | QNX 6.5.0 guest ([infrastructure](qnx6-infrastructure.md)) | Licensed, not redistributable | Native `/bin/mkifs` (one binary with `/bin/mkxfs`), `/bin/dumpifs` and `/bin/mkifsf_elf`, and the `startup-*` and `procnto` builds in `/boot/sys`. The guest has no `mount_ifs` |
 | X1 live CD `boot/fs/qnxbase*.ifs` | Licensed, not redistributable | Three native x86 boot images with a BIOS prefix and a UCL body |
@@ -405,7 +405,7 @@ linked, even optionally:
 Provenance follows a clean-room split:
 
 * **LZO1X.** The factual source is the stream-format prose of the Linux
-  kernel's `Documentation/staging/lzo.rst` (draft reference 26), paraphrased
+  kernel's `Documentation/staging/lzo.rst` (draft reference 26, listed in [the research record](ifs-research.md#public-code-not-copied)), paraphrased
   into `specs/design-codecs.md`.
 * **NRV2B.** No permissively licensed format description is known.
   The bitstream semantics are written into the codec design by a describer

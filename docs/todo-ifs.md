@@ -3,6 +3,16 @@
 Open QNX IFS work, ordered by the [IFS plan](ifs-plan.md). The
 [research record](ifs-research.md) owns the evidence and provenance.
 
+* [Low] **QNX 7.0 and 8.0 startup headers** (`specs/design-layers.md`,
+  `lib/formats/ifs/`): the tail of the 256-byte startup header differs by
+  release and is opaque here. QNX 7.0 documents 0x34 to 0x3F reserved and a
+  48-word startup info array at 0x40. QNX 8.0 documents 0x34 to 0x37
+  reserved, the array at 0x38 and a 64-bit address extension `addr_off` at
+  0xF8, added to the 32-bit target addresses. QNX 8.0 `mkifs ifs_csa=crc32c`
+  inserts an IFSCSA checksum array before the startup header, whose format
+  is unverified, and its `dumpifs` requires a license check. Layers carrying
+  either are refused; supporting them needs fixtures from those releases.
+  Vendor pages are listed in `docs/ifs-research.md`.
 * [Low] **Boot an x86 image without the BIOS prefix**
   (`tools/qnx/vm/bootifs.sh`, `docs/ifs-research.md`), the one boot of
   E8's plan row not run, to learn whether the `ifsboot` writer's machine 3

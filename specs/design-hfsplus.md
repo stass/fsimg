@@ -23,7 +23,7 @@ E11 that the [plan](../docs/hfsplus-plan.md#1-native-evidence-corpus)
 defines; and the [qualification work](../docs/todo-hfsplus.md) holds the
 open gates. A rule that cites an experiment rests on the observation that
 experiment records, and changes only when the record does. The
-research draft [HFS+ / HFSX on-disk specification](../fsspecs/HFSPLUS_HFSX_FSIMG_SPEC.md)
+research draft `fsspecs/HFSPLUS_HFSX_FSIMG_SPEC.md` at commit `bebf5fe`
 supplied the questions; it is not a source of rules.
 
 This document is an original description of disk-format facts and fsimg
@@ -432,7 +432,10 @@ index node one more than its children. [TN]
 | Catalog | 4096 to 32768 | 516 | big keys and variable index keys set | `H+`: 0 or `0xCF`, folded; `HX`: `0xCF` folded or `0xBC` binary |
 | Attributes | 4096 to 32768 | 266 | big keys and variable index keys set; big keys alone in an empty tree | 0, or `0xBC` with `btreeType` `0xFF` |
 
-`btreeType` is 0 in the extents and catalog trees. The technical note leaves
+`btreeType` is 0 in the extents and catalog trees. Value 128 marks the hot-file
+B-tree, `.hotfiles.btree`, which macOS keeps in the root of large active
+volumes. It is an ordinary file in the catalog, so the reader lists it like
+any other file, and the writer never creates one. The technical note leaves
 the attributes tree's `btreeType` and `keyCompareType` to later definitions,
 so the evidence decides them: E1 shows 0 and 0 for the tools it ran, and
 volumes written by macOS in 2009 show `0xFF` and `0xBC`, the values macOS

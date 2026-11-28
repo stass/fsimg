@@ -4,7 +4,7 @@ This plan orders the work that adds APFS to fsimg: first a reader and a
 container-wide verifier for native APFS containers, then a writer whose
 output macOS checks, mounts, modifies and checks again. Its input is the
 research draft
-[APFS on-disk format and fsimg implementation specification](../fsspecs/fsimg_apfs_spec.md)
+APFS on-disk format and fsimg implementation specification `fsspecs/fsimg_apfs_spec.md` at commit `bebf5fe`
 ("the draft"). The draft is not the specification. The authoritative designs
 are the [format design](../specs/design-apfs.md) and the
 [driver design](../specs/design-apfs-driver.md), original documents in the
@@ -72,7 +72,7 @@ Non-goals:
 
 | Input | Standing | Use |
 | --- | --- | --- |
-| [The draft](../fsspecs/fsimg_apfs_spec.md) | Research draft, original prose | Tiers, pitfalls (section 13.6), the test families of sections 15 and 16, open questions (section 19). Every unresolved item is a gate here, never a default |
+| Research draft `fsspecs/fsimg_apfs_spec.md` at commit `bebf5fe` | Research draft, original prose | Tiers, pitfalls (section 13.6), the test families of sections 15 and 16, open questions (section 19). Every unresolved item is a gate here, never a default |
 | Apple, *Apple File System Reference* (2020-06-22) | Public documentation, kept outside the repository | Layout tables, paraphrased in the format design; checked against the document and native fixtures in stage 1 |
 | macOS on the development host: `newfs_apfs`, `fsck_apfs`, `hdiutil`, `diskutil`, `ditto`, `tmutil` | Native tools, run on disposable images only | Fixture production, the writer's native layout, and the acceptance oracles. The CI macOS runner provides the same tools for scripted checks |
 | `apfsprogs` (`apfsck`, `mkapfs`), `apfs-fuse`, `libfsapfs` tools | GPL-2.0 and LGPL-3.0, external programs only, built at pinned revisions outside the tree | Second structural opinion and independent readers, run on copied images. No code, declarations or identifiers enter the tree |

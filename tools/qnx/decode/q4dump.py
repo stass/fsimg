@@ -13,7 +13,7 @@
 # Research aid for trusted local images (the owner's captures), not a test
 # oracle and independent of lib/: it bounds nothing beyond a visited set, so
 # a malformed image can exhaust memory or raise. Field offsets follow the
-# research draft fsspecs/QNX4_fsimg_spec.md sections 3, 4, 5 and 6.
+# research draft fsspecs/QNX4_fsimg_spec.md at commit bebf5fe sections 3, 4, 5 and 6.
 import getopt, gzip, struct, subprocess, sys
 
 opts, args = getopt.getopt(sys.argv[1:], 'o:l:q')

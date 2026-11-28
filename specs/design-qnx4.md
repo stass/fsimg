@@ -15,8 +15,8 @@ HDD, formatted by the head unit's `dinit -hq`, and native QNX 6.5.0 volumes.
 The [driver design](design-qnx4-driver.md) maps the rules below onto the
 modules of `lib/formats/qnx4/`; the [research record](../docs/qnx4-research.md)
 holds the native evidence and the [qualification work](../docs/todo-qnx4.md)
-the open gates. The research draft that supplied the questions is not a
-source of rules.
+the open gates. The research draft (`fsspecs/QNX4_fsimg_spec.md` at commit
+`bebf5fe`) that supplied the questions is not a source of rules.
 
 This document is an original description of disk-format facts and fsimg
 requirements. It contains no imported source, copied declarations or copied

@@ -4,7 +4,7 @@ This plan orders the work that adds EROFS to fsimg: a reader and verifier
 for every shipped EROFS profile, then a writer for uncompressed volumes, its
 LZ4 profile, and last the experimental 48-bit layout and metadata box, read
 and then written. Its input is the research draft
-[EROFS filesystem: on-disk specification and fsimg implementation plan](../fsspecs/EROFS_fsimg_spec.md)
+EROFS filesystem: on-disk specification and fsimg implementation plan `fsspecs/EROFS_fsimg_spec.md` at commit `bebf5fe`
 ("the draft"). The draft is not the specification. The authoritative designs
 are the [format design](../specs/design-erofs.md) and the
 [driver design](../specs/design-erofs-driver.md), original documents in the
@@ -66,7 +66,7 @@ Non-goals:
 
 | Input | Standing | Use |
 | --- | --- | --- |
-| [The draft](../fsspecs/EROFS_fsimg_spec.md) | Research draft, original prose | Field tables, pitfalls, the test families of sections 15 and 16, the open questions of section 20. Every unresolved item is a gate here, never a default |
+| Research draft `fsspecs/EROFS_fsimg_spec.md` at commit `bebf5fe` | Research draft, original prose | Field tables, pitfalls, the test families of sections 15 and 16, the open questions of section 20. Every unresolved item is a gate here, never a default |
 | EROFS on-disk documentation (`erofs.docs.kernel.org`) | Public documentation, CC-BY-SA-4.0 | Layout facts, paraphrased in the format design; no prose or figures copied |
 | `erofs-utils` 1.9.4 `include/erofs_fs.h` | MIT-licensed header | Constants and offsets restated as facts; no declarations copied |
 | `erofs-utils` 1.9.4 tools (`mkfs.erofs`, `fsck.erofs`, `dump.erofs`), pinned, built with LZ4, liblzma, zlib and libzstd | External programs, run on disposable images only | Fixture production, extent and layout records, the structural and extraction oracle. Their library code is GPL-2.0+ OR MIT and is not imported |

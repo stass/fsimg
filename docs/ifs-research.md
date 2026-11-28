@@ -14,7 +14,7 @@ repository, as described in
 
 The [QNX6 research boundary](qnx6-research.md#research-boundary) applies
 unchanged. The research draft
-[QNX IFS interoperability specification](../fsspecs/QNX_IFS_fsimg_spec.md)
+`fsspecs/QNX_IFS_fsimg_spec.md` at commit `bebf5fe`
 ("the draft") supplied the questions; this record answers them from native
 behavior. No `lclevy/dumpifs`, `qnxprobe`, `qnx_dumpers`, LZO or UCL source
 code was read for this record. QNX 6.5.0's `mkifs` and `dumpifs` were run as
@@ -32,7 +32,44 @@ counts and histograms only: no names, contents, identities or timestamps.
 | --- | --- | --- |
 | X1 | QNX 6.5.0 x86 live CD, build 201007091524 | Native `mkifs` and `dumpifs` in the QEMU VM; `boot/fs/qnxbase.ifs`, `qnxbasedma.ifs`, `qnxbasesmp.ifs` |
 | H3 | PCM 3.1 update disc v4.76, `HEADUNIT/ADR*/` | Eight SH-4 boot images (`PCM3_IFS1*`, `PCM3_Emergency*`) and the `hbcifs` image `PCM3_IFS2.ifs`; structure only |
-| D | [The draft](../fsspecs/QNX_IFS_fsimg_spec.md) | Questions and the vendor documentation it cites |
+| D | The draft, `fsspecs/QNX_IFS_fsimg_spec.md` at commit `bebf5fe` | Questions and the vendor documentation it cites |
+
+### Vendor documentation
+
+| Page | URL |
+| --- | --- |
+| `mkifs`, QNX 8.0 | <https://qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/m/mkifs.html> |
+| `mkifs`, QNX 7.1 | <https://qnx.com/developers/docs/7.1/com.qnx.doc.neutrino.utilities/topic/m/mkifs.html> |
+| `mkifs`, QNX 6.5 SP1 | <https://get.qnx.com/developers/docs/6.5.0SP1.update/com.qnx.doc.neutrino_utilities/m/mkifs.html> |
+| `dumpifs`, QNX 8.0 | <https://qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/d/dumpifs.html> |
+| `dumpifs`, QNX 7.1 | <https://qnx.com/developers/docs/7.1/com.qnx.doc.neutrino.utilities/topic/d/dumpifs.html> |
+| `mount_ifs`, QNX 8.0 | <https://qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.utilities/topic/m/mount_ifs.html> |
+| Startup header, QNX 8.0 | <https://qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.building/topic/ipl/ipl_startup_header.html> |
+| Startup header, QNX 7.0 | <https://get.qnx.com/developers/docs/7.0.0/com.qnx.doc.neutrino.building/topic/ipl/ipl_startup_header.html> |
+| Boot script syntax, QNX 8.0 | <https://qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.building/topic/buildfiles/nto_script.html> |
+| OS images overview, QNX 7.1 | <https://qnx.com/developers/docs/7.1/com.qnx.doc.neutrino.building/topic/os_images/images_about.html> |
+| Filesystem architecture, QNX 8.0 | <https://www.qnx.com/developers/docs/8.0/com.qnx.doc.neutrino.sys_arch/topic/fsys.html> |
+| `mkxfs`, QNX 7.1 | <https://qdn.qnx.com/developers/docs/7.1/com.qnx.doc.neutrino.utilities/topic/m/mkxfs.html> |
+| QNX support article "Mounting an IFS - Deep dive" (attachment needs QNX credentials; none of it is used) | <https://www.qnx.co.kr/support/knowledgebase.html?id=5011O000000xOgX> |
+| System Builder, QNX 6.3 | <https://qnx.com/developers/docs/6.3.2/ide_en/user_guide/builder.html> |
+
+### Public code, not copied
+
+| Project | License | URL |
+| --- | --- | --- |
+| `lclevy/dumpifs`, Python LZO reader | BSD-2-Clause | <https://github.com/lclevy/dumpifs> |
+| `abrignoni/qnxprobe`, forensic scanner | MIT; reference only | <https://github.com/abrignoni/qnxprobe> |
+| `jtang613/qnx_dumpers`, `ifsdump` and `efsdump` | MIT; reference only | <https://github.com/jtang613/qnx_dumpers> |
+| `askac/dumpifs`, legacy extractor with QNX-derived headers | none established; not a code source | <https://github.com/askac/dumpifs> |
+| `vocho/openqnx` mirror of `sys/image.h` | QNX proprietary notice | <https://github.com/vocho/openqnx/blob/master/trunk/services/system/public/sys/image.h> |
+| Harman MHI2 firmware toolkit | GPL-3.0-only; context only | <https://github.com/harman-f/MHI2-MHI2Q-MH2P-Firmware-Toolkit> |
+| `ig0ist/SyncRenovation`, wrapper around vendor `mkifs` binaries | redistribution rights not established | <https://github.com/ig0ist/SyncRenovation> |
+| Fox-IT `dissect.qnxfs`, QNX4 and QNX6 only | AGPL-3.0 | <https://github.com/fox-it/dissect.qnxfs> |
+| NFI `qnxmount`, QNX6 and EFS only | Apache-2.0 | <https://github.com/NetherlandsForensicInstitute/qnxmount> |
+| `go-compressions/lzo`, LZO1X blocks only | BSD-3-Clause | <https://github.com/go-compressions/lzo> |
+| `naterator/routeros-extract`, NRV2B oracle whose NRV2B code derives from RetDec (MIT) | BSD-3-Clause project, MIT decoder; no code reuse | <https://github.com/naterator/routeros-extract> |
+| Linux kernel LZO stream-format prose | GPL; prose only | <https://docs.kernel.org/staging/lzo.html> |
+| Debian `ucl` source catalog, NRV2B reference implementations | GPL; no reuse | <https://sources.debian.org/src/ucl/> |
 
 ## Tool identities
 

@@ -51,6 +51,55 @@ of that directory.
 * The oracles are built and run only. Their source is not read for
   implementation, and none is copied.
 
+### Other references
+
+Documentation read for facts, never copied.
+
+* Apple, APFS FAQ in the File System Programming Guide:
+  <https://developer.apple.com/library/archive/documentation/FileManagement/Conceptual/APFS_Guide/FAQ/FAQ.html>.
+  User-visible semantics, not an on-disk reference.
+* libyal's secondary format notes, which cover practical edge cases:
+  <https://github.com/libyal/libfsapfs/blob/main/documentation/Apple%20File%20System%20%28APFS%29.asciidoc>.
+  Every assertion is cross-checked against Apple's reference.
+* Man pages of the native tools, which vary by macOS release:
+  <https://keith.github.io/xcode-man-pages/diskutil.8.html>,
+  <https://keith.github.io/xcode-man-pages/hdiutil.1.html>,
+  <https://man.freebsd.org/cgi/man.cgi?manpath=macOS+13.6.5&query=fsck_apfs&sektion=8>,
+  <https://man.freebsd.org/cgi/man.cgi?apropos=0&manpath=macOS+13.6.5&query=newfs_apfs&sektion=8>
+  and
+  <https://github.com/apple/darwin-xnu/blob/main/bsd/man/man2/fs_snapshot_create.2>
+  for `fs_snapshot_create(2)`. Snapshot creation, mount and revert can need
+  entitlements even as root, so snapshot fixtures are optional in CI.
+* The go-filesystems/apfs (BSD-3-Clause) author-reported matrix of what
+  native macOS accepts,
+  <https://github.com/go-filesystems/apfs/blob/main/COMPAT.md>, and its manual
+  interop procedures,
+  <https://github.com/go-filesystems/apfs/blob/main/COMPAT_MANUAL.sh>. Both
+  are hypotheses for the test plan; results are rerun on the native tools.
+
+### Unused oracle candidates
+
+Independent readers that no experiment runs. No code from any of them enters
+the tree; each would be built and run only.
+
+| Tool | Source | License as reported |
+| --- | --- | --- |
+| `linux-apfs-rw`, Linux kernel driver | <https://github.com/linux-apfs/linux-apfs-rw> | GPL-2.0 |
+| `blacktop/go-apfs` | <https://github.com/blacktop/go-apfs> | Apache-2.0 |
+| `go-apfs-v2` | <https://github.com/deploymenttheory/go-apfs-v2> | MIT |
+| `libapfs`, C++ reader | <https://github.com/avighnac/libapfs> | MIT |
+| `tienex/apfs` | <https://github.com/tienex/apfs> | MIT |
+| `apfs.ksy`, Kaitai schema | <https://github.com/cugu/apfs.ksy> | MIT |
+| `afro`, recovery tool | <https://github.com/cugu/afro> | GPL-3.0 |
+| The Sleuth Kit | <https://github.com/sleuthkit/sleuthkit> | mixed; APFS support depends on the build |
+
+`apfs-fuse` selects its target with `-v N` (volume), `-p N` (partition),
+`-s N` (APFS offset) and `-o snap=XID` (snapshot). `mkapfs` takes
+`[-sv] [-L label] [-U UUID] [-u UUID] [-F tier2] [-B tier2-blocks] device
+[blocks]`, and `apfsck` takes `[-cuvw] [-F tier2] device` (`-u` unsupported
+features, `-c` crash indicators, `-w` extra inconsistencies); `apfsck` does
+not repair.
+
 ## Tool identities
 
 ### Host

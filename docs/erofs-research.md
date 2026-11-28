@@ -20,6 +20,30 @@ development oracles: none is linked into, copied into or required by fsimg.
   `Cargo.toml`. It is installed as a binary and run only. Its crate source
   ships its own `CLAUDE.md` and `AGENTS.md`; they are not project
   instructions for fsimg.
+* The upstream EROFS documentation, source repository `github.com/erofs/docs`
+  (CC-BY-SA-4.0), published at `erofs.docs.kernel.org`. It is read for facts
+  and never copied. Pages used:
+  <https://erofs.docs.kernel.org/en/latest/ondisk/index.html>,
+  <https://erofs.docs.kernel.org/en/latest/ondisk/core_ondisk.html>,
+  <https://erofs.docs.kernel.org/en/latest/ondisk/xattrs.html>,
+  <https://erofs.docs.kernel.org/en/latest/ondisk/chunked_format.html>,
+  <https://erofs.docs.kernel.org/en/latest/design.html>,
+  <https://erofs.docs.kernel.org/en/latest/mkfs.html> and
+  <https://erofs.docs.kernel.org/en/latest/merging.html>.
+* Other references: the Linux kernel EROFS documentation,
+  <https://docs.kernel.org/filesystems/erofs.html>; the linux-erofs mailing
+  list archive, <https://lore.kernel.org/linux-erofs/>, where proposals are
+  not shipped format; and the USENIX ATC 2019 paper,
+  <https://www.usenix.org/conference/atc19/presentation/xiang>, whose early
+  design later wire extensions supersede. The build steps for erofs-utils are
+  in <https://github.com/erofs/erofs-utils/blob/dev/docs/INSTALL.md>.
+* Independent implementations not used as oracles: `go-erofs`
+  (<https://github.com/erofs/go-erofs>, Apache-2.0), whose README marks
+  compressed-image reading as not implemented, and `erofs-rs`
+  (<https://github.com/erofs/erofs-rs>, MIT), which lacks xattrs, multi-device
+  and 48-bit support. `erofs-image-spec`
+  (<https://github.com/erofs/erofs-image-spec>, Apache-2.0) defines OCI
+  transport, not the byte-level format, and is out of scope.
 
 ## Tool identities
 

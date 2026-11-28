@@ -5,7 +5,7 @@ and the [driver design](../specs/design-udf-driver.md): the sources and their
 licenses, the tools that produced observations, what each observation showed,
 and the questions that remain open with the stage of the
 [UDF plan](udf-plan.md) that closes each. The research draft
-[`fsspecs/fsimg-udf-spec.md`](../fsspecs/fsimg-udf-spec.md) supplied questions
+`fsspecs/fsimg-udf-spec.md` at commit `bebf5fe` supplied questions
 and a first layout, not rules; where an observation contradicts it, the
 observation wins and the departure is listed in the plan.
 
@@ -20,6 +20,46 @@ observation wins and the departure is listed in the plan.
 | G1 | `genisoimage` 1.1.11 (`-R -J -udf -iso-level 3`) | GPL; black-box tool only |
 | P1 | pycdlib 1.22.0 | LGPL-2.1; black-box tool only |
 | Z1 | 7-Zip 23.01 (`7z l`) | LGPL with unRAR restriction; black-box tool only |
+
+ECMA-167 and TR/112 PDF links, all under
+`https://ecma-international.org/wp-content/uploads/`:
+
+* `ECMA-167_3rd_edition_june_1997.pdf`
+* `ECMA_TR-112-N_1st_edition_december_2023.pdf` with N = 1 (general and
+  revision history), 2 (UDF 2.60), 3 (2.50), 4 (2.01), 5 (2.00), 6 (1.50),
+  7 (1.02) and 8 (Secure UDF 1.00, recognised only)
+
+December 2023 is the Ecma republication date; UDF 2.60 itself dates from March
+2005.
+
+## Oracle links and notes
+
+Candidate sources and independent readers and writers:
+
+* NetBSD, BSD: [`sys/fs/udf`](https://github.com/NetBSD/src/tree/trunk/sys/fs/udf)
+  (`udf_subr.c`, `udf_allocation.c`),
+  [`newfs_udf/udf_core.c`](https://github.com/NetBSD/src/blob/trunk/sbin/newfs_udf/udf_core.c),
+  [`makefs/udf.c`](https://github.com/NetBSD/src/blob/trunk/usr.sbin/makefs/udf.c),
+  [`fsck_udf/main.c`](https://github.com/NetBSD/src/tree/trunk/sbin/fsck_udf)
+* [Randrianasulu/newfs_udf-linux](https://github.com/Randrianasulu/newfs_udf-linux),
+  BSD-2-Clause port of `newfs_udf`; it could supply a metadata-partition
+  image without a NetBSD guest (Q12). Imported files need their own audit.
+* [udfclient](https://www.13thmonkey.org/udfclient/), Clarified Artistic
+  License: a user-mode reader and writer that needs no mount.
+* FreeBSD [`sys/fs/udf`](https://github.com/freebsd/freebsd-src/tree/main/sys/fs/udf)
+  and OpenBSD [`sys/isofs/udf`](https://github.com/openbsd/src/tree/master/sys/isofs/udf),
+  independent readers that settle disagreements.
+
+Notes on running them:
+
+* `udfinfo` needs `--startblock`, `--lastblock` and `--vatblock` for VAT and
+  multisession flat images, because a flat file has no table of contents; the
+  values come from a captured manifest, never a guess.
+* Windows `format /FS:UDF /D` duplicates the UDF 2.50 metadata, which gives a
+  fixture for the mirror-duplicated flag.
+* Automated runs never pass `fsck_udf -y`.
+* `mkudffs` calls revisions above 2.01 experimental, and `udffsck` is a partial
+  checker.
 
 The ECMA documents could not be fetched from the environment that produced
 this record: the network proxy refused `ecma-international.org`. Every rule
@@ -223,7 +263,7 @@ G1. (P1, Z1)
 
 | Question | Evidence that closes it | Consumer |
 | --- | --- | --- |
-| Q1 Every rule marked E1 or U1 in the designs matches the published text, including whether a sparing table's spare packets may lie inside a partition, which NetBSD's header allows | Read ECMA-167 parts 1, 3 and 4 and TR/112 parts 2 to 7 | Stage 1; both designs |
+| Q1 Every rule marked E1 or U1 in the designs matches the published text, including whether a sparing table's spare packets may lie inside a partition, which NetBSD's header allows | Read ECMA-167 parts 1, 3 and 4 and TR/112 parts 2 to 7, and also confirm: 2.50 and 2.60 with a single partition descriptor of access type 0, 1 or 4 and no virtual map require a metadata partition; a metadata bitmap file is forbidden on read-only and pseudo-overwritable partitions; the metadata allocation unit follows the ECC and packet rule, at least 32 sectors in 2.60 | Stage 1; both designs |
 | Q2 Main and reserve sequence equivalence: which fields real writers keep equal | NetBSD `newfs_udf` and `makefs`, Windows `format`, macOS `hdiutil` images | Verification rule |
 | Q3 Anchor count and positions written by NetBSD, Windows and macOS, and whether any closed volume lacks the anchor at 256 | Same corpus | Reader and verification |
 | Q4 Whether readers accept FIDs that straddle a block boundary, as the writer packs them | Linux, NetBSD, Windows, macOS read fsimg output | Writer packing |
