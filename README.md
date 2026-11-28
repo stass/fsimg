@@ -14,6 +14,42 @@ fsimg xf disk.img                         # Extract into ./disk/
 fsimg cf data.img -F exfat -C files .      # Create an image from ./files/
 ```
 
+## Install
+
+With Homebrew:
+
+```sh
+brew install stass/tap/fsimg
+```
+
+From a [release archive](https://github.com/stass/fsimg/releases), which
+needs C11 and C++ compilers, make and the zlib development files. Install
+libzstd and liblzma (5.2.9 or later) first for zstd and xz support:
+
+```sh
+curl -LO https://github.com/stass/fsimg/releases/download/v0.1.0/fsimg-0.1.0.tar.xz
+tar xf fsimg-0.1.0.tar.xz
+cd fsimg-0.1.0
+./configure --prefix="$HOME/.local"
+make
+make install
+```
+
+To build from a git checkout, see [Build](#build).
+
+### Supported platforms
+
+fsimg runs on 64-bit hosts only; configure refuses a 32-bit one.
+
+| Platform | Architectures | OS sandbox |
+|---|---|---|
+| macOS | Apple silicon, x86-64 | Seatbelt |
+| Linux | x86-64, AArch64; other 64-bit architectures without a sandbox | Landlock ABI 3 (Linux 6.2) with seccomp |
+| FreeBSD | 64-bit architectures | Capsicum |
+
+Without a sandbox backend fsimg warns and runs unconfined, unless `-S
+required` asks it to refuse. CI checks macOS 15, Ubuntu 24.04 and FreeBSD.
+
 ## Features
 
 - **One interface across formats.** Work with FAT, exFAT, ISO 9660, EROFS,
@@ -49,7 +85,7 @@ fsimg cf data.img -F exfat -C files .      # Create an image from ./files/
 
 ## Quick start
 
-[Build and install fsimg](#build), then try a complete round trip with a tiny
+[Install fsimg](#install), then try a complete round trip with a tiny
 image. No download or existing disk image is needed:
 
 ```sh
