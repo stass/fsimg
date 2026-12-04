@@ -467,8 +467,10 @@ module UfsCapture
   end
 
   # main is the tool's interface; qualify.rb shares md, parse_record,
-  # transcript, versions_text, abstract and discard. The rest stay private.
-  private_class_method(*(singleton_methods(false) - %i[main md parse_record transcript versions_text abstract discard]))
+  # transcript, versions_text, abstract, discard, shell_line and
+  # status_text. The rest stay private.
+  private_class_method(*(singleton_methods(false) - %i[main md parse_record transcript versions_text abstract discard
+                                                     shell_line status_text]))
 end
 
 exit UfsCapture.main(ARGV) if $PROGRAM_NAME == __FILE__

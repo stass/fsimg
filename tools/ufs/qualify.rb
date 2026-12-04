@@ -30,7 +30,9 @@
 #   rw-compare.txt   the differences from the expected contents
 #   fsck-after.txt   fsck_ffs -n -f on the volume after the read-write cycle
 #   fsimg-W.txt      fsimg W on the image after the cycle
-#   fsimg-t.txt      fsimg t on the image after the cycle
+#   fsimg-t.txt      fsimg t --json on the image after the cycle
+#   CHECK-error.txt  why CHECK failed, when it raised an error, such as a
+#                    malformed record or listing
 #
 # The checks, in order. The first that fails ends the run and the rest are
 # "skipped": the kernel mounts the volume only after fsck_ffs passed it, as
@@ -41,8 +43,10 @@
 #   fsck-before  fsck_ffs -n -f exits 0 and prints nothing beyond its
 #                headings (the not-a-disk prompt, the volume, the last
 #                mount point, phases 1 to 5) and the summary line; for a
-#                GPT disk both GPT headers and entry arrays pass their CRCs
-#                and agree on the partition, which is copied out for fsck
+#                GPT disk both GPT headers pass GEOM's checks in their
+#                places, LBA 1 and the disk's last LBA, each naming the
+#                other, and agree with each other and in their entry arrays,
+#                so GEOM mounts the partition that is copied out for fsck
 #   ro-mount     md.sh mounts the volume read-only and records it
 #   ro-compare   the read-only mount lists exactly TREE's entries, with the
 #                same kind, permissions, owner, group, size, modification
@@ -61,7 +65,8 @@
 #   rw-cycle     the read-write record holds exactly the expected contents
 #   fsck-after   as fsck-before, on the volume after the cycle
 #   fsimg-W      fsimg W exits 0 on the image after the cycle
-#   fsimg-t      fsimg t exits 0 and lists exactly the paths of rw.txt but
+#   fsimg-t      fsimg t --json exits 0, ends in one complete summary with
+#                no error record and lists exactly the paths of rw.txt but
 #                the root
 #
 # A manifest line is tab-separated: path ("." or "./NAME..."), kind
@@ -79,6 +84,8 @@
 #       ruby qualify.rb small small.img small-tree
 require "digest"
 require "fileutils"
+require "json"
+require "open3"
 require "zlib"
 require_relative "capture"
 
@@ -98,7 +105,12 @@ module UfsQualify
   FSCK_SUMMARY = /\A\d+ files, \d+ used, \d+ free \(\d+ frags, \d+ blocks, [\d.]+% fragmentation\)\z/
   CHUNK = 1 << 20
   GPT_SECTOR = 512
-  GPT_ENTRIES_MAX = 1 << 20
+  # GEOM's limits on an entry array (g_part_gpt_scheme.gps_maxent, MAXENTSIZE).
+  GPT_ENTRIES_MAX = 4096
+  GPT_ENTRY_SIZE_MAX = 1024
+  GPT_REVISION = 0x00010000
+  # The header fields GEOM's gpt_matched_hdrs compares.
+  GPT_MATCHED = %i[uuid revision size first_usable last_usable count entry_size table_crc].freeze
   # fsimg makes the root directory itself rather than importing the source
   # directory's metadata: mode 0755, owner and group 0.
   ROOT = { perm: 0o755, uid: 0, gid: 0 }.freeze
@@ -131,6 +143,15 @@ module UfsQualify
   # What an entry holds, which the read-write cycle checks.
   Contents = Data.define(:kind, :size, :sum, :target) do
     def line(path) = [path, kind, size || "-", sum || "-", target || "-"].join("\t")
+  end
+
+  # A GPT header that passed GEOM's checks, with its entry array.
+  GptHeader = Data.define(:alternate, :uuid, :revision, :size, :first_usable, :last_usable, :count, :entry_size,
+                          :table_crc, :table) do
+    def matches?(other) = to_h.slice(*GPT_MATCHED) == other.to_h.slice(*GPT_MATCHED)
+
+    # Partition INDEX's entry, nil past the array.
+    def find_entry(index) = (1..count).cover?(index) ? table.byteslice((index - 1) * entry_size, entry_size) : nil
   end
 
   # The read-write cycle's victim and append target, either possibly nil.
@@ -234,7 +255,7 @@ module UfsQualify
   end
 
   # The contents the read-write mount must show, path => Contents.
-  def cycle_expected(tree, ro, cycle)
+  def cycle_expected(tree:, ro:, cycle:)
     file = lambda { |text|
       Contents.new(kind: "f", size: text.bytesize, sum: Digest::SHA256.hexdigest(text), target: nil)
     }
@@ -253,7 +274,7 @@ module UfsQualify
   def contents_lines(map) = map.sort_by(&:first).map { |path, contents| contents.line(path) }
 
   # LENGTH bytes of F at OFFSET, or an Error naming WHAT.
-  def read_exact(f, length, offset, what)
+  def read_exact(f, length:, offset:, what:)
     bytes = f.pread(length, offset)
     raise Error, "short #{what}" unless bytes.bytesize == length
 
@@ -262,57 +283,97 @@ module UfsQualify
     raise Error, "cannot read #{what}"
   end
 
-  # A GPT header at LBA and its entry array, both checked against their
-  # CRCs: [header, entries].
-  def gpt_header(f, lba)
-    header = read_exact(f, GPT_SECTOR, lba * GPT_SECTOR, "GPT header at LBA #{lba}")
-    raise Error, "no GPT header at LBA #{lba}" unless header.start_with?("EFI PART")
+  # The GPT header at LBA of a disk whose last LBA is LAST, with its entry
+  # array, accepted only as FreeBSD's GEOM accepts a header and its array
+  # (sys/geom/part/g_part_gpt.c, gpt_read_hdr and gpt_read_tbl): signature,
+  # size and CRC, revision, the header naming LBA as its own and another
+  # LBA on the disk as the alternate, a usable range inside the disk, and
+  # an entry array on the disk outside the usable range whose CRC matches.
+  # The array must also lie wholly before or after the usable range, which
+  # GEOM checks only at its ends.
+  def gpt_header(f, lba:, last:)
+    where = "the GPT header at LBA #{lba}"
+    raw = read_exact(f, length: GPT_SECTOR, offset: lba * GPT_SECTOR, what: where)
+    raise Error, "no GPT header at LBA #{lba}" unless raw.start_with?("EFI PART")
 
-    size, crc = header.unpack("@12L<L<")
-    raise Error, "bad GPT header size #{size}" unless (92..GPT_SECTOR).cover?(size)
-    zeroed = header[0, size].dup.tap { _1[16, 4] = "\0" * 4 }
-    raise Error, "GPT header CRC mismatch at LBA #{lba}" unless crc == Zlib.crc32(zeroed)
+    revision, size, crc = raw.unpack("@8L<L<L<")
+    raise Error, "#{where} has size #{size}" unless (92..GPT_SECTOR).cover?(size)
+    raise Error, "#{where} fails its CRC" unless crc == Zlib.crc32(raw[0, size].dup.tap { _1[16, 4] = "\0" * 4 })
+    raise Error, "#{where} has revision #{revision}" if revision < GPT_REVISION
 
-    entries_lba, count, entry_size, entries_crc = header.unpack("@72Q<L<L<L<")
-    unless entry_size >= 128 && (entry_size % 8).zero? && count * entry_size <= GPT_ENTRIES_MAX
-      raise Error, "bad GPT entry array at LBA #{lba}"
+    own, alternate, first, last_usable = raw.unpack("@24Q<Q<Q<Q<")
+    table_lba, count, entry_size, table_crc = raw.unpack("@72Q<L<L<L<")
+    raise Error, "#{where} names LBA #{own} as its own" unless own == lba
+    raise Error, "#{where} names LBA #{alternate} as the alternate" if alternate == lba || alternate > last
+    unless (2...last).cover?(first) && (first...last).cover?(last_usable)
+      raise Error, "#{where} has usable LBAs #{first} to #{last_usable}"
+    end
+    unless count.positive? && entry_size >= 128 && (entry_size % 8).zero? && count <= GPT_ENTRIES_MAX &&
+           entry_size <= GPT_ENTRY_SIZE_MAX
+      raise Error, "#{where} has #{count} entries of #{entry_size} bytes"
     end
 
-    entries = read_exact(f, count * entry_size, entries_lba * GPT_SECTOR, "GPT entries at LBA #{entries_lba}")
-    raise Error, "GPT entry CRC mismatch at LBA #{entries_lba}" unless entries_crc == Zlib.crc32(entries)
+    table_bytes = count * entry_size
+    table_end = table_lba + table_bytes.ceildiv(GPT_SECTOR) - 1
+    unless table_lba >= 2 && table_end < last && (table_end < first || table_lba > last_usable)
+      raise Error, "#{where} has its entry array at LBAs #{table_lba} to #{table_end}"
+    end
 
-    [header, entries]
+    table = read_exact(f, length: table_bytes, offset: table_lba * GPT_SECTOR,
+                          what: "the GPT entries at LBA #{table_lba}")
+    raise Error, "the GPT entries at LBA #{table_lba} fail their CRC" unless table_crc == Zlib.crc32(table)
+
+    GptHeader.new(alternate:, uuid: raw[56, 16], revision:, size:, first_usable: first, last_usable:, count:, entry_size:,
+                  table_crc:, table:)
   end
 
   # The GPT partition INDEX of IMAGE as [offset, length] in bytes. md(4)
-  # units have 512-byte sectors, so only such a GPT can be mounted. Both
-  # headers and arrays must pass their CRCs and agree on the partition, so
-  # fsck checks the range GEOM mounts whichever copy it reads.
+  # units have 512-byte sectors, so only such a GPT can be mounted.
+  #
+  # GEOM reads the primary header at LBA 1 and the backup at the primary's
+  # alternate LBA, falling back to the disk's last LBA, and uses either copy
+  # when the other fails (g_part_gpt_read). Only the canonical layout is
+  # accepted here: both copies pass GEOM's checks, the backup sits at the
+  # disk's last LBA, each names the other as its alternate, the headers
+  # match as gpt_matched_hdrs compares them and the entry arrays are equal.
+  # GEOM then uses the primary, and fsck checks the one partition it
+  # mounts, whichever copy it read.
   def partition_range(image, index)
     File.open(image, "rb") do |f|
-      primary, entries = gpt_header(f, 1)
-      _, backup_entries = gpt_header(f, primary.unpack1("@32Q<"))
-      size = primary.unpack1("@84L<")
-      entry = entries.byteslice((index - 1) * size, size)
-      raise Error, "no partition #{index}" unless entry&.bytesize == size
-      unless backup_entries.byteslice((index - 1) * size, size) == entry
-        raise Error, "the backup GPT differs at partition #{index}"
+      sectors, partial = f.size.divmod(GPT_SECTOR)
+      raise Error, "the disk is not a whole number of sectors" unless partial.zero?
+
+      last = sectors - 1
+      primary = gpt_header(f, lba: 1, last:)
+      unless primary.alternate == last
+        raise Error, "the primary GPT names LBA #{primary.alternate}, not the last, as the backup"
       end
 
-      first, last = entry.unpack("@32Q<Q<")
-      raise Error, "partition #{index} is empty" if entry.start_with?("\0" * 16) || first.zero? || last < first
+      backup = gpt_header(f, lba: last, last:)
+      raise Error, "the backup GPT names LBA #{backup.alternate}, not 1, as the primary" unless backup.alternate == 1
+      raise Error, "the primary and backup GPT headers differ" unless primary.matches?(backup)
+      raise Error, "the primary and backup GPT entries differ" unless primary.table == backup.table
 
-      [first * GPT_SECTOR, (last - first + 1) * GPT_SECTOR]
+      entry = primary.find_entry(index)
+      raise Error, "no partition #{index}" unless entry
+      raise Error, "partition #{index} is unused" if entry.start_with?("\0" * 16)
+
+      first, final = entry.unpack("@32Q<Q<")
+      unless primary.first_usable <= first && first <= final && final <= primary.last_usable
+        raise Error, "partition #{index} spans LBAs #{first} to #{final}, outside the usable range"
+      end
+
+      [first * GPT_SECTOR, (final - first + 1) * GPT_SECTOR]
     end
   end
 
-  # Copies a byte range of IMAGE to a new file, leaving all-zero megabytes
-  # as holes.
-  def sparse_copy(image, out, offset, length)
+  # Copies LENGTH bytes of IMAGE from OFFSET to a new file OUT, leaving
+  # all-zero megabytes as holes.
+  def sparse_copy(image, out:, offset:, length:)
     File.open(image, "rb") do |src|
       File.open(out, File::WRONLY | File::CREAT | File::EXCL, 0o600) do |dst|
         (0...length).step(CHUNK) do |at|
-          chunk = read_exact(src, [CHUNK, length - at].min, offset + at, "partition data")
+          chunk = read_exact(src, length: [CHUNK, length - at].min, offset: offset + at, what: "partition data")
           dst.pwrite(chunk, at) unless chunk.count("\0") == chunk.bytesize
         end
         dst.truncate(length)
@@ -320,13 +381,15 @@ module UfsQualify
     end
   end
 
-  # fsck_ffs -n -f on the volume in IMAGE (partition PART of it, copied out,
-  # when PART is set), its transcript written to FILE; true when clean.
-  def fsck(put, image, part, work, file)
+  # fsck_ffs -n -f on the volume in IMAGE (partition PART of it, copied out
+  # into WORK, when PART is set), its transcript written to the record's
+  # FILE; true when clean.
+  def fsck(put, image:, part:, work:, file:)
     volume = image
     if part
       volume = File.join(work, "volume.ufs")
-      sparse_copy(image, volume, *partition_range(image, part))
+      offset, length = partition_range(image, part)
+      sparse_copy(image, out: volume, offset:, length:)
     end
     text = UfsCapture.transcript("fsck_ffs", "-n", "-f", volume, chdir: work)
     put.(file, text.gsub(volume, "$VOLUME"))
@@ -345,9 +408,9 @@ module UfsQualify
       lines.one? { FSCK_SUMMARY.match?(_1) }
   end
 
-  # One md.sh run on IMAGE with STEPS, its commands and output written to
-  # FILE; true when it succeeded.
-  def md(put, run, work, file, steps:, out: [])
+  # One md.sh run on RUN's image with STEPS in WORK, its commands and output
+  # written to the record's FILE; true when it succeeded.
+  def md(put, run:, work:, file:, steps:, out: [])
     args = ["-i", run.image, *(run.part ? ["-p", run.part.to_s] : []), *out]
     produced = UfsCapture.md(work, steps:, args:)
     put.(file, produced.commands + produced.output)
@@ -361,20 +424,49 @@ module UfsQualify
   # names no home directory.
   def scrub(run, text) =
     text.gsub(run.fsimg, "$FSIMG").gsub(run.image, "$IMAGE").gsub(run.tree, "$TREE")
-        .gsub(run.tmp_dir, "$RECORD").gsub(%r{/\S*/fsimg-md\.\w+}, "$RUN")
+        .gsub(run.tmp_dir, "$RECORD").gsub(%r{/[^\s"]*/fsimg-md\.\w+}, "$RUN")
 
-  # fsimg VERB on the image after the cycle, written to fsimg-VERB.txt;
-  # returns its output lines when it exits 0, else nil.
-  def fsimg(put, run, work, verb)
-    text = UfsCapture.transcript(run.fsimg, verb, "-f", "after.ufs", chdir: work)
-    put.("fsimg-#{verb}.txt", text)
-    lines = text.lines(chomp: true)
-    lines[1...-1] if lines.last == "exit status 0"
+  # fsimg VERB with ARGS on the image after the cycle in WORK, its
+  # standard output and error written to the record's fsimg-VERB.txt;
+  # returns its standard output when it exits 0, else nil.
+  def fsimg(put, run:, work:, verb:, args: [])
+    command = [run.fsimg, verb, *args, "-f", "after.ufs"]
+    out, err, status = Open3.capture3(*command, chdir: work)
+    text = [out, err].reject(&:empty?).map { _1.end_with?("\n") ? _1 : "#{_1}\n" }.join
+    put.("fsimg-#{verb}.txt", "$ #{UfsCapture.shell_line(command)}\n#{text}#{UfsCapture.status_text(status)}\n")
+    out if status.success?
+  rescue SystemCallError => e
+    put.("fsimg-#{verb}.txt", "cannot run #{run.fsimg}: #{e.message}\n")
+    nil
   end
 
-  # fsimg t lists each member but the root as "/PATH" in quotes, a link
-  # followed by @ and a FIFO by |.
-  def listed_paths(lines) = lines.map { (_1[%r{\A"/(.*)"[@|]?\z}, 1]&.then { |p| "./#{p}" } || _1).b }
+  # The manifest paths ("./NAME...") of the entries in OUT, fsimg t --json's
+  # output, which must end in one complete summary and hold no error
+  # record. JSON carries each name itself, so no quoting or escape needs
+  # undoing.
+  def listed_paths(out)
+    records = out.each_line.map { JSON.parse(_1) }
+    raise Error, "the listing holds a record that is not an object" unless records.all?(Hash)
+
+    summaries = records.select { _1["type"] == "summary" }
+    unless records.last&.fetch("type") == "summary" && summaries.size == 1 && summaries.first["complete"] == true
+      raise Error, "the listing does not end in one complete summary"
+    end
+    raise Error, "the listing holds an error record" if records.any? { _1["type"] == "error" }
+
+    records.select { _1["type"] == "entry" }.map { ".#{_1.fetch('path')}".b }
+  rescue JSON::ParserError, KeyError => e
+    raise Error, "malformed fsimg listing: #{e.message}"
+  end
+
+  # Runs one check; an Error it raises, such as a malformed record or
+  # listing, fails it, with the message in the record's NAME-error.txt.
+  def passes?(put, name, check)
+    check.call
+  rescue Error => e
+    put.("#{name}-error.txt", "#{e.message}\n")
+    false
+  end
 
   # The checks, in order. Each writes its output to the record and returns
   # true when it passes; the first that fails ends the run and the rest are
@@ -386,7 +478,7 @@ module UfsQualify
   # are the bytes both mounts act on and the hash names.
   def qualify(run, work)
     image = File.join(work, "image.ufs")
-    system("cp", "--", run.image, image) or raise Error, "cannot copy #{run.image}"
+    raise Error, "cannot copy #{run.image}" unless system("cp", "--", run.image, image)
     run = run.with(image:)
     put = ->(name, text) { File.write(File.join(work, name), scrub(run, text)) }
     put.("versions.txt", UfsCapture.versions_text + UfsCapture.transcript(run.fsimg, "-V", chdir: work))
@@ -398,8 +490,8 @@ module UfsQualify
     ro = rw = nil
 
     checks = {
-      "fsck-before" => -> { fsck(put, run.image, run.part, work, "fsck-before.txt") },
-      "ro-mount" => -> { md(put, run, work, "md-ro.txt", steps: ["mount ro", "record ro.bin"]) },
+      "fsck-before" => -> { fsck(put, image: run.image, part: run.part, work:, file: "fsck-before.txt") },
+      "ro-mount" => -> { md(put, run:, work:, file: "md-ro.txt", steps: ["mount ro", "record ro.bin"]) },
       "ro-compare" => lambda {
         ro = record_entries(File.join(work, "ro.bin"))
         put.("ro.txt", manifest_text(ro))
@@ -409,29 +501,29 @@ module UfsQualify
       },
       "rw-mount" => lambda {
         steps = ["mount rw nosymfollow", "root #{cycle_script(cycle)}", "record rw.bin", "umount"]
-        md(put, run, work, "md-rw.txt", steps:, out: ["-o", "after.ufs"]).tap do |ok|
+        md(put, run:, work:, file: "md-rw.txt", steps:, out: ["-o", "after.ufs"]).tap do |ok|
           sums << "#{Digest::SHA256.file(after).hexdigest}  after" if ok
         end
       },
       "rw-cycle" => lambda {
         rw = record_entries(File.join(work, "rw.bin"))
         put.("rw.txt", manifest_text(rw))
-        want = contents_lines(cycle_expected(run.tree, ro, cycle))
+        want = contents_lines(cycle_expected(tree: run.tree, ro:, cycle:))
         got = contents_lines(rw.to_h { [_1.path, _1.contents] })
         diff = difference(want, got) + image_rules(rw)
         put.("rw-compare.txt", diff)
         diff.empty?
       },
-      "fsck-after" => -> { fsck(put, after, run.part, work, "fsck-after.txt") },
-      "fsimg-W" => -> { !fsimg(put, run, work, "W").nil? },
+      "fsck-after" => -> { fsck(put, image: after, part: run.part, work:, file: "fsck-after.txt") },
+      "fsimg-W" => -> { !fsimg(put, run:, work:, verb: "W").nil? },
       "fsimg-t" => lambda {
-        listed = fsimg(put, run, work, "t")
-        !listed.nil? && listed_paths(listed).sort == rw.map(&:path).reject { _1 == "." }
+        out = fsimg(put, run:, work:, verb: "t", args: ["--json"])
+        !out.nil? && listed_paths(out).sort == rw.map(&:path).reject { _1 == "." }
       }
     }
     failed = false
     lines = checks.map do |name, check|
-      verdict = if failed then "skipped" elsif check.call then "pass" else "FAIL" end
+      verdict = if failed then "skipped" elsif passes?(put, name, check) then "pass" else "FAIL" end
       failed ||= verdict == "FAIL"
       "#{name} #{verdict}\n"
     end
@@ -502,7 +594,7 @@ module UfsQualify
     130
   end
 
-  private_class_method(*(singleton_methods(false) - [:main]))
+  private_class_method(*(singleton_methods(false) - %i[main partition_range listed_paths]))
 end
 
 exit UfsQualify.main(ARGV) if $PROGRAM_NAME == __FILE__

@@ -7,4 +7,5 @@ if ! command -v ruby >/dev/null 2>&1; then
     exit 77
 fi
 ruby "$(dirname "$0")/ufsinspect-test.rb"
-exec ruby "$(dirname "$0")/ufscapture-test.rb"
+ruby "$(dirname "$0")/ufscapture-test.rb"
+exec ruby "$(dirname "$0")/ufsqualify-test.rb"

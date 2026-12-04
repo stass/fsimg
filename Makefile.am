@@ -616,7 +616,7 @@ EXTRA_DIST = LICENSE README.md NEWS SECURITY.md TODO.md \
 	tools/erofs/capture.rb tools/erofs/erofsdump.rb tools/erofs/head2-bit.rb \
 	tools/erofs/manifest.rb tools/erofs/qualify.sh \
 	tools/ufs/capture.rb tools/ufs/md.sh tools/ufs/qualify.rb \
-	tools/ufs/qualify-linux.sh tools/ufs/ufsinspect.rb \
+	tools/ufs/qualify-linux.sh tools/ufs/qualify-linux-vm.sh tools/ufs/ufsinspect.rb \
 	tools/apfs/apfsdump.rb \
 	tools/hfsplus/check-unicode-tables.rb \
 	tools/hfsplus/e8_interrupt.rb tools/hfsplus/fields.rb \
@@ -1014,7 +1014,7 @@ EXTRA_DIST += test/erofsdump-test.rb test/erofsdump.sh test/erofs-integration.sh
 	test/erofs-integration.rb
 EXTRA_DIST += test/hfsplus-integration-test.rb
 EXTRA_DIST += test/apfsdump-test.rb test/apfsdump.sh
-EXTRA_DIST += test/ufsinspect-test.rb test/ufscapture-test.rb test/ufsinspect.sh
+EXTRA_DIST += test/ufsinspect-test.rb test/ufscapture-test.rb test/ufsqualify-test.rb test/ufsinspect.sh
 EXTRA_DIST += test/fixtures/apfs/name-hashes.txt
 
 EXTRA_DIST += test/ufs-integration.sh.in test/ufs-integration.rb
