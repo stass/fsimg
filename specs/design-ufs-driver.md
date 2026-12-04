@@ -266,10 +266,17 @@ Two functions are built on it:
   the pointers that follow in the same pointer array while their addresses
   continue the run. The last block's length comes from the
   [tail rule](design-ufs.md#content-mapping) in `geometry.c`. It never
-  reads a pointer beyond the last block the size requires.
-* `ufs_map_walk(reader, inode, visit)` iterates `ufs_map()` from block 0 to
-  the last and reports every run the inode holds: each data run, and each
-  indirect block when the path first enters it. Entry is decided by
+  reads a pointer beyond the last block the size requires. An extent
+  covers at most 64 pointers of the array it ends in: delivery resolves
+  once per batch, at the batch's offset, so an unbounded run would rescan
+  the rest of an 8,192-pointer array from every batch and make a
+  sequential read quadratic in the array. With the bound a call inspects
+  at most 67 pointers and a read costs a constant per batch.
+* `ufs_map_walk(reader, inode, visit)` iterates the same descent from
+  block 0 to the last, extent by extent with no bound on a run, since its
+  extents end at array boundaries and so it inspects each pointer a
+  bounded number of times, and reports every run the inode holds: each
+  data run, and each indirect block when the path first enters it. Entry is decided by
   comparing the path's indexes with the previous path's, never by whether a
   window already holds the block, so two inodes that share an indirect
   block each report it. It also applies verification's

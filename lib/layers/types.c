@@ -13,6 +13,8 @@
 
 #define BASIC_GUID	"EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"
 #define BASIC_NAME	"Microsoft basic data"
+#define UFS_GUID	"516E7CB6-6ECF-11D6-8FF8-00022D09712B"
+#define UFS_NAME	"FreeBSD UFS"
 
 /*
  * The partition types fsimg names. A name reports the first entry whose
@@ -24,7 +26,10 @@
  * the QNX6 (Power-Safe) GUID CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1 and MBR
  * types 177, 178 and 179, and the QNX4 types 77, 78 and 79, are those the
  * QNX Neutrino documentation lists (System Architecture, "Partitions";
- * io-blk.so and diskimage configuration).
+ * io-blk.so and diskimage configuration). The FreeBSD UFS GUID is
+ * GPT_ENT_TYPE_FREEBSD_UFS of FreeBSD's sys/sys/disk/gpt.h and 0xA5 its
+ * slice type; fsimg_partition_mbr_admits() keeps a UFS volume out of an
+ * MBR partition.
  */
 static const fsimg_partition_type_t partition_types[] = {
 	{ "basic", BASIC_GUID, BASIC_NAME, { 0x07 }, NULL },
@@ -47,7 +52,10 @@ static const fsimg_partition_type_t partition_types[] = {
 	    { 0xaf }, "Apple_HFSX" },
 	{ "qnx6", "CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1", "QNX6 Power-Safe",
 	    { 0xb2, 0xb1, 0xb3 }, NULL },
-	{ "qnx4", NULL, NULL, { 0x4d, 0x4e, 0x4f }, NULL }
+	{ "qnx4", NULL, NULL, { 0x4d, 0x4e, 0x4f }, NULL },
+	{ "freebsd-ufs", UFS_GUID, UFS_NAME, { 0xa5 }, NULL },
+	{ "ufs1", UFS_GUID, UFS_NAME, { 0xa5 }, NULL },
+	{ "ufs2", UFS_GUID, UFS_NAME, { 0xa5 }, NULL }
 };
 
 #define TYPE_COUNT	(sizeof(partition_types) / sizeof(partition_types[0]))
@@ -361,6 +369,30 @@ fsimg_partition_type_mbr(const fsimg_type_selector_t *selector,
 		return (type_refused(error,
 		    "extended and GPT protective types cannot be written"));
 	record->mbr_type = byte;
+	return (FSIMG_OK);
+}
+
+/*
+ * Whether an MBR partition may hold a volume of filesystem, NULL when
+ * unknown. A UFS volume, one whose filesystem's row carries the FreeBSD UFS
+ * GUID, may not: fsimg writes no BSD disklabel, and that FreeBSD mounts a
+ * volume placed directly in a 0xA5 slice is unconfirmed until experiment
+ * E10 of specs/design-ufs.md#partition-type. The refusal follows the
+ * volume, not the type byte, so neither version nor an explicit type
+ * escapes it, and a UFS filesystem name added to the table is refused with
+ * its row.
+ */
+fsimg_status_t
+fsimg_partition_mbr_admits(const char *filesystem, fsimg_error_t *error)
+{
+	const fsimg_partition_type_t *type;
+
+	type = filesystem != NULL ? fsimg_partition_type_find(filesystem) : NULL;
+	if (type != NULL && type->gpt_guid != NULL &&
+	    strcmp(type->gpt_guid, UFS_GUID) == 0)
+		return (fsimg_error_set(error, FSIMG_EUNSUPPORTED, 0,
+		    FSIMG_OP_IMAGE,
+		    "a UFS volume in an MBR partition is not supported"));
 	return (FSIMG_OK);
 }
 

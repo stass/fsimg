@@ -24,6 +24,9 @@
 #include "internal.h"
 #include "ufs.h"
 
+/* The most pointers of one array an extent from ufs_map() covers. */
+#define	UFS_MAP_REACH	64u
+
 /*
  * The path to a logical block: depth indirect blocks lie between the
  * inode and the data pointer, and slot[k] is the pointer taken at step k,
@@ -47,7 +50,7 @@ typedef struct ufs_trail {
 } ufs_trail_t;
 
 static fsimg_status_t	descend(fsimg_reader_t *, const ufs_inode_t *,
-			    ufs_lblk_t, ufs_path_t *, ufs_trail_t *,
+			    ufs_lblk_t, uint32_t, ufs_path_t *, ufs_trail_t *,
 			    ufs_extent_t *, fsimg_error_t *);
 static bool		path_of(const ufs_geometry_t *, ufs_lblk_t,
 			    ufs_path_t *);
@@ -175,14 +178,18 @@ indirect_load(fsimg_reader_t *reader, uint32_t level, int64_t pointer,
  * the hole. A data pointer is a run of the tail rule's fragments; the
  * pointers after it in the same array extend the run while each names the
  * next block's fragments and passes the run check. Either extension stops
- * at the inode's last block, so no pointer beyond it is read, and at the
- * array's end: twelve direct pointers in the inode, one pointer for each
- * of its indirect pointers, nindir in an indirect block. trail records
- * the indirect blocks entered.
+ * at the first of:
+ *
+ *   - the inode's last block, so no pointer beyond it is read;
+ *   - the array's end: twelve direct pointers in the inode, one pointer
+ *     for each of its indirect pointers, nindir in an indirect block;
+ *   - the reach-th pointer of the array, counting the first.
+ *
+ * trail records the indirect blocks entered.
  */
 static fsimg_status_t
 descend(fsimg_reader_t *reader, const ufs_inode_t *ino, ufs_lblk_t n,
-    ufs_path_t *path, ufs_trail_t *trail, ufs_extent_t *out,
+    uint32_t reach, ufs_path_t *path, ufs_trail_t *trail, ufs_extent_t *out,
     fsimg_error_t *error)
 {
 	const ufs_geometry_t *g = &ufs_state(reader)->geometry;
@@ -219,6 +226,8 @@ descend(fsimg_reader_t *reader, const ufs_inode_t *ino, ufs_lblk_t n,
 		slots = g->nindir;
 	else
 		slots = path->depth == 0 ? UFS_DIRECT_POINTERS : path->slot[0] + 1;
+	if (slots - path->slot[k] > reach)
+		slots = path->slot[k] + reach;
 	limit = end - n;
 
 	*out = (ufs_extent_t){ .first = n };
@@ -266,6 +275,16 @@ descend(fsimg_reader_t *reader, const ufs_inode_t *ino, ufs_lblk_t n,
  * The extent of inode ino's content that starts at logical block n, which
  * must lie below the blocks its size needs: a hole, clipped to the file's
  * last block, or a run of proved fragments.
+ *
+ * Its callers, resolve and ufs_content_read(), map again at each offset
+ * they reach, and common delivery resolves once per batch of whatever size
+ * its caller reads. An extent therefore covers at most UFS_MAP_REACH
+ * pointers of the array it ends in, so one call inspects at most
+ * UFS_MAP_REACH + UFS_INDIRECT_LEVELS pointers and reading a file costs
+ * O(UFS_MAP_REACH) inspections per batch, linear in the file, rather than
+ * a scan to the array's end from every batch's offset. A hole still covers
+ * every block beneath each zero pointer, so an empty triple-indirect tree
+ * is one call.
  */
 fsimg_status_t
 ufs_map(fsimg_reader_t *reader, const ufs_inode_t *ino, ufs_lblk_t n,
@@ -278,7 +297,8 @@ ufs_map(fsimg_reader_t *reader, const ufs_inode_t *ino, ufs_lblk_t n,
 	status = form_check(ino, error);
 	if (status != FSIMG_OK)
 		return (status);
-	return (descend(reader, ino, n, &path, &trail, out, error));
+	return (descend(reader, ino, n, UFS_MAP_REACH, &path, &trail, out,
+	    error));
 }
 
 /*
@@ -333,16 +353,16 @@ inode_tail_zero(const ufs_geometry_t *g, const ufs_inode_t *ino,
 }
 
 /*
- * Walk inode ino's whole allocation for verification, block 0 to the
- * last, through ufs_map()'s descent, and add the fragments it holds to
- * *held. One unit of work is charged per extent. visit receives each indirect block, when the walk first enters
- * it, and each data run. An indirect block is entered when its path from
- * the inode differs from the previous extent's, never when a window
- * merely holds it, so two inodes sharing a block each report it. The walk
- * also applies the inode-field rules read off the allocation: the words
- * of the inode and of each indirect block past the last slot the size
- * needs are zero, the last block is allocated, and a directory has no
- * hole.
+ * Walk inode ino's whole allocation for verification, block 0 to the last,
+ * through ufs_map()'s descent, and add the fragments it holds to *held.
+ * One unit of work is charged per extent. visit receives each indirect
+ * block, when the walk first enters it, and each data run. An indirect
+ * block is entered when its path from the inode differs from the previous
+ * extent's, never when a window merely holds it, so two inodes sharing a
+ * block each report it. The walk also applies the inode-field rules read
+ * off the allocation: the words of the inode and of each indirect block
+ * past the last slot the size needs are zero, the last block is allocated,
+ * and a directory has no hole.
  */
 fsimg_status_t
 ufs_map_walk(fsimg_reader_t *reader, const ufs_inode_t *ino, ufs_visit_t visit,
@@ -383,7 +403,13 @@ ufs_map_walk(fsimg_reader_t *reader, const ufs_inode_t *ino, ufs_visit_t visit,
 		if (own > g->fs_size)
 			return (ufs_reject(error, FSIMG_ECORRUPT,
 			    "inode holds more fragments than the volume"));
-		status = descend(reader, ino, n, &path, &trail, &extent, error);
+		/*
+		 * The walk advances by whole extents, which end at array
+		 * boundaries, so each pointer is inspected a bounded number
+		 * of times and the extent need not be bounded.
+		 */
+		status = descend(reader, ino, n, UINT32_MAX, &path, &trail,
+		    &extent, error);
 		if (status != FSIMG_OK)
 			return (status);
 

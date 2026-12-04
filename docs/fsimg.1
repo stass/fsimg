@@ -49,7 +49,8 @@
 .Nm
 reads and creates FAT12, FAT16, FAT32, ordinary one-FAT exFAT, classic
 QNX6 Power-Safe and QNX4 volumes, HFS Plus and HFSX volumes, QNX ImageFS images,
-ISO 9660 images and EROFS volumes, and reads and creates APFS containers.
+ISO 9660 images and EROFS volumes, reads and creates APFS containers, and
+reads UFS1 and UFS2 volumes.
 EROFS reading covers chunk-based files and files, directories and
 symbolic links compressed with LZ4 or
 DEFLATE, and with MicroLZMA or Zstandard when the build has liblzma 5.4 or
@@ -151,6 +152,28 @@ Verifying a volume that holds directory hard links, or whose name has no
 display form, is reported as not supported, and a disk image that left out the
 alternate volume header, as some old releases do, fails verification though it
 still lists and extracts.
+The UFS superblock is the first found at byte 65536, 8192 or 0, among the
+locations its version allows, that carries the magic and, where the
+superblock records one, claims that location.
+Unlike FreeBSD,
+.Nm
+neither moves on to a later location nor uses a backup copy when that
+superblock fails validation: the volume fails as corrupt rather than
+presenting a stale superblock's older tree as its content.
+Two layouts FreeBSD reads fail this way.
+A UFS1 volume made by
+.Ql newfs -O1
+over a UFS2 volume can keep the old UFS2 superblock at 65536; read it with
+.Ql -F ufs1/- --force ,
+which searches only the UFS1 locations.
+A UFS1 volume whose superblock is at 0, predates the location field and has
+8192-byte blocks keeps a copy at 8192 that is found first, and is not read.
+Under
+.Fl Fl force
+the named version's locations are searched in that order, 65536 for ufs2 and
+8192 then 0 for ufs1; when none carries the identity, the superblock at the
+first of them is read as that version, so a UFS1 volume at 0 whose magic or
+location claim is damaged is not read.
 FAT volumes with more than two FAT copies are reported as unsupported.
 It requires no root privileges, mounts, kernel filesystem driver or external
 filesystem utility.
@@ -595,7 +618,7 @@ counted from 1; the one GPT partition whose name is
 .Ar text ,
 compared exactly; or the one partition of a type, given as a type name
 (basic, esp, fat12, fat16, fat32, exfat, linux, erofs, apfs, hfs, hfsplus, hfsx,
-qnx6, qnx4), a GPT
+qnx6, qnx4, freebsd-ufs, ufs1, ufs2), a GPT
 type GUID, an MBR type byte such as 0x0c, or an Apple Partition Map type
 beginning Apple_, such as Apple_HFS.
 An Apple Partition Map numbers its entries in map order: a free or void entry
@@ -1534,8 +1557,9 @@ The partition type: a name from the type list under
 .Sx READING
 or RFC 4122 text.
 Default basic data for FAT and exFAT, the QNX6 Power-Safe type for QNX6 and
-Apple HFS/HFS+ for HFS Plus and HFSX, Apple APFS for APFS, and Linux
-filesystem for EROFS; QNX4 has no GPT type and must name one.
+Apple HFS/HFS+ for HFS Plus and HFSX, Apple APFS for APFS, Linux
+filesystem for EROFS, and FreeBSD UFS for UFS1 and UFS2; QNX4 has no GPT type
+and must name one.
 .It Fl o Ar gpt:name=text
 The partition name, at most 36 UTF-16 units; default the type's
 conventional name, such as
@@ -1551,6 +1575,9 @@ most 2^32 sectors (2 TiB).
 The partition type byte; default 0x01 for FAT12, 0x06 for FAT16, 0x0c for
 FAT32, 0x07 for exFAT, 0xb2 for QNX6, 0x4d for QNX4, 0xaf for HFS Plus and
 HFSX, and 0x83 for EROFS; APFS has no MBR type and must name one.
+A volume
+.Nm
+identifies as UFS cannot be placed in an MBR partition, whatever its type.
 Extended types (0x05, 0x0f and 0x85) and the GPT protective type 0xee are
 refused.
 .It Fl o Ar mbr:active=yes|no

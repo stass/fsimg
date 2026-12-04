@@ -987,6 +987,10 @@ fsimg_status_t fsimg_partition_type_gpt(const fsimg_type_selector_t *,
  */
 fsimg_status_t fsimg_partition_type_mbr(const fsimg_type_selector_t *,
     fsimg_partition_record_t *, fsimg_error_t *);
+/* Whether an MBR partition may hold a volume of the named filesystem, NULL
+ * when unknown; a UFS volume fails with FSIMG_EUNSUPPORTED.
+ */
+fsimg_status_t fsimg_partition_mbr_admits(const char *, fsimg_error_t *);
 /* Find an overlap among a table's used slots, sorting them in memory charged
  * to the context: *first and *second name two slots that overlap, in sorted
  * order, or *first is 0 when none do.
@@ -1222,7 +1226,8 @@ typedef enum fsimg_identifier_role {
 	FSIMG_ROLE_VHD = 3,
 	FSIMG_ROLE_DMG = 4,
 	FSIMG_ROLE_APFS = 5,	/* an APFS volume UUID */
-	FSIMG_ROLE_EROFS = 6	/* an EROFS volume UUID */
+	FSIMG_ROLE_EROFS = 6,	/* an EROFS volume UUID */
+	FSIMG_ROLE_UFS = 7	/* a UFS volume's filesystem identifier */
 } fsimg_identifier_role_t;
 
 /* The reproducible GUID of a role and index at an epoch, in textual byte

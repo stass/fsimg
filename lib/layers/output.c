@@ -911,7 +911,11 @@ fsimg_image_compose(fsimg_ctx_t *ctx, const char *text,
 			fsimg_error_path(error, key);
 			break;
 		}
-		/* An untyped part, NULL or empty, is typed by its filesystem. */
+		/*
+		 * An untyped part, NULL or empty, is typed by its filesystem,
+		 * which the scheme also sees for a typed part: it decides
+		 * whether the scheme may hold the volume at all.
+		 */
 		typed = parts[i].type != NULL && parts[i].type[0] != '\0';
 		request = (fsimg_partition_request_t){
 			.type = typed ? parts[i].type : NULL,
@@ -919,8 +923,7 @@ fsimg_image_compose(fsimg_ctx_t *ctx, const char *text,
 			.guid = parts[i].guid
 		};
 		status = fsimg_disk_plan_partition(&plan, (uint32_t)i + 1, NULL,
-		    &request, !typed && filesystem[0] != '\0' ? filesystem : NULL,
-		    error);
+		    &request, filesystem[0] != '\0' ? filesystem : NULL, error);
 	}
 	if (status == FSIMG_OK)
 		status = write_plan(&session, &plan, volumes, lengths,

@@ -273,7 +273,8 @@ mbr_plan_disk(const fsimg_scheme_plan_args_t *args,
 /*
  * One partition: mbr:type and mbr:active from the layer options, or a
  * compose part's type, inactive, whose name and GUID must be absent since
- * an entry stores neither. The type is the given one or the filesystem's.
+ * an entry stores neither. The type is the given one or the filesystem's,
+ * and the filesystem must be one an MBR partition may hold.
  */
 static fsimg_status_t
 mbr_plan_partition(const fsimg_scheme_partition_args_t *args,
@@ -302,6 +303,10 @@ mbr_plan_partition(const fsimg_scheme_partition_args_t *args,
 		status = fsimg_partition_type_mbr(&selector, record, error);
 	if (status != FSIMG_OK)
 		return (fsimg_partition_error(args, "mbr:type", status, error));
+	/* No type can fix the volume, so the failure names the input. */
+	status = fsimg_partition_mbr_admits(args->filesystem, error);
+	if (status != FSIMG_OK)
+		return (fsimg_partition_error(args, "input", status, error));
 	if ((name != NULL && name[0] != '\0') ||
 	    (guid != NULL && !fsimg_guid_unset(guid)))
 		return (fsimg_partition_setting_error(args, "mbr:name",
