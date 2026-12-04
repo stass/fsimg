@@ -667,6 +667,11 @@ make_current(fsimg_reader_t *reader, walk_level_t *level, size_t length,
 	if (status != FSIMG_OK) {
 		if (reader->salvage.enabled && error != NULL)
 			*error = detail;
+		/* reader->path already names the record replayed; a driver
+		 * that refused it without naming an entry has it named here.
+		 */
+		if (error != NULL && error->path[0] == '\0')
+			name_walker_path(reader, error);
 		return (status);
 	}
 	/* A decoded target is the whole of a symbolic link's content, so every
