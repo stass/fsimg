@@ -57,7 +57,7 @@ The experiments are:
 | E4 | Directories: names of 1 to 255 bytes, directories of many blocks, the entries a kernel leaves after deletions, entry types |
 | E5 | Kinds: devices and their number encoding, FIFOs, sockets, symbolic links at the inline boundary, whiteouts |
 | E6 | Lazy inode initialization: the initialized-inode count of each group and the bytes beyond it |
-| E7 | Live-system states: unclean volumes, soft updates, a soft-updates journal with records not replayed, snapshots, quotas, ACLs and extended attributes, gjournal |
+| E7 | Live-system states: unclean volumes, soft updates, a soft-updates journal with records not replayed, snapshots, quotas, ACLs and extended attributes, gjournal, a directory caught half renamed |
 | E8 | UFS1: `newfs -O1`, `makefs` version 1, images from old FreeBSD releases |
 | E9 | Foreign producers: NetBSD `makefs` FFSv1 and FFSv2, kusumi/makefs, big-endian volumes, NetBSD's write-ahead log |
 | E10 | Writer probes: `fsck_ffs -n` acceptance, FreeBSD and Linux kernel mounts, a volume in an MBR 0xA5 slice, the fields `fsck_ffs` recomputes |
@@ -119,7 +119,7 @@ This section explains the model the rules below serve.
 | --- | --- | --- |
 | UFS2 | Little-endian volumes with the superblock at byte 65536; every kind; metadata check hashes; lazily initialized inodes; holes and fragment tails; extended-attribute areas validated and marked as extra data | Emitted: one layout, check hashes on, no holes, no soft updates, no journal, clean |
 | UFS1 | Little-endian volumes with the superblock at byte 8192 or 0 and the 4.4BSD inode format | Never emitted; writing `ufs1` is `FSIMG_EUNSUPPORTED` |
-| Volumes not clean | Read with every validation check; `info` reports the state; verification certifies none ([volume state](#volume-state)) | Never emitted |
+| Volumes not clean | Read with every validation check, so a directory caught half renamed is refused; `info` reports the state; verification certifies none ([volume state](#volume-state)) | Never emitted |
 | Soft-updates journal, gjournal | A soft-updates journal is never replayed and its volume reads in either state; a gjournal volume is refused under the [state rules](#volume-state) | Never emitted |
 | Snapshots | Listed; content refused; verification incomplete ([snapshots](#file-flags-and-snapshots)) | Never emitted |
 | Foreign producers | NetBSD and OpenBSD FFS volumes of the same layout read when they use no foreign feature; big-endian volumes, NetBSD's write-ahead log and other foreign features are recognized and refused by name ([foreign producers](#foreign-producers)) | Never emitted |
@@ -809,16 +809,21 @@ flag `0x004` [VFS].
 | Not clean, flags `0x008` and `0x040` clear | Read normally, with every validation check; `info` reports the volume not clean, and verification never certifies it |
 | Soft-updates journal (`0x008`), clean | Read normally; the journal is a regular file, `.sujournal` in the root, delivered like any file |
 | Soft-updates journal, not clean | Read as any volume that is not clean; `info` reports a journal not replayed, and verification never certifies the volume |
-| gjournal (`0x040`), clean | Read normally. Provisional, E7: while unconfirmed, `FSIMG_EUNSUPPORTED`, as the first point below states |
+| gjournal (`0x040`), clean | `FSIMG_EUNSUPPORTED`. Provisional, E7: the volume reads normally once the experiment of the first point below confirms that a clean superblock means the journal was applied; if it cannot run, the refusal stands |
 | gjournal, not clean | `FSIMG_EUNSUPPORTED`: a block journal beneath the volume may hold writes not yet copied into it |
 
 A soft-updates journal is **not replayed** exactly when flag `0x008` is set
 on a volume that is not clean. The journal file itself marks nothing and is
 not read for the state: a clean unmount leaves records in it (E7).
 
-**Reading consults no count and no map.** The block count of an inode,
-the maps, each group's counts, the summary area and the totals are read
-by verification alone. Listing and extraction decode the superblock, a
+**Reading reconciles no count and no map.** Open bounds two totals and
+compares none with the volume: the imported validation requires the
+free-inode total to lie between zero and `ipg * ncg` and the directory
+total between zero and the inodes that total leaves, each a fatal check
+as in FreeBSD [SUB]. A total inside its range can still be wrong. The
+block count of an inode, the maps, each group's counts, the summary area
+and the totals are reconciled with the inodes by verification alone.
+Listing and extraction decode the superblock, a
 group's initialized count, inodes, pointers and directory records, and
 never run verification, so a volume whose counts disagree with its inodes
 reads as one whose counts agree. E7 confirms it on soft-updates volumes
@@ -836,6 +841,26 @@ The one group field reading does consult, the
 volume that is not clean: an entry naming an inode at or beyond the
 stored count is `FSIMG_ECORRUPT` for that entry, as `fsck_ffs` treats
 such an inode as unallocated [FK]. No E7 volume holds such an entry.
+
+**A directory caught half renamed is refused.** A kernel renames a
+directory in three updates, the new entry, the directory's `..` and the
+removal of the old entry, in that order [VN], and each reaches the disk
+at its own time. A copy of a mounted volume, or a crash, can therefore
+hold a directory under both names, or under its new parent with a `..`
+that still names the old one. The
+[parent rule](#dot-entries-and-the-parent-rule) refuses both with
+`FSIMG_ECORRUPT`: a directory reached through a parent its `..` does not
+name fails its preparation, and a parent holding two records for one
+directory fails its own. Listing and extraction fail at that directory,
+as at any directory that breaks the entry rules, where a kernel, which
+checks neither, is expected to list the directory under each name. The rule is
+kept as it stands: it is what ends the walk without a visited set, and
+fsimg reads a volume's base structures and repairs none. E7's agreement
+with FreeBSD's read-only mount is therefore a statement about the
+volumes it captured, none of which holds this state. Provisional, E7: a
+copy taken during directory renames records what a kernel leaves and
+what its read-only mount lists; the refusal does not depend on the
+answer and stands if the experiment cannot produce the state.
 
 The rule mirrors the [HFS Plus journal policy](design-hfsplus.md#journal):
 flags that only record an unclean shutdown are accepted and reported, and a
@@ -1113,11 +1138,24 @@ does not require is zero. A violation is `FSIMG_ECORRUPT`.
 Such an entry carries `FSIMG_META_EXTRA_DATA`. The attributes are not
 delivered. Verification also walks the area's records, each a 4-byte
 length, a namespace byte, a padding count, a name length and the name,
-padded to 8 bytes and followed by the content [EA], and requires every
-length to be a multiple of 8 that covers its header and name and ends
-inside the area; a violation fails verification, `FSIMG_ECORRUPT`. E7
-confirms the record rules on volumes with POSIX.1e ACLs, NFSv4 ACLs and
-user and system attributes, one of them 3 KiB long.
+padded to 8 bytes and followed by the content and the counted padding
+bytes [EA]. It requires of every record that:
+
+* the length is a multiple of 8, covers the header and name rounded up
+  to 8 bytes, and ends inside the area;
+* the padding count is at most 7 and at most the bytes the length leaves
+  after the rounded header and name.
+
+The content's length is the record's length less the rounded header and
+name less the padding count [EA], so the second rule is what keeps it
+from going negative: a record of length 16 with a 1-byte name and a
+padding count of 255 passes the first rule alone. The bound of 7 holds
+because the padding only rounds the content up to 8 bytes. A violation
+fails verification, `FSIMG_ECORRUPT`. E7 confirms the record rules on
+volumes with POSIX.1e ACLs, NFSv4 ACLs and user and system attributes,
+one of them 3 KiB long. The padding counts read from the POSIX.1e and
+attribute volumes are 0, 1, 2 and 4, each the content's distance to the
+next multiple of 8.
 
 UFS1 keeps extended attributes in ordinary files under `.attribute` in the
 root, which are delivered as the files they are. A UFS1 entry never carries
@@ -1355,8 +1393,10 @@ rules are read off them:
   [copy mode](#the-superblock), carries the same magic and the same value in
   every field that fixes the layout: the four group offsets and the UFS1
   stagger pair; `fs_ncg`, `fs_size`, `fs_ipg`, `fs_fpg` and `fs_old_cpg`;
-  the three sizes with their masks and shifts, `fs_fsbtodb` and the two
-  64-bit masks among them; `fs_sbsize`, `fs_cgsize`, `fs_cssize` and
+  the sizes `fs_bsize`, `fs_fsize` and `fs_frag`, the masks `fs_bmask`,
+  `fs_fmask`, `fs_qbmask` and `fs_qfmask`, and the shifts `fs_bshift`,
+  `fs_fshift`, `fs_fragshift` and `fs_fsbtodb`; `fs_sbsize`, `fs_cgsize`,
+  `fs_cssize` and
   `fs_contigsumsize`; `fs_nindir` and `fs_inopb`; `fs_csaddr`; and the
   claimed location. These are the fields from which a copy locates every
   structure of the volume. Its check hash holds when the copy's own flag
@@ -1371,8 +1411,11 @@ rules are read off them:
   primary in these fields.
   A UFS2 recovery record, present when its first word is the UFS2 magic,
   must hold the primary's `fs_fsbtodb`, `fs_sblkno` and `fs_fpg`. Its
-  group count is not compared, since `growfs` leaves the count `newfs`
-  wrote and `fsck_ffs` passes the grown volume (E1).
+  group count need not equal the primary's, since `growfs` leaves the
+  count `newfs` wrote and `fsck_ffs` passes the grown volume (E1), and
+  must be at least 1 and at most `fs_ncg`: a volume only gains groups,
+  so every producer's record satisfies the bound, and `ffs_sbsearch()`
+  takes the count as the number of groups whose copies it tries [SUB].
 * **Group headers.** Every header has its magic and its check hash, and
   its 168 bytes equal those of a derived header, compared whole as
   `fsck_ffs` compares them [P5]. The derived header starts as zeros and
@@ -1594,9 +1637,15 @@ the two kinds of input differently:
 The **minimum volume** is the larger of two sizes: the fragments the
 derivation needs for one group's metadata, and the eight blocks below
 which `validate_sblock()` refuses `fs_size` [SUB]. The derivation alone
-does not imply the second: E1 records `newfs -O1` and `makefs` in its
-UFS1 mode writing 56-fragment volumes at 8 fragments per block, which
-FreeBSD then refuses to mount or check. A volume smaller than the minimum
+does not imply the second, at the default sizes among others: its need
+there is 48 fragments, six blocks, the size from which `newfs -N`,
+which runs the derivation and writes nothing, accepts a UFS2 volume,
+and E1 records `newfs -O1` and `makefs` in its UFS1 mode writing
+56-fragment volumes at 8 fragments per block, which FreeBSD then
+refuses to mount or check. The minimum bounds the geometry and says
+nothing of the plan: a volume of that size which does not
+[hold the plan](#settings-and-sizing) is raised or refused as any other
+size is. A volume smaller than the minimum
 is `FSIMG_ERANGE`
 for an exact size; [automatic sizing](#settings-and-sizing) raises its
 candidate to the minimum.
@@ -1768,9 +1817,23 @@ derivation and no pass over the catalog. Automatic sizing raises the size
 until both hold: a candidate below the [minimum volume](#geometry) is
 raised to that minimum, and any other by what it lacks. Under
 [minimization](design-sizing.md) the bytes per
-inode, when unset, is the largest fragment multiple at which the derivation
-still yields `n + 2` inodes. An exact size that does not hold the plan
+inode, when unset, is a fragment multiple at which the derivation yields
+`n + 2` inodes and at whose next multiple it does not, found by
+bisection. An exact size that does not hold the plan
 fails with `FSIMG_ERANGE`.
+
+Neither search assumes that fitting is monotone. In the volume size it is
+not: the derivation rounds a group's inodes up to a whole inode block and
+resizes the groups so the last one holds its metadata [NF], so one more
+fragment of volume can cost every group an inode block and leave less
+room for data. In the bytes per inode it is not shown to be, since the
+same rounding decides the inode count. The size search therefore returns
+its first fit, which is not claimed to be the smallest volume, and the
+bisection's result is the largest fitting bytes per inode only where the
+inode count falls as the value rises. Both results are checked, never
+assumed: a size or a value is used only when its own derivation holds
+the plan, so a search can return a volume larger than the smallest and
+never one that does not hold the plan.
 
 ## Entries for the common designs
 
@@ -1792,8 +1855,8 @@ the writer capability covers `ufs2`, and a writer requested as `ufs1` is
 
 | Name | GPT type GUID | MBR byte | APM type | Default GPT name | Meaning |
 | --- | --- | --- | --- | --- | --- |
-| `freebsd-ufs` | `516E7CB6-6ECF-11D6-8FF8-00022D09712B` | 0xA5 | none | `FreeBSD UFS` | FreeBSD UFS |
-| `ufs1`, `ufs2` | as `freebsd-ufs` | 0xA5 | none | as `freebsd-ufs` | UFS by FreeBSD convention |
+| `freebsd-ufs` | `516E7CB6-6ECF-11D6-8FF8-00022D09712B` | 0xA5; a UFS volume on read only until E10 (below) | none | `FreeBSD UFS` | FreeBSD UFS |
+| `ufs1`, `ufs2` | as `freebsd-ufs` | 0xA5; on read only until E10 (below) | none | as `freebsd-ufs` | UFS by FreeBSD convention |
 
 The GUID is FreeBSD's own [GPT], and the default GPT name is the one
 `sgdisk` assigns to its type `a503`. 0xA5 marks a FreeBSD
@@ -1821,7 +1884,7 @@ one is a shared `/dev/ufsid` name.
 
 | Format | Searched under minimization | Kept from the default policy |
 | --- | --- | --- |
-| UFS2 | Bytes per inode, when unset: the largest fragment multiple that still gives the catalog its inodes | Block and fragment sizes, the `newfs` group geometry, the writer's one layout |
+| UFS2 | Bytes per inode, when unset: a fragment multiple that gives the catalog its inodes while the next does not, found by bisection | Block and fragment sizes, the `newfs` group geometry, the writer's one layout |
 
 ### Metadata-loss row
 
@@ -1878,10 +1941,10 @@ refusal comes from the rule under test and proves that rule ran.
 | Content | Sizes 0, 1, one fragment, one block less one, one block, 12 blocks and each side of every indirection boundary; tails of 1 to 7 fragments; holes at the start, in the middle, under an empty single and double indirect pointer; files beyond 4 GiB through sparse sources | A pointer to fragment 0's neighbours in the boot area, past the volume, across a block boundary, into a group's metadata; a negative pointer; an indirect pointer naming a partial block; a hole in a directory |
 | Links and kinds | Inline targets of 1 and 119 bytes, mapped targets of 120 and 1024 bytes; devices with large major and minor numbers; FIFOs; sockets | A target with NUL; an empty target; a target of 1025 bytes; a device with a size; a device number of all ones; a whiteout entry |
 | Directories | 1- and 255-byte names; invalid UTF-8; chunks with deleted first, middle and last records; an emptied chunk; a directory of 100000 entries; deep trees | Record length zero, unaligned, too short for its name, past the chunk; a name with `/` or NUL; a missing, misplaced or repeated dot entry; `..` naming another directory; a child naming its parent; a repeated name; two records of one parent naming one subdirectory, with type 4 and with type 0; a type that disagrees |
-| Snapshots and attributes | A volume with two snapshots that hold blocks, listed, with verification incomplete naming the first, payload verification included and no read through a snapshot's pointers; entries with ACLs and user attributes, marked | Reading a snapshot's content; on the snapshot volume, an ordinary file's block count off by one, two ordinary inodes claiming one fragment and a snapshot's link count off by one, each `FSIMG_ECORRUPT`; an attribute size above two blocks; an attribute pointer out of range |
-| Verification | Every producer fixture that is clean and that `fsck_ffs -fn` passes verifies, a grown volume whose recovery record holds the earlier group count, a `makefs` volume whose copies equal its primary and a UFS1 volume with 65536-byte blocks among them; the same fixture with only its clean byte cleared is incomplete, naming the state; an inline link whose target bytes form valid addresses; a file with an attribute fragment, whose block count includes it; a volume `growfs` has extended, and a generated volume whose summary area lies in its second group | One bit of each map flipped; on the volume with its summary area in the second group, the fragments behind group 0's inode blocks marked used with no claim on them, counts and hashes recomputed; each count off by one; a reserved header byte, an out-of-range rotor and a spare byte of the totals set; a summary entry and a total changed; a link count off by one; a block count off by one, and one that leaves out the attribute fragment; an empty file with a nonzero direct pointer; a nonzero entry after the last needed one of an indirect block; a device with a second nonzero word; two inodes claiming one fragment; a tree whose claims outnumber the volume's fragments, refused before the scan ends; a claim in the boot area; an allocated inode no entry names; a name without its terminator; a snapshot list entry naming an ordinary file; a backup superblock with a changed size, and one whose own flags keep a hash that does not hold; a recovery record with a changed `fs_fpg`; a nonzero UFS1 initialized count; the smallest `newfs` volumes, whose cluster summary `fsck_ffs` reports too; the stale root block count of the volume above; a file ending in a hole |
+| Snapshots and attributes | A volume with two snapshots that hold blocks, listed, with verification incomplete naming the first, payload verification included and no read through a snapshot's pointers; entries with ACLs and user attributes, marked | Reading a snapshot's content; on the snapshot volume, an ordinary file's block count off by one, two ordinary inodes claiming one fragment and a snapshot's link count off by one, each `FSIMG_ECORRUPT`; an attribute size above two blocks; an attribute pointer out of range; under verification, an attribute record with a padding count of 8, and one of length 16 with a 1-byte name and a padding count of 255 |
+| Verification | Every clean producer fixture in which `fsck_ffs -fn` reports no inconsistency has the outcome its [profile](#compatibility-profiles) gives it: with a snapshot, incomplete, naming the snapshot's inode; with an empty symbolic link or a whiteout, `FSIMG_EUNSUPPORTED`, naming the entry; every other one verifies, a grown volume whose recovery record holds the earlier group count, a `makefs` volume whose copies equal its primary and a UFS1 volume with 65536-byte blocks among them; a fixture that verifies, with only its clean byte cleared, is incomplete, naming the state; an inline link whose target bytes form valid addresses; a file with an attribute fragment, whose block count includes it; a volume `growfs` has extended, and a generated volume whose summary area lies in its second group | One bit of each map flipped; on the volume with its summary area in the second group, the fragments behind group 0's inode blocks marked used with no claim on them, counts and hashes recomputed; each count off by one; a reserved header byte, an out-of-range rotor and a spare byte of the totals set; a summary entry and a total changed; a link count off by one; a block count off by one, and one that leaves out the attribute fragment; an empty file with a nonzero direct pointer; a nonzero entry after the last needed one of an indirect block; a device with a second nonzero word; two inodes claiming one fragment; a tree whose claims outnumber the volume's fragments, refused before the scan ends; a claim in the boot area; an allocated inode no entry names; a name without its terminator; a snapshot list entry naming an ordinary file; a backup superblock with a changed size, and one whose own flags keep a hash that does not hold; a recovery record with a changed `fs_fpg`, and one with a group count of 0 and of `fs_ncg + 1`; a nonzero UFS1 initialized count; the smallest `newfs` volumes, whose cluster summary `fsck_ffs` reports too; the stale root block count of the volume above; a file ending in a hole |
 | Imported code | `ffs_fragacct()` against a plain count for all 256 map bytes at each fragment count; the block tests at each fragment count; the geometry derivation against `newfs` at every size of E1 | The validation and geometry entry points fuzzed under AddressSanitizer and UndefinedBehaviorSanitizer with finite limits |
-| Writer | Empty, small, deep, wide, sparse and large-file volumes; every kind it writes; every size pair; volumes of one group and of many; the minimum volume at each size pair, eight blocks at 65536-byte blocks and 8192-byte fragments; byte identity across source order, budget, scratch and time zone; a poison scan of every unwritten byte | Settings out of range, bytes per inode below a fragment and above `2^31 - 1` among them; an explicit bytes per inode the derivation changes; a volume too large for its block and fragment sizes, set and defaulted; a label outside the set; a volume too small; a directory past `0x7fffffff` bytes; a source changed between planning and emission |
+| Writer | Empty, small, deep, wide, sparse and large-file volumes; every kind it writes; every size pair; volumes of one group and of many; the minimum volume at each size pair; byte identity across source order, budget, scratch and time zone; a poison scan of every unwritten byte | Settings out of range, bytes per inode below a fragment and above `2^31 - 1` among them; an explicit bytes per inode the derivation changes; a volume too large for its block and fragment sizes, set and defaulted; a label outside the set; a volume too small; a directory past `0x7fffffff` bytes; a source changed between planning and emission |
 
 Independent oracles, in order of authority:
 
@@ -1898,8 +1961,9 @@ Independent oracles, in order of authority:
 
 `newfs`, `makefs`, `fsck_ffs` and the FreeBSD kernel share the source this
 design imports from and count as one opinion on the rules; the Linux driver
-is the independent one. The writer capability is registered only after its
-output passes `fsck_ffs -fn` and mounts in the FreeBSD kernel with every
+is the independent one. The writer capability is registered only after
+`fsck_ffs -fn` reports no inconsistency in its output and it mounts in
+the FreeBSD kernel with every
 file's bytes and metadata matching the source, on every size pair and on
 the E11 scale fixtures. Self round trips are necessary and never
 sufficient.
@@ -1929,7 +1993,7 @@ All FreeBSD paths are in the `src` repository at commit
 | FD | `sbin/fsck_ffs/dir.c` | BSD-3-Clause. Read for the directory record checks; nothing imported |
 | VFS | `sys/ufs/ffs/ffs_vfsops.c` | Read for the mount-time state rules and the generation-number rule; nothing imported |
 | AL | `sys/ufs/ffs/ffs_alloc.c` | Read for lazy inode initialization, generation numbers and the free-cluster total; nothing imported |
-| VN | `sys/ufs/ufs/ufs_vnops.c` | Read for how device numbers and symbolic links are stored and the link limit; nothing imported |
+| VN | `sys/ufs/ufs/ufs_vnops.c` | Read for how device numbers and symbolic links are stored, the link limit and the order of a rename's updates; nothing imported |
 | PA | `sys/sys/param.h` | Values of the device block size, the maximum block size and the no-device number, taken as project constants |
 | NH | `sbin/newfs/newfs.h` | Values of the default sizes, fragments per inode and per-group limits, taken as project constants |
 | TY | `sys/sys/types.h` | Read for the device number's split |

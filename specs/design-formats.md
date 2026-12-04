@@ -373,7 +373,9 @@ a byte-swapped magic, a big-endian volume, is recognized and unsupported,
 and the magic `newfs` writes until it finishes is a corrupt claim. Geometry,
 the closed flag and check-hash tables, cylinder groups, inodes, block maps
 and directories are validation. Volumes that are not clean are read and
-never certified, except that a volume under gjournal is refused; no journal
+never certified, except that a volume under gjournal is refused: one that
+is not clean always, and a clean one provisionally, until experiment E7
+of the UFS design confirms that it reads. No journal
 is replayed; snapshot content and foreign features are refused by name. File
 hard links are delivered as separate
 entries, extended-attribute areas mark their entries as carrying extra

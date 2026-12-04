@@ -374,7 +374,12 @@ maxcontig 2. Every makefs fixture but the invalid one passes fsck and ui.
 
 `newfs -N` on a file with default geometry refuses UFS1 below 32 fragments
 (128 KiB) and UFS2 below 48 fragments (192 KiB); with `-b 4096 -f 512` UFS1
-accepts 32 KiB and UFS2 112 KiB (224 fragments). On an `md` device those
+accepts 32 KiB and UFS2 112 KiB (224 fragments). Under `-N` newfs runs the
+geometry derivation, skips `initcg()` and exits before it creates the root
+(`mkfs.c` lines 598 and 614), so these are the derivation's minima, its
+"minimum size" check at line 421. The "ran out of space" failures below
+come later, from `alloc()` (line 1027), which needs a whole free block in
+group 0 for the root and another for `.snap`. On an `md` device those
 minima do not complete:
 
 * `newfs -O2` at 192k fails with "sbwrite: failed to write superblock:
@@ -420,8 +425,11 @@ For UFS1 with 65536-byte blocks (`e1-o1-b65536-f8192`) the first backup
 "magic=0x11954 identity=ufs1 claim=8192 verdict=65536 is not a home of ufs1"
 and stands on 8192; FreeBSD's `readsuper()` fails the same lookup with ENOENT
 and retries at 8192. FreeBSD otherwise tries 65536, 8192, 0 and 262144 in
-order (`SBLOCKSEARCH`); only ENOENT continues the search, and a bad hash or a
-failed check ends it. `FS_BAD_MAGIC` (an unfinished newfs) returns EINVAL; no
+order (`SBLOCKSEARCH`); only ENOENT continues the search. A failed
+`validate_sblock()` check is ENOENT (the `FCHK` macro), so the search goes
+on to the next location after it; a bad hash (EINTEGRITY), an endian
+mismatch (EILSEQ) and a read error end the search. `FS_BAD_MAGIC` (an
+unfinished newfs) returns EINVAL and ends it too; no
 fixture of it exists because it needs an interrupted newfs, so that case is
 source reading only.
 
@@ -435,7 +443,7 @@ UFS1 volume.
 ui on `e1-o2-stale-o1` finds candidate 8192 with "magic=0x0 ... no magic" and
 stands on 65536. In `e1-o2-stale-o1` bytes 8192 to 9551
 still hold 104 nonzero bytes of the old UFS1 superblock with the magic word at
-+1372 zeroedThe volume passes fsck
++1372 zeroed. The volume passes fsck
 and ui.
 
 #### Check hashes
@@ -791,9 +799,10 @@ tool stage's `ufs2-kinds` and `ufs1-kinds` (FIFO, `mknod c 13 17`, `mknod b 7
   | 0 0x80000000 | 0x80000000 | -2147483648 | 0xffffffff80000000 |
   | 0 0xffffffff | 0xffffff00ff | -65281 | 0xffffffffffff00ff |
 
-  The kernel's `mknod` refuses with "major or minor number too large" for
-  major or minor 0xffffffff when the other is zero, major 0x80000000, major
-  0x100000000, minor 0x100000000 and (0xffffffff, 0xffffffff). Numbers above
+  `mknod` refuses with "major or minor number too large" for the pairs
+  (0xffffffff, 0), (0xffffffff, 0xffffffff), (0x80000000, 0),
+  (0x100000000, 0) and (0, 0x100000000), as `produce.txt` of both fixtures
+  records. It accepts (0, 0xffffffff), the table's last row. Numbers above
   32 bits on UFS1 lose their high bits silently (`cd-256-256` stores 0). A
   UFS1 word with bit 31 set reads back sign-extended: the recorded manifest of
   `e5-kinds1` shows rdev `0xffffffff80000000` for `cd-0-80000000` and
@@ -947,7 +956,14 @@ The e7 images are 64 or 128 MiB.
 * Extended-attribute area: on `e7-extattr` and `e7-acl-posix` inode 6529
   (`/d/x`) has `di_extsize` 3136 and 424, `di_extb[0]` 12490 (one fragment)
   and `di_blocks` 16; ui lists `attribute_pointer 0 12490 frags=1` and exits
-  0.
+  0. The records at fragment 12490, read from the image bytes: on
+  `e7-extattr` length 24, namespace 1, padding 1, name `mykey`, 7 content
+  bytes; length 3088, namespace 1, padding 0, name `k2`, 3072 content
+  bytes; length 24, namespace 2, padding 2, name `sk`, 6 content bytes; on
+  `e7-acl-posix` length 424, namespace 2, padding 4, the 18-byte name
+  `posix1e.acl_access`, 388 content bytes. Each length is a multiple of 8,
+  and each padding count is the content's distance to the next multiple
+  of 8.
 * Quotas: `quotacheck` and `quotaon` refuse a mount point that is not in
   `/etc/fstab` (`quotaon: $RUN/mnt not found in fstab`) and `md.sh` cannot
   edit fstab, so the fixtures hold empty `quota.user` and `quota.group` files
@@ -957,6 +973,9 @@ The e7 images are 64 or 128 MiB.
   taken under write load and a volume with several snapshots were not
   produced: `md.sh` cannot attach a gjournal provider or run `gjournal label`,
   and the kernel sets FS_UNCLEAN only at the mount of a zero `fs_clean`.
+  No fixture holds a directory caught half renamed, under two names or
+  with a `..` naming its old parent: the load runs' `mv` steps rename
+  files only, and fsck reports neither state on any e7 volume.
 
 ### E8 UFS1
 
@@ -1055,7 +1074,8 @@ one).
   and refused by name by ui, as the design says. ui's candidate list shows an
   unrelated nonzero word at 262144 on `e9-ufs1-be` (0x84680b1b, file data,
   `no magic`) and no other candidate. The magic bytes of a UFS1 big-endian
-  volume are `54 19 01 00` (0x00011954 stored big-endian).
+  volume are `00 01 19 54` (0x00011954 stored big-endian), which a
+  little-endian read gives as 0x54190100.
 * makefs UFS2 writes `fs_flags` 0x0 or 0x2, never METACKHASH (0x200). ui
   prints `fs_ckhash stored=0x0 ... kept=no`, a valid hash-less volume.
   `fs_clean` is 1, `fs_unrefs` bytes 864 to 871 are zero and the volume label
@@ -1185,10 +1205,14 @@ and extended-attribute volumes (fixtures `e7-su-*`, `e7-suj-*`, `e7-snap*`,
 ACLS and NFS4ACLS flags and the snapshot inode. Open: quota volumes with quotas
 enabled (`quotacheck` and `quotaon` need an fstab entry the capture tool
 cannot supply; only empty quota files exist), gjournal (no provider can be
-attached), a snapshot taken under write load and a volume with several
-snapshots. They block the quota-file and gjournal confirmations of stages 3
-and 5; the design's defaults (quota files as plain files, a gjournal
-volume refused whether or not it is clean) apply.
+attached), a snapshot taken under write load, a volume with several
+snapshots, and a copy taken during a directory rename, which would show
+what a kernel leaves on disk between the rename's updates and what its
+read-only mount then lists. They block the quota-file and gjournal
+confirmations of stages 3 and 5; the design's defaults (quota files as
+plain files, a gjournal volume refused whether or not it is clean, a
+directory under two names or with a stale `..` refused by the parent
+rule) apply.
 
 ### E8 UFS1
 

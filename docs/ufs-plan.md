@@ -280,7 +280,7 @@ fixtures, their command records and the oracle output:
 | E4 Directories | 1- and 255-byte names, invalid UTF-8, a directory filling many blocks, entries deleted and created by the kernel so records coalesce, nested directories, the root's `..` |
 | E5 Kinds | FIFOs, sockets, character and block devices with large numbers created by `mknod` as root, symbolic links of `maxsymlinklen - 1`, `maxsymlinklen` and 1023 bytes; a `mount_unionfs` whiteout |
 | E6 Lazy initialization | `dumpfs` `initediblk` of every group on fresh volumes and after creating more inodes than one group's initial share; the bytes of the inode table beyond it |
-| E7 Live states | Images copied from an `md` device while mounted with soft updates, with journaled soft updates (`tunefs -j enable`) after writes without unmount, with a snapshot (`mksnap_ffs`), with quotas, with POSIX.1e and NFSv4 ACLs (`setfacl`) and user and system extended attributes (`setextattr`); a gjournal-labelled volume |
+| E7 Live states | Images copied from an `md` device while mounted with soft updates, with journaled soft updates (`tunefs -j enable`) after writes without unmount, with a snapshot (`mksnap_ffs`), with quotas, with POSIX.1e and NFSv4 ACLs (`setfacl`) and user and system extended attributes (`setextattr`); a gjournal-labelled volume; a copy taken while directories are renamed within one parent and between two, kept when it shows a directory under two names or with a `..` that names its old parent |
 | E8 UFS1 | `newfs -O1`, `makefs -o version=1`, and specimens from old FreeBSD releases where available; the rotational and old-format fields each sets |
 | E9 Foreign producers | NetBSD `makefs` FFSv1 and FFSv2 little- and big-endian, `kusumi/makefs`, a NetBSD WAPBL volume where a NetBSD guest exists; each read by `fsck_ffs -n` on FreeBSD for comparison |
 | E10 Writer probes | Through stage 7's qualification: the writer's own output checked by `fsck_ffs -n -f` with every message recorded, mounted by both kernels, mounted read-write by FreeBSD, modified, unmounted and checked again; an unlabelled `0xA5` slice; minimal and maximal block and fragment sizes |
@@ -330,7 +330,12 @@ fixtures, their command records and the oracle output:
   hashes, the reference stream and parent rule, fragment ownership through
   the common runs, bitmap and summary reconciliation, link counts and
   `di_blocks`, incomplete reasons.
-* **Gate:** every clean fixture verifies; each finding on a fixture is either
+* **Gate:** every clean fixture in which `fsck_ffs -fn` reports no
+  inconsistency has the outcome its profile gives it in the format design's
+  [verification family](../specs/design-ufs.md#acceptance-and-independent-validation):
+  one with a snapshot is incomplete, naming the inode; one with an empty
+  symbolic link or a whiteout is unsupported, naming the entry; every other
+  one verifies. Any other finding on a fixture is either
   a defect fixed with a failing test first or a rule widened in the design
   from evidence; overlap, bitmap, summary, link-count and second-name
   mutations fail with their class, and `fsck_ffs -n` agrees on each mutated
@@ -377,7 +382,8 @@ fixtures, their command records and the oracle output:
   `ufs2/gpt` and `ufs2/mbr`.
 * Writer registration rows and documentation, including `tunefs` for soft
   updates in the manual page.
-* **Gate:** every output passes `fsck_ffs` and the FreeBSD kernel's
+* **Gate:** `fsck_ffs -fn` reports no inconsistency in any output, and
+  every output passes the FreeBSD kernel's
   read-only and read-write cycles; the Linux comparison runs where the
   module exists, and any disagreement with it is explained in the record
   before registration. The record is in `docs/ufs-research.md` under fsimg
@@ -457,8 +463,13 @@ The owner has settled these:
    included, is read and never certified: listing and extraction proceed,
    the state is reported, and verification runs every rule, fails on any
    finding and otherwise reports the volume incomplete, naming its state.
-   This holds for the journal once E7 confirms its records cannot hold file
-   content; until then such a volume is refused.
+   The journal is included because its records name links, blocks, moves
+   and truncations and cannot hold file content, which E7 confirms on
+   three journals. A directory caught half renamed is refused by the
+   parent rule, which is not loosened for such volumes. A gjournal volume
+   is refused: one that is not clean always, a clean one provisionally
+   (E7), as the format design's
+   [volume state](../specs/design-ufs.md#volume-state) section gives it.
 7. **Superblock findings FreeBSD's validator treats as non-fatal** are read
    and reported, and fail verification; the top eight `fs_flags` bits are
    refused although FreeBSD clears them.

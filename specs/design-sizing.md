@@ -11,12 +11,15 @@ and the geometry settings the caller left open. It has two policies:
   native formatters choose for a volume of that size. For QNX6 the block size
   is a setting with a default of 1024 and the inode capacity follows the
   native ladder; for HFS Plus it is a setting with a default of 4096. The volume is the smallest legal one for the chosen
-  candidate, except that APFS takes the first fit of its size search,
-  which the APFS paragraph below states.
+  candidate, except that APFS and UFS2 take the first fit of their size
+  searches, which their paragraphs below state.
 * **Minimize.** `FSIMG_WRITE_MINIMIZE`, CLI `-M`, chooses the candidate whose
   volume is the smallest in bytes, over every setting the caller left open.
   It is for images whose size matters more than headroom or native
-  conventions: firmware payloads, test fixtures, archived trees.
+  conventions: firmware payloads, test fixtures, archived trees. UFS2 is
+  the exception: its fit is not monotone, so it returns the first fit of
+  its size search, at the bytes per inode its bisection finds, and does
+  not claim the smallest volume, as its paragraph below states.
 
 Both policies are deterministic functions of the catalog totals and the
 options, satisfy the requested free reserve, respect every explicit setting,
@@ -58,7 +61,7 @@ though with the data start fixed it only moves reserved padding.
 | EROFS | Block size over the writer's accepted sizes, 4096 first | The writer's one layout and its profile settings; the image is exactly its plan |
 | UDF | Nothing: the block is the sector, and the block count is already the smallest that fits | The 2048-byte default block, the fixed volume layout around the partition, the space bitmap's size |
 | ISO 9660 | Nothing: the image is exactly its descriptors, path tables, directories, continuation region and data | The 2048-byte block and the writer's one layout |
-| UFS2 | Bytes per inode, when unset: the largest fragment multiple that still gives the catalog its inodes | Block and fragment sizes, the `newfs` group geometry, the writer's one layout |
+| UFS2 | Bytes per inode, when unset: a fragment multiple that gives the catalog its inodes while the next does not, found by bisection | Block and fragment sizes, the `newfs` group geometry, the writer's one layout |
 
 The FAT type minimum is what makes the image the requested variant and is
 not a dimension. The exFAT recommended cluster count is a guidance value, so
@@ -156,14 +159,22 @@ media want it; `min_free_bytes` is refused with `FSIMG_EINVAL`.
 
 For UFS2 a candidate volume size costs one run of the geometry derivation
 and no pass over the catalog, and automatic sizing raises the candidate
-until the inodes and the data fit, as the
+by what it lacks until the inodes and the data fit, as the
 [UFS design](design-ufs.md#settings-and-sizing) states. Minimization adds
 one dimension, the bytes per inode when the caller left it unset: at each
-candidate size it takes the largest fragment multiple at which the
-derivation still gives the catalog its inodes, found by a bisection of at
-most 31 further derivations, as the
+candidate size a bisection of at most 31 further derivations takes a
+fragment multiple at which the derivation gives the catalog its inodes
+and at whose next multiple it does not, as the
 [driver design](design-ufs-driver.md#planning) states. The block and
-fragment sizes stay the defaults or the caller's choice.
+fragment sizes stay the defaults or the caller's choice. A volume's fit
+is not monotone in its size, since the derivation rounds each group's
+inodes up to a whole inode block and resizes the groups to fit the last
+one, and the inode count is not shown to fall whenever the bytes per
+inode rise. Both searches therefore check each result with its own
+derivation, so the volume always holds the plan. The size search returns
+its first fit, which is not claimed to be the smallest volume, and the
+bisection a bytes per inode that fits while its next multiple does not,
+the largest that fits only where the inode count falls as it rises.
 
 Planning work grows by the number of candidates evaluated, never by a
 second traversal of the catalog: each candidate geometry evaluated charges

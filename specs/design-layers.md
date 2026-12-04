@@ -1028,8 +1028,8 @@ One table serves `type=` on write, the Type selector on read, compose and
 | `hfsplus`, `hfsx` | as `hfs` | 0xAF | `Apple_HFS`, `Apple_HFSX` respectively | as `hfs` | HFS Plus and HFSX by convention |
 | `qnx6` | `CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1` | 0xB2 | none | `QNX6 Power-Safe` | QNX6 Power-Safe; 0xB1 and 0xB3 accepted on read |
 | `qnx4` | none | 0x4D | none | none | QNX4 POSIX volume; 0x4E and 0x4F, the secondary and tertiary volumes, accepted on read |
-| `freebsd-ufs` | `516E7CB6-6ECF-11D6-8FF8-00022D09712B` | 0xA5 | none | `FreeBSD UFS` | FreeBSD UFS |
-| `ufs1`, `ufs2` | as `freebsd-ufs` | 0xA5 | none | as `freebsd-ufs` | UFS by FreeBSD convention |
+| `freebsd-ufs` | `516E7CB6-6ECF-11D6-8FF8-00022D09712B` | 0xA5; a UFS volume on read only until E10 (below) | none | `FreeBSD UFS` | FreeBSD UFS |
+| `ufs1`, `ufs2` | as `freebsd-ufs` | 0xA5; on read only until E10 (below) | none | as `freebsd-ufs` | UFS by FreeBSD convention |
 
 The default GPT names are the ones `sgdisk` assigns, so a disk fsimg writes
 lists like one it made. A GPT type that is not in the table is reported as

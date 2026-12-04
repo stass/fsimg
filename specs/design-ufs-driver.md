@@ -242,9 +242,10 @@ that lie at or beyond the count are never decoded.
 
 No step compares the inode's block count with anything. The decoder
 copies it into `ufs_inode_t`, and its one reader is verification's pass 1.
-Listing and extraction read no map, count, summary entry or total either,
-so [what a crash leaves stale](design-ufs.md#volume-state) cannot fail a
-read.
+Listing and extraction read no map, free count or summary entry either,
+and open holds the superblock's free-inode and directory totals only to
+the ranges the imported validation checks, so
+[counts a crash leaves stale](design-ufs.md#volume-state) fail no read.
 
 ## Mapping
 
@@ -539,11 +540,21 @@ position; row `r` is inode `r + 2`. Planning runs these passes:
    it lacks, at least one fragment; the first fit wins. Every step raises
    the candidate, so the loop ends at a fit or at the `FSIMG_ERANGE` of a
    volume too large for the sizes. Under minimization with an unset
-   density, each candidate first bisects the density over fragment
-   multiples for the largest that still gives `n + 2` inodes: at most 31
-   probes, since the density is below `2^31`, each one derivation. A
-   density is used only when its derivation gives the inodes, so a step
-   that is not monotone costs optimality, never correctness. Each
+   density, each candidate first bisects the density over the fragment
+   multiples from one fragment to the last below `2^31`: at most 31
+   probes, each one derivation. The bisection keeps a lower bound whose
+   derivation gives `n + 2` inodes and an upper bound whose derivation
+   does not, and returns the lower bound when the two are adjacent
+   multiples. The two ends are probed first: a candidate that lacks the
+   inodes at one fragment has no density and is raised as one that does
+   not fit, and one that has them at the last multiple takes it. Neither
+   the loop nor the bisection assumes a
+   [monotone fit](design-ufs.md#settings-and-sizing): the loop returns its
+   first fit, which is not claimed to be the smallest volume, and the
+   bisection a density that fits while its next multiple does not, the
+   largest only where the inode count falls as the density rises. A size
+   and a density are used only when their own derivation holds the plan,
+   so neither search can return a volume that does not. Each
    derivation is one unit of work and observes cancellation, which bounds
    the loop by the work budget. The derived superblock
    must then pass `fsimg_ufs_validate_sblock()` with no finding of either
@@ -704,11 +715,11 @@ programs below. The pairs this design adds prove each construction ran:
 | Unused slots scanned in hand | A file ending inside an indirect block verifies | An empty file with a nonzero direct pointer, and a nonzero entry after the last one needed: `FSIMG_ECORRUPT` with no further read |
 | Scan bounded by the volume | A volume with every fragment claimed verifies | A double-indirect block whose entries all name one indirect block: `FSIMG_ECORRUPT` in pass 1, under a work budget the unbounded walk would exhaust |
 | One record per directory | A directory of a thousand subdirectories | Forty nested directories, each named twice by its parent: `FSIMG_ECORRUPT` at the root's preparation |
-| Sizes fixed, sizing recovers | An empty catalog sizes automatically from a candidate below the minimum, to eight blocks at 65536-byte blocks and 8192-byte fragments, where the derivation needs five | An exact size one fragment below that minimum, seven blocks at those sizes, and a volume too large for 4096-byte blocks, set and defaulted: `FSIMG_ERANGE` |
+| Sizes fixed, sizing recovers | An empty catalog sizes automatically from a candidate below the minimum, at the default sizes and at 65536-byte blocks with 8192-byte fragments. The test takes the derivation's own need from `fsimg_ufs_mkfs_geometry()`, expects the minimum `ufs_plan_geometry()` reports to be the larger of that need and eight blocks, and expects the sized volume to be no smaller. At the default sizes the need is 48 fragments, six blocks, the size from which `newfs -N` accepts a UFS2 volume (E1), so the reported minimum there is the eight-block floor | An exact size one fragment below the reported minimum at each pair, and a volume too large for 4096-byte blocks, set and defaulted: `FSIMG_ERANGE` |
 | Placed copy preflight | A file with indirect blocks copies in constant memory | A callback stubbed to give a last region past the volume: `FSIMG_ESTATE` before the source opens |
 | Buffers zeroed per block | An indirect block with one pointer, written after a full one, is zero past the pointer | The reset stubbed out: the comparison with the generator names the block |
 | Unclean is never certified | A clean volume completes | The same volume with the clean byte cleared, hash recomputed: incomplete naming the state |
-| Reading consults no count | A volume whose root directory stores eight times its block count, hashes recomputed, lists and extracts every entry | The same volume verified: `FSIMG_ECORRUPT` naming inode 2's block count |
+| Reading reconciles no count | A volume whose root directory stores eight times its block count, hashes recomputed, lists and extracts every entry | The same volume verified: `FSIMG_ECORRUPT` naming inode 2's block count. A volume whose free-inode total exceeds `ipg * ncg`, hash recomputed: `FSIMG_ECORRUPT` at open, naming the check |
 | A copy's own flags decide its hash | A volume whose primary keeps hashes and whose copies keep none verifies | One copy given flag `0x200` and hash bit `0x01` with a zero hash word: `FSIMG_ECORRUPT` naming the copy |
 | The record's group count is free | A grown volume whose recovery record holds the earlier group count verifies | The record's `fs_fpg` changed: `FSIMG_ECORRUPT` naming the record |
 

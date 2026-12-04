@@ -698,7 +698,9 @@ and fragment tails, and directories of 512-byte chunks. fsimg reuses
 self-contained FreeBSD computations under their notice where their exact
 behaviour is the rule, and writes the rest itself. Volumes that are not
 clean are read and never certified, except that a volume under gjournal is
-refused; no journal is replayed; snapshot content and foreign features such
+refused: one that is not clean always, and a clean one provisionally,
+until experiment E7 of the UFS design confirms that it reads. No journal
+is replayed; snapshot content and foreign features such
 as big-endian volumes and NetBSD's write-ahead log are refused by name.
 The [UFS driver design](design-ufs-driver.md) gives
 geometry, inode fetch and block mapping one owner each, prevents directory
