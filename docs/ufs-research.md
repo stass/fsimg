@@ -1132,7 +1132,11 @@ one).
 
 ### E10 Writer probes
 
-The writer's qualification record fills this section.
+[fsimg writer output](#fsimg-writer-output) holds the writer's qualification:
+`fsck_ffs -n -f` accepts every output, and the FreeBSD kernel mounts each
+read-only and read-write, and the Linux driver read-only where its fragment
+limit allows. No probe places a UFS volume in an MBR slice of type
+0xA5, or lists the fields `fsck_ffs` recomputes on a writer's output.
 
 ### E11 Scale
 
@@ -1213,6 +1217,133 @@ compressed with gzip, xz and zstd. The rest:
 | e4-names1, e4-names2 | 13 names omitted with a warning | Names outside the portable profile |
 | e2-gen1, e2-inodes1 | UFS1 modification times at or past 2^31 s differ | fsimg reads the unsigned word; the kernel shows a time later than the present as the present |
 | e3-triple-32k | Listing only | No manifest; extraction reaches the output limit |
+
+## fsimg writer output
+
+Every output below is written by fsimg's UFS2 writer, the descriptor
+`fsimg_ufs_write_format` that revision `0fb94b85` keeps out of the registry,
+in a build of that revision whose only change puts it in the registry in
+place of the read-only `fsimg_ufs_format`. The writer runs on the FreeBSD
+host, from a source tree on the host's ZFS, and the outputs are
+qualified with `tools/ufs/qualify.rb` (`-p 1` for a GPT disk). Each record
+keeps the checks' outputs and the image's SHA-256 but not the image; the
+records are on the FreeBSD host under `~/fsimg-ufs-qualify/NAME`, NAME being
+the output's name below (`pair-F-B` for a fragment/block pair), with the
+`fsimg c` arguments in each record's `create.txt`. All records show the same
+host identity and tool hashes as the [FreeBSD host](#freebsd-host) table,
+and `fsimg -V` 0.1.0; the tools run under the host's Ruby 4.0.7. The Linux
+column is `tools/ufs/qualify-linux.sh` in the colima VM (kernel
+`7.0.0-38-generic`, module `fs/ufs/ufs.ko.zst`, GNU findutils 4.9.0, GNU
+coreutils 9.4) on a copy of the same image, whose manifest is compared with
+the record's `ro.txt` by `diff`: "same" is no difference. Each record also
+holds that run's manifest (`linux.txt`), the difference (`linux-diff.txt`)
+and its errors (`linux-err.txt`).
+
+The trees:
+
+* **empty**: no entries.
+* **small**: `a` (6 bytes), `d/b` (70000 random bytes), `d/c` (1.5 MiB
+  random, past the direct blocks at every block size used), an empty `f0`, an empty
+  directory `e`, and `l`, a symbolic link to `a`.
+* **deep**: 60 nested directories, with a file at every tenth level.
+* **wide**: `w1` with 3000 one-line files, a directory of more than one
+  block, and `w2` with 100 empty files whose names are 244 bytes.
+* **sparse**: a 16 MiB file with data at 0, 1 MiB and its last 4 KiB, a
+  1 MiB file that is one hole, a 3 MiB file with data only in its last
+  KiB, and a small file, all sparse on the host.
+* **large**: a 5 GiB sparse file with data at 0, across 2^32 and at its end,
+  and a small file.
+* **every**: files of 0, 1, 4096, 32768, 40000 and 1048576 bytes; modes
+  0600, 4755 and 2755; directories of modes 0700, 0711 and 1777; a UTF-8
+  name and a name with a space; modification times in 1970 and in 2100;
+  symbolic links of 3 bytes (stored in the inode), 200 and 1000 bytes
+  (stored in blocks) and one to a directory; a FIFO; a subdirectory
+  `sub/deeper` holding a file. fsimg does not import
+  a host FIFO, so this tree is written from its `mtree -c -k
+  type,uid,gid,mode,time,size,link` manifest as an `@` operand; fsimg
+  imports host hard links as separate files, so no tree holds one.
+* **full**: small plus a random filler whose size a bisection makes the
+  largest that fsimg accepts in an exact 4 MiB volume.
+
+Outputs are bare `ufs2` unless named `-gpt` (`ufs2/gpt`). Host trees are
+written with `-p`; the pair outputs add `-o block=B -o cluster=F` to the
+small tree. The fsck column gives `fsck_ffs -n -f`'s summary of used and
+free fragments as written, and the fsck after column the used fragments
+after the read-write cycle.
+
+Each column is one or two of `qualify.rb`'s checks. RO compare is
+`ro-mount` and `ro-compare`: the read-only mount's manifest equals the
+source's in every entry's kind, permissions, owner, group, size,
+modification time, link count, SHA-256 and link target, except that
+directory sizes are not compared, directory link counts are checked as 2
+plus the subdirectories, and the root, which fsimg makes itself, is checked
+for mode 0755 and owner and group 0 but not for its time; every file flag
+is 0. RW cycle is `rw-mount` and `rw-cycle`: a read-write mount removes the
+largest file, appends a line to the first other file, creates `./qualify`
+with `new` (written, then appended to), `blocks` (zeros, as many bytes as
+the removed file had, at most 256 KiB) and `gone` (written, then removed),
+and unmounts, and the read-write manifest then holds exactly the expected
+kinds, sizes, SHA-256 sums and link targets.
+
+| Output | Volume bytes | Entries | fsck | RO compare | RW cycle | fsck after | fsimg W / t | Linux |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| empty | 262144 | 1 | 1 used, 14 free | pass | pass | pass, 3 used | pass / pass | same |
+| small | 2097152 | 8 | 414 used, 25 free | pass | pass | pass, 88 used | pass / pass | same |
+| deep | 528384 | 67 | 67 used, 13 free | pass | pass | pass, 69 used | pass / pass | same |
+| wide | 25268224 | 3103 | 3023 used, 2833 free | pass | pass | pass, 3025 used | pass / pass | same |
+| sparse | 22282240 | 5 | 5146 used, 13 free | pass | pass | pass, 1108 used | pass / pass | same |
+| large | 5555453952 | 3 | 1311050 used, 21 free | pass | pass | pass, 68 used | pass / pass | not run |
+| every | 1613824 | 25 | 300 used, 21 free | pass | pass | pass, 102 used | pass / pass | same |
+| 512/4096 | 2396160 | 8 | 3236 used, 19 free | pass | pass | pass, 678 used | pass / pass | same |
+| 1024/4096 | 2052096 | 8 | 1620 used, 7 free | pass | pass | pass, 342 used | pass / pass | same |
+| 2048/4096 | 1925120 | 8 | 812 used, 3 free | pass | pass | pass, 174 used | pass / pass | same |
+| 4096/4096 | 1863680 | 8 | 408 used, 0 free | pass | pass | pass, 90 used | pass / pass | same |
+| 1024/8192 | 2080768 | 8 | 1617 used, 22 free | pass | pass | pass, 339 used | pass / pass | same |
+| 2048/16384 | 2064384 | 8 | 815 used, 24 free | pass | pass | pass, 177 used | pass / pass | same |
+| 4096/32768 | 2097152 | 8 | 414 used, 25 free | pass | pass | pass, 88 used | pass / pass | same |
+| 8192/65536 | 2293760 | 8 | 213 used, 26 free | pass | pass | pass, 47 used | pass / pass | refused |
+| 65536/65536 | 2424832 | 8 | 31 used, 0 free | pass | pass | pass, 12 used | pass / pass | refused |
+| full | 4194304 | 9 | 846 used, 25 free | pass | pass | pass, 480 used | pass / pass | same |
+| empty-gpt | 1327616 disk | 1 | 1 used, 14 free | pass | pass | pass, 3 used | pass / pass | same |
+| small-gpt | 3162624 disk | 8 | 414 used, 25 free | pass | pass | pass, 88 used | pass / pass | same |
+| every-gpt | 2679296 disk | 25 | 300 used, 21 free | pass | pass | pass, 102 used | pass / pass | same |
+
+The pair rows name fragment/block sizes; the writer's default, used by every
+other row, is 4096/32768. In every record `fsck_ffs` prints only its
+headings and summary and exits 0, before and after the cycle, and fsimg
+verifies the image after the cycle and lists exactly its entries. The
+kernel mounts every volume read-only and read-write, the GPT ones through
+the partition GEOM finds on the `md` unit.
+
+What the record shows beyond pass and fail:
+
+* **Linux refusals.** The Linux driver refuses the two volumes whose
+  fragment exceeds 4096 bytes, logging `ufs_fill_super(): fragment size
+  8192 is too large` and `fragment size 65536 is too large`. This is the
+  driver's limit, not the image's: FreeBSD mounts both and `fsck_ffs`
+  passes them.
+* **Large output on Linux.** The large output has no Linux comparison: the
+  VM reads images from the macOS home, and copying a 5.2 GiB image there
+  fills in its holes.
+* **No holes.** The writer stores no holes (see the design's emitted
+  profile): the sparse tree's 20 MiB of files take 5146 fragments, and the
+  large file allocates all of its 5 GiB.
+* **Full volume.** At 4 MiB the bisection leaves 25 free fragments, all in
+  partly used blocks and none a whole free block. Adding a 1-byte file to
+  the tree outside the record, `fsimg c` refuses the 4 MiB volume and names
+  a fit at 4227072 bytes, one block more. The writer places each entry from
+  a block boundary unless it is smaller than a block and fits in the
+  cursor's block (`lib/formats/ufs/write-plan.c`, "Layout"), so fragments a
+  tail leaves free before the next block-sized entry stay free; that is the
+  likely reason, not confirmed against the plan's numbers. The read-write
+  cycle there removes the filler before it writes, so it does not exercise
+  writing into those fragments.
+* **No MBR outputs.** fsimg refuses UFS inside MBR until
+  [E10](#e10-writer-probes) gives evidence for it, so `ufs2/mbr` has no row.
+* **The root directory.** fsimg makes the root itself, with mode 0755 and
+  owner and group 0 whatever the source directory's metadata; its time is
+  the volume's creation time (`write-plan.c`), which the record does not
+  compare.
 
 ## Evidence answers
 
@@ -1324,7 +1455,11 @@ nonzero, otherwise stay not clean) apply.
 
 ### E10 Writer probes
 
-Open. The writer's qualification record fills it; it blocks stages 6 and 7.
+Partly answered. Answered: `fsck_ffs` and the FreeBSD kernel accept the
+writer's output, and the Linux driver reads it read-only for fragments up to
+4096 bytes ([fsimg writer output](#fsimg-writer-output)).
+Open: a UFS volume in an MBR slice of type 0xA5, and the fields `fsck_ffs`
+recomputes.
 
 ### E11 Scale
 
