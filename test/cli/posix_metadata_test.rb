@@ -81,6 +81,15 @@ class CliTest < Minitest::Test
     assert_equal(255, apfs.fetch("max_label_bytes"))
     assert_equal(0x4002, apfs.fetch("write_settings"))
     assert_equal(0x3000, apfs.fetch("read_settings"))
+    %w[ufs1 ufs2].each do |name|
+      ufs = formats.delete(name)
+      assert_equal(1, ufs.fetch("capabilities"), name)
+      assert_equal(127, ufs.fetch("entry_kinds"), name)
+      assert_equal(name == "ufs2" ? 0x77 : 0x76, ufs.fetch("metadata_fields"), name)
+      assert_equal(1024, ufs.fetch("max_link_target_bytes"), name)
+      assert_equal(31, ufs.fetch("max_label_bytes"), name)
+      assert_equal(0, ufs.fetch("write_settings"), name)
+    end
     formats.each do |name, record|
       expected_settings = case name
       when "fat12", "fat16" then 0x820

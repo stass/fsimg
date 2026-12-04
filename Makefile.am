@@ -342,7 +342,7 @@ test_codec_LDADD = libfsimg-core.la
 test_exfat_SOURCES = test/exfat.c test/test.h \
 	test/baseline.c test/baseline.h test/digest.c test/digest.h
 test_exfat_LDADD = libfsimg-core.la
-test_ufs_SOURCES = test/ufs.c test/test.h
+test_ufs_SOURCES = test/ufs.c test/ufs-gen.c test/ufs-gen.h test/test.h
 test_ufs_LDADD = libfsimg-core.la
 test_erofs_SOURCES = test/erofs.c test/test.h test/erofs-gen.c \
 	test/erofs-gen.h
@@ -482,7 +482,7 @@ test_driver_contracts_SOURCES = test/driver-contracts.c test/contract.c \
 	test/apfs-gen.c test/apfs-gen.h \
 	test/contract.h test/hfsplus-gen.c test/hfsplus-gen.h \
 	test/erofs-contract.c test/erofs-contract.h test/erofs-gen.c \
-	test/erofs-gen.h test/test.h
+	test/erofs-gen.h test/ufs-gen.c test/ufs-gen.h test/test.h
 test_driver_contracts_LDADD = libfsimg-core.la $(ZLIB_LIBS)
 test_layer_contracts_SOURCES = test/layer-contracts.c test/contract.c \
 	test/contract.h

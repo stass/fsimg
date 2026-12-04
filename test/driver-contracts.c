@@ -23,6 +23,7 @@
 #include "internal.h"
 #include "meta.h"
 #include "reader.h"
+#include "ufs-gen.h"
 
 /*
  * Common filesystem driver contracts.
@@ -426,6 +427,8 @@ static fsimg_status_t materialize_hfsplus(contract_volume_t *, fsimg_error_t *);
 static fsimg_status_t materialize_hfsx(contract_volume_t *, fsimg_error_t *);
 static fsimg_status_t materialize_iso(contract_volume_t *, fsimg_error_t *);
 static fsimg_status_t materialize_erofs(contract_volume_t *, fsimg_error_t *);
+static fsimg_status_t materialize_ufs1(contract_volume_t *, fsimg_error_t *);
+static fsimg_status_t materialize_ufs2(contract_volume_t *, fsimg_error_t *);
 
 static const contract_fs_profile_t fs_profiles[] = {
 	{ .id = "hfsplus", .format = "hfsplus", .coverage_profile = true,
@@ -434,6 +437,12 @@ static const contract_fs_profile_t fs_profiles[] = {
 	    .metadata_cases = hfsplus_metadata,
 	    .metadata_case_count = COUNT(hfsplus_metadata),
 	    .materialize = materialize_hfsplus, .max_fixture_bytes = 2 * MIB },
+	{ .id = "ufs1", .format = "ufs1", .coverage_profile = true,
+	    .expected_capabilities = FSIMG_CAP_READ,
+	    .materialize = materialize_ufs1, .max_fixture_bytes = 4 * MIB },
+	{ .id = "ufs2", .format = "ufs2", .coverage_profile = true,
+	    .expected_capabilities = FSIMG_CAP_READ,
+	    .materialize = materialize_ufs2, .max_fixture_bytes = 4 * MIB },
 	{ .id = "apfs", .format = "apfs", .coverage_profile = true,
 	    .expected_capabilities = ALL_CAPABILITIES,
 	    .write = { .flags = WRITE_FLAGS, .volume_uuid = { 1 } },
@@ -714,6 +723,48 @@ static fsimg_status_t
 materialize_hfsx(contract_volume_t *volume, fsimg_error_t *error FSIMG_UNUSED)
 {
 	return (materialize_hfs(volume, true));
+}
+
+/* Independently encode the common tree for each UFS inode width. */
+static unsigned char
+ufs_source_byte(void *argument FSIMG_UNUSED, size_t index, uint64_t offset)
+{
+	return (expected_byte(&source_tree[index - 1], index, offset));
+}
+
+static fsimg_status_t
+materialize_ufs(contract_volume_t *volume, unsigned version)
+{
+	ufs_gen_entry_t entries[SOURCE_COUNT + 1] = {
+		{ .path = "/", .mode = 0040755 }
+	};
+	ufs_gen_image_t image;
+
+	for (size_t i = 0; i < SOURCE_COUNT; i++) {
+		entries[i + 1] = (ufs_gen_entry_t){
+		    .path = source_tree[i].path,
+		    .mode = source_tree[i].kind == FSIMG_ENTRY_DIRECTORY ?
+		    0040755 : 0100644, .size = source_tree[i].size,
+		    .zero_blocks_are_holes = source_tree[i].payload == PAYLOAD_ZERO_RANGE };
+	}
+	ufs_gen_build(&image, version, 1, entries, COUNT(entries),
+	    ufs_source_byte, NULL);
+	contract_volume_init(volume, image.length, 0);
+	bcopy(image.bytes, contract_volume_bytes(volume), image.length);
+	ufs_gen_free(&image);
+	return (FSIMG_OK);
+}
+
+static fsimg_status_t
+materialize_ufs1(contract_volume_t *volume, fsimg_error_t *error FSIMG_UNUSED)
+{
+	return (materialize_ufs(volume, 1));
+}
+
+static fsimg_status_t
+materialize_ufs2(contract_volume_t *volume, fsimg_error_t *error FSIMG_UNUSED)
+{
+	return (materialize_ufs(volume, 2));
 }
 
 /* The EROFS generator takes the common tree and its byte oracle. Files are

@@ -3,6 +3,8 @@
  */
 #include "config.h"
 
+#include <sys/stat.h>
+
 #include <dirent.h>
 #include <limits.h>
 #include <stdarg.h>
@@ -13,9 +15,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <unistd.h>
 
 #include "freebsd/fs.h"
 #include "ufs.h"
+#include "ufs-gen.h"
 #include "test.h"
 
 /*
@@ -31,7 +35,9 @@
  */
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
 
-static unsigned checks, failures, fixtures;
+static unsigned checks, failures, fixtures, reader_cases;
+
+static uint64_t generated_word(const unsigned char *, unsigned);
 
 static void
 expect(bool ok, const char *function, int line, const char *expression,
@@ -1441,7 +1447,7 @@ fixture_read(FILE *file, uint64_t offset, unsigned char *bytes, size_t length)
 }
 
 static void
-check_fixture(FILE *file, const char *name)
+check_fixture(FILE *file, const char *name, fsimg_status_t expected)
 {
 	unsigned char prefix[UFS_PROBE_BYTES], raw[UFS_SUPER_AREA_BYTES];
 	unsigned char inode[UFS2_INODE_BYTES];
@@ -1463,20 +1469,23 @@ check_fixture(FILE *file, const char *name)
 		EXPECT(false, "%s: primary candidate", name);
 		return;
 	}
-	STATUS(candidate.status, FSIMG_OK, candidate.refusal, NULL, name);
+	fixtures++;
+	if (candidate.status != FSIMG_OK) {
+		STATUS(candidate.status, expected, candidate.refusal, NULL, name);
+		return;
+	}
 	fixture_read(file, candidate.location, raw, sizeof(raw));
 	status = parse(raw, sizeof(raw), candidate.location, &sb, &features, &what);
-	STATUS(status, FSIMG_OK, what, NULL, name);
+	STATUS(status, expected, what, NULL, name);
 	if (status != FSIMG_OK)
 		return;
-	fixtures++;
 	if ((features.ckhash & CK_SUPERBLOCK) != 0) {
 		CHECK(ufs_super_hash(raw, (size_t)sb.fs_sbsize, &hash));
 		EXPECT(hash == sb.fs_ckhash &&
 		    hash == hash_oracle(raw, (size_t)sb.fs_sbsize, SB_CKHASH),
 		    "%s: stored primary hash", name);
 	}
-	if (strcmp(name, "ufs2-kinds") == 0)
+	if (strstr(name, "ufs2-kinds/") != NULL)
 		EXPECT(features.ckhash == (CK_SUPERBLOCK | CK_CYLGRP | CK_INODE),
 		    "%s: all three stored hashes are enabled", name);
 	CHECK(ufs_geometry_init(&g, &sb, &what) == FSIMG_OK);
@@ -1523,35 +1532,1169 @@ check_fixture(FILE *file, const char *name)
 	free(group_bytes);
 }
 
-static void
-test_real_fixtures(void)
+/* The same fixtures can be exported for unprivileged fsck_ffs and CLI checks:
+ * FSIMG_UFS_GEN_OUTPUT=/private/tmp/ufs-fixtures ./test-ufs
+ * The named directory must already exist. No external tools run in this test.
+ */
+static unsigned char
+generated_byte(void *argument, size_t index, uint64_t offset)
 {
-	const char *root = getenv("FSIMG_UFS_FIXTURES");
+	const ufs_gen_entry_t *entries = argument;
+
+	if (strcmp(entries[index].path, "/holes") == 0) {
+		/* A direct hole, absent single tree, and absent double leaf. */
+		if (offset / 4096 == 1 ||
+		    (offset >= 12 * 4096 && offset < (12 + 1024 + 1024) * 4096))
+			return (0);
+	}
+	if (strcmp(entries[index].path, "/dir/zero") == 0 ||
+	    (offset >= 70000 && offset < 140000))
+		return (0);
+	return ((unsigned char)((index + offset) % 251));
+}
+
+static fsimg_status_t
+generated_read(void *argument, uint64_t offset, void *buffer, size_t length,
+    size_t *transferred, fsimg_error_t *error FSIMG_UNUSED)
+{
+	const ufs_gen_image_t *image = argument;
+
+	if (offset >= image->length) {
+		*transferred = 0;
+		return (FSIMG_OK);
+	}
+	if (length > image->length - offset)
+		length = image->length - offset;
+	bcopy(image->bytes + offset, buffer, length);
+	*transferred = length;
+	return (FSIMG_OK);
+}
+
+static fsimg_status_t
+generated_size(void *argument, uint64_t *size,
+    fsimg_error_t *error FSIMG_UNUSED)
+{
+	*size = ((const ufs_gen_image_t *)argument)->length;
+	return (FSIMG_OK);
+}
+
+/* Read every generated entry through the public API, including all bytes
+ * across indirect boundaries and hard-link aliases. Expected values come
+ * from the tree description, never from decoding the generated image.
+ */
+static void
+check_generated_tree(ufs_gen_image_t *image, unsigned version,
+    const ufs_gen_entry_t *sources, size_t count)
+{
+	fsimg_options_t options;
+	fsimg_io_ops_t ops;
+	fsimg_read_options_t read_options;
+	fsimg_ctx_t *ctx;
+	fsimg_io_t *io;
+	fsimg_reader_t *reader;
+	const fsimg_entry_t *entry;
+	fsimg_status_t status;
+	char scratch[] = "ufs-gen-scratch-XXXXXX";
+	bool *seen;
+	int directory;
+
+	seen = calloc(count, sizeof(*seen));
+	CHECK(seen != NULL);
+	CHECK(mkdtemp(scratch) != NULL);
+	directory = open(scratch, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	CHECK(directory >= 0);
+	fsimg_options_init(&options);
+	options.scratch_directory_fd = directory;
+	CHECK(fsimg_ctx_new(&options, &ctx, NULL) == FSIMG_OK);
+	fsimg_io_ops_init(&ops);
+	ops.read_at = generated_read;
+	ops.get_size = generated_size;
+	CHECK(fsimg_io_from_callbacks(ctx, &ops, image, &io, NULL) == FSIMG_OK);
+	fsimg_read_options_init(&read_options);
+	CHECK(fsimg_reader_open(ctx, io, &read_options, &reader, NULL) == FSIMG_OK);
+	while ((status = fsimg_reader_next(reader, &entry, NULL)) == FSIMG_OK) {
+		const ufs_gen_entry_t *source;
+		size_t index, content_index;
+		unsigned type;
+		fsimg_entry_kind_t kind;
+		fsimg_timestamp_t stamps[4];
+		uint32_t expected_metadata;
+
+		for (index = 1; index < count; index++) {
+			if (strcmp(sources[index].path, entry->path) == 0)
+				break;
+		}
+		CHECK(index < count && !seen[index]);
+		seen[index] = true;
+		content_index = index;
+		while (sources[content_index].link_to != NULL) {
+			for (size_t j = 0; j < content_index; j++) {
+				if (strcmp(sources[j].path,
+				    sources[content_index].link_to) == 0) {
+					content_index = j;
+					break;
+				}
+			}
+		}
+		source = &sources[content_index];
+		type = source->mode & 0170000;
+		switch (type) {
+		case 0040000:
+			kind = FSIMG_ENTRY_DIRECTORY;
+			break;
+		case 0100000:
+			kind = FSIMG_ENTRY_FILE;
+			break;
+		case 0120000:
+			kind = FSIMG_ENTRY_SYMLINK;
+			break;
+		case 0010000:
+			kind = FSIMG_ENTRY_FIFO;
+			break;
+		case 0020000:
+			kind = FSIMG_ENTRY_CHAR_DEVICE;
+			break;
+		case 0060000:
+			kind = FSIMG_ENTRY_BLOCK_DEVICE;
+			break;
+		case 0140000:
+			kind = FSIMG_ENTRY_SOCKET;
+			break;
+		default:
+			CHECK(false);
+		}
+		expected_metadata = FSIMG_META_OWNER | FSIMG_META_MODE |
+		    FSIMG_META_MODIFIED | FSIMG_META_ACCESSED | FSIMG_META_CHANGED;
+
+		if (version == 2)
+			expected_metadata |= FSIMG_META_CREATED;
+		if (type == 0020000 || type == 0060000)
+			expected_metadata |= FSIMG_META_DEVICE;
+		EXPECT(entry->metadata.valid == expected_metadata,
+		    "%s: metadata validity mask", entry->path);
+		stamps[0] = entry->metadata.modified;
+		stamps[1] = entry->metadata.accessed;
+		stamps[2] = entry->metadata.changed;
+		stamps[3] = entry->metadata.created;
+		for (size_t t = 0; t < (version == 2 ? 4u : 3u); t++)
+			EXPECT(stamps[t].basis == FSIMG_TIME_UTC && stamps[t].precision_ns == 1,
+			    "%s: UTC nanosecond timestamp %zu", entry->path, t);
+		EXPECT(entry->kind == kind, "%s: kind", entry->path);
+		EXPECT(entry->size == source->size, "%s: size", entry->path);
+		EXPECT(entry->metadata.uid == source->uid &&
+		    entry->metadata.gid == source->gid &&
+		    entry->metadata.mode == (source->mode & 07777),
+		    "%s: owner and mode", entry->path);
+		EXPECT(entry->metadata.modified.seconds == source->modified.seconds &&
+		    entry->metadata.modified.nanoseconds == source->modified.nanoseconds &&
+		    entry->metadata.accessed.seconds == source->accessed.seconds &&
+		    entry->metadata.accessed.nanoseconds == source->accessed.nanoseconds &&
+		    entry->metadata.changed.seconds == source->changed.seconds &&
+		    entry->metadata.changed.nanoseconds == source->changed.nanoseconds,
+		    "%s: stored times", entry->path);
+		if (version == 2) {
+			EXPECT((entry->metadata.valid & FSIMG_META_CREATED) != 0 &&
+			    entry->metadata.created.seconds == source->created.seconds &&
+			    entry->metadata.created.nanoseconds == source->created.nanoseconds,
+			    "%s: birth time", entry->path);
+		} else
+			EXPECT((entry->metadata.valid & FSIMG_META_CREATED) == 0,
+			    "%s: no UFS1 birth time", entry->path);
+		if (type == 0020000 || type == 0060000) {
+			static const struct {
+				const char *path;
+				uint32_t major, minor;
+			} devices[] = {
+				{ "/char", 0x12, 0x34 },
+				{ "/block", 0x56, 0x78 },
+				{ "/high", 0, 0x80000000 },
+				{ "/high-alias", 0, 0x80000000 },
+				{ "/wide", 0x123456ab, 0xcdef7890 }
+			};
+			size_t d;
+
+			for (d = 0; d < ARRAY_SIZE(devices); d++)
+				if (strcmp(devices[d].path, entry->path) == 0)
+					break;
+			CHECK(d < ARRAY_SIZE(devices));
+			EXPECT(entry->metadata.dev_major == devices[d].major &&
+			    entry->metadata.dev_minor == devices[d].minor,
+			    "%s: device number", entry->path);
+		}
+		if (type != 0100000 && type != 0120000)
+			continue;
+		for (uint64_t offset = 0; offset < source->size; offset += 1021) {
+			unsigned char actual[1021], expected[1021];
+			size_t length = source->size - offset, transferred;
+
+			if (length > sizeof(actual))
+				length = sizeof(actual);
+			for (size_t j = 0; j < length; j++) {
+				expected[j] = type == 0120000 ?
+				    ((const unsigned char *)source->data)[offset + j] :
+				    generated_byte((void *)sources, content_index, offset + j);
+			}
+			CHECK(fsimg_reader_read_at(reader, offset, actual, length,
+			    &transferred, NULL) == FSIMG_OK);
+			EXPECT(transferred == length && bcmp(actual, expected, length) == 0,
+			    "%s: content at %llu", entry->path,
+			    (unsigned long long)offset);
+		}
+	}
+	CHECK(status == FSIMG_DONE);
+	for (size_t i = 1; i < count; i++)
+		EXPECT(seen[i], "%s: enumerated", sources[i].path);
+	fsimg_reader_free(reader);
+	fsimg_io_free(io);
+	fsimg_ctx_free(ctx);
+	CHECK(close(directory) == 0);
+	CHECK(rmdir(scratch) == 0);
+	free(seen);
+}
+
+static void
+test_generated_fixtures(void)
+{
+	static const char mapped_target[] =
+	    "dir/././././././././././././././././././././././././././"
+	    "./././././././././././././././././././././././././././././"
+	    "./././././././tail";
+	ufs_gen_entry_t entries[145] = {
+		{ .path = "/", .mode = 0040755 },
+		{ .path = "/dir", .mode = 0040750, .uid = 1000, .gid = 100,
+		  .modified = { 946684800, 123456789 } },
+		{ .path = "/dir/double", .mode = 0100640,
+		  .size = (12 + 1024 + 2) * 4096 + 37,
+		  .uid = 1000, .gid = 100,
+		  .accessed = { 946684801, 234567890 },
+		  .modified = { 946684802, 345678901 },
+		  .changed = { 946684803, 456789012 },
+		  .created = { 946684804, 567890123 } },
+		{ .path = "/dir/tail", .mode = 0100644, .size = 513 },
+		{ .path = "/dir/zero", .mode = 0100600, .size = 70001 },
+		{ .path = "/short", .mode = 0120777,
+		  .data = "dir/tail", .size = 8 },
+		{ .path = "/mapped", .mode = 0120777,
+		  .data = mapped_target, .size = sizeof(mapped_target) - 1 },
+		{ .path = "/hard", .mode = 0100640, .link_to = "/dir/double" },
+		{ .path = "/fifo", .mode = 0010600 },
+		{ .path = "/char", .mode = 0020600, .device = 0x1234 },
+		{ .path = "/block", .mode = 0060600, .device = 0x5678 },
+		{ .path = "/socket", .mode = 0140600 },
+		{ .path = "/holes", .mode = 0100644,
+		  .size = (12 + 1024 + 1024 + 1) * UINT64_C(4096) + 37,
+		  .zero_blocks_are_holes = true },
+		{ .path = "/high", .mode = 0020600, .device = 0x80000000 },
+		{ .path = "/wide", .mode = 0060600 }
+	};
+	const char *output = getenv("FSIMG_UFS_GEN_OUTPUT");
+	char names[ARRAY_SIZE(entries)][32];
+
+	/* More than one inode group and multiple directory chunks. */
+	for (size_t i = 15; i < ARRAY_SIZE(entries); i++) {
+		CHECK(snprintf(names[i], sizeof(names[i]), "/dir/file-%03zu", i) > 0);
+		entries[i] = (ufs_gen_entry_t){ .path = names[i],
+		    .mode = 0100644, .size = i };
+	}
+	for (unsigned version = 1; version <= 2; version++) {
+		ufs_gen_image_t image, repeated;
+		char name[32], path[PATH_MAX];
+		FILE *file;
+
+		entries[14].device = version == 2 ?
+		    UINT64_C(0x12345678cdefab90) : 0x80000000;
+		entries[14].path = version == 2 ? "/wide" : "/high-alias";
+		ufs_gen_build(&image, version, 2, entries, ARRAY_SIZE(entries),
+		    generated_byte, entries);
+		ufs_gen_build(&repeated, version, 2, entries, ARRAY_SIZE(entries),
+		    generated_byte, entries);
+		EXPECT(image.length == repeated.length &&
+		    bcmp(image.bytes, repeated.bytes, image.length) == 0,
+		    "UFS%u generator is reproducible", version);
+		ufs_gen_free(&repeated);
+		/* Inode 13 belongs to /holes: each earlier entry owns one inode,
+		 * except /hard, which reuses /dir/double. Verify omitted paths,
+		 * independently of the reader's zero-byte delivery. */
+		{
+			unsigned table = version == 2 ? 168 : 56;
+			unsigned width = version == 2 ? 8 : 4;
+			unsigned char *inode = image.bytes + table * 512 +
+			    13 * (version == 2 ? 256 : 128);
+			unsigned direct = version == 2 ? 112 : 40;
+			uint64_t doubly;
+
+			EXPECT(generated_word(inode + direct + width, width) == 0,
+			    "UFS%u generator omits direct hole", version);
+			EXPECT(generated_word(inode + direct + 12 * width, width) == 0,
+			    "UFS%u generator omits single tree", version);
+			doubly = generated_word(inode + direct + 13 * width, width);
+			CHECK(doubly != 0);
+			EXPECT(generated_word(image.bytes + doubly * 512, width) == 0,
+			    "UFS%u generator omits double leaf", version);
+		}
+		check_generated_tree(&image, version, entries, ARRAY_SIZE(entries));
+		CHECK(snprintf(name, sizeof(name), "generated-ufs%u", version) > 0);
+		file = tmpfile();
+		CHECK(file != NULL);
+		CHECK(fwrite(image.bytes, 1, image.length, file) == image.length);
+		rewind(file);
+		check_fixture(file, name, FSIMG_OK);
+		CHECK(fclose(file) == 0);
+		if (output != NULL) {
+			int n = snprintf(path, sizeof(path), "%s/%s.ufs", output, name);
+
+			CHECK(n > 0 && (size_t)n < sizeof(path));
+			file = fopen(path, "wb");
+			CHECK(file != NULL);
+			CHECK(fwrite(image.bytes, 1, image.length, file) == image.length);
+			CHECK(fclose(file) == 0);
+		}
+		ufs_gen_free(&image);
+	}
+}
+
+/* Expected outcomes follow the corpus recipes: endian and old inode formats
+ * are named refusals; deliberately invalid geometry is corrupt. */
+static fsimg_status_t
+fixture_status(const char *name)
+{
+	if ((strstr(name, "e9-") != NULL && strstr(name, "-be") != NULL) ||
+	    strstr(name, "freebsd-1.0-") != NULL)
+		return (FSIMG_EUNSUPPORTED);
+	if (strstr(name, "-invalid") != NULL)
+		return (FSIMG_ECORRUPT);
+	return (FSIMG_OK);
+}
+
+static void
+scan_fixtures(const char *root)
+{
 	struct dirent *entry;
 	DIR *directory;
 
-	if (root == NULL) {
-		printf("SKIP: real images (set FSIMG_UFS_FIXTURES to fixture directory)\n");
-		return;
-	}
 	directory = opendir(root);
 	CHECK(directory != NULL);
 	while ((entry = readdir(directory)) != NULL) {
 		char path[PATH_MAX];
+		struct stat st;
 		FILE *file;
 		int n;
 
 		if (entry->d_name[0] == '.')
 			continue;
-		n = snprintf(path, sizeof(path), "%s/%s/image.ufs", root, entry->d_name);
+		n = snprintf(path, sizeof(path), "%s/%s", root, entry->d_name);
 		CHECK(n >= 0 && (size_t)n < sizeof(path));
+		CHECK(lstat(path, &st) == 0);
+		if (S_ISDIR(st.st_mode)) {
+			scan_fixtures(path);
+			continue;
+		}
+		if (!S_ISREG(st.st_mode) ||
+		    (strcmp(entry->d_name, "image.ufs") != 0 &&
+		    strstr(entry->d_name, ".img") == NULL) ||
+		    strstr(entry->d_name, ".txt") != NULL)
+			continue;
 		file = fopen(path, "rb");
 		CHECK(file != NULL);
-		check_fixture(file, entry->d_name);
+		check_fixture(file, path, fixture_status(path));
 		CHECK(fclose(file) == 0);
 	}
 	CHECK(closedir(directory) == 0);
-	EXPECT(fixtures != 0, "fixture directory contains images");
+}
+
+/* A public-reader test owns its scratch directory, callback I/O and image.
+ * Mutations use the generator's fixed geometry, never driver decoders. */
+typedef struct generated_reader {
+	fsimg_ctx_t *ctx;
+	fsimg_io_t *io;
+	fsimg_reader_t *reader;
+	int directory;
+	char scratch[64];
+} generated_reader_t;
+
+static fsimg_status_t
+generated_open(generated_reader_t *r, ufs_gen_image_t *image,
+    fsimg_error_t *error)
+{
+	fsimg_options_t options;
+	fsimg_io_ops_t ops;
+	fsimg_read_options_t read_options;
+
+	bzero(r, sizeof(*r));
+	strcpy(r->scratch, "ufs-reader-scratch-XXXXXX");
+	CHECK(mkdtemp(r->scratch) != NULL);
+	r->directory = open(r->scratch, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	CHECK(r->directory >= 0);
+	fsimg_options_init(&options);
+	options.scratch_directory_fd = r->directory;
+	CHECK(fsimg_ctx_new(&options, &r->ctx, NULL) == FSIMG_OK);
+	fsimg_io_ops_init(&ops);
+	ops.read_at = generated_read;
+	ops.get_size = generated_size;
+	CHECK(fsimg_io_from_callbacks(r->ctx, &ops, image, &r->io, NULL) == FSIMG_OK);
+	fsimg_read_options_init(&read_options);
+	return (fsimg_reader_open(r->ctx, r->io, &read_options, &r->reader, error));
+}
+
+static void
+generated_close(generated_reader_t *r)
+{
+	fsimg_reader_free(r->reader);
+	fsimg_io_free(r->io);
+	fsimg_ctx_free(r->ctx);
+	CHECK(close(r->directory) == 0);
+	CHECK(rmdir(r->scratch) == 0);
+}
+
+static unsigned char *
+generated_inode(ufs_gen_image_t *image, unsigned version, unsigned number)
+{
+	unsigned table = version == 2 ? 168 : 56;
+
+	return (image->bytes + table * 512 + number * (version == 2 ? 256 : 128));
+}
+
+static uint64_t
+generated_word(const unsigned char *bytes, unsigned width)
+{
+	uint64_t value = 0;
+
+	for (unsigned i = 0; i < width; i++)
+		value |= (uint64_t)bytes[i] << (8 * i);
+	return (value);
+}
+
+static unsigned char *
+generated_content(ufs_gen_image_t *image, unsigned version, unsigned number)
+{
+	unsigned char *inode = generated_inode(image, version, number);
+	unsigned direct = version == 2 ? 112 : 40;
+
+	return (image->bytes + generated_word(inode + direct, version == 2 ? 8 : 4) * 512);
+}
+
+/* Rehash only the edited inode, so semantic mutations reach their own rule. */
+static void
+generated_inode_rehash(ufs_gen_image_t *image, unsigned number)
+{
+	unsigned char *inode = generated_inode(image, 2, number);
+
+	put_le(inode + 244, hash_oracle(inode, 256, 244), 4);
+}
+
+static void
+generated_super_rehash(ufs_gen_image_t *image)
+{
+	unsigned char *sb = image->bytes + 65536;
+
+	put_le(sb + SB_CKHASH, hash_oracle(sb, 1536, SB_CKHASH), 4);
+}
+
+typedef struct expected_generated_entry {
+	const char *path;
+	fsimg_entry_kind_t kind;
+	uint64_t size;
+	unsigned char byte;
+} expected_generated_entry_t;
+
+/* Exercise open, preparation, replay, and content through the public funnel.
+ * FSIMG_OK means all entries and their bytes must be delivered to completion. */
+static void
+expect_generated_result(ufs_gen_image_t *image, const char *name,
+    fsimg_status_t expected, const char *phrase, const char *named_entry,
+    bool extra_data, const expected_generated_entry_t *expected_entries,
+    size_t expected_count)
+{
+	generated_reader_t r;
+	fsimg_error_t error = { 0 };
+	const fsimg_entry_t *entry;
+	fsimg_status_t status;
+	bool saw_extra = false;
+	bool seen[3] = { false };
+	size_t delivered = 0;
+
+	CHECK(expected_count <= ARRAY_SIZE(seen));
+
+	reader_cases++;
+	status = generated_open(&r, image, &error);
+	while (status == FSIMG_OK) {
+		const expected_generated_entry_t *wanted = NULL;
+
+		status = fsimg_reader_next(r.reader, &entry, &error);
+		if (status == FSIMG_DONE) {
+			status = FSIMG_OK;
+			break;
+		}
+		if (status != FSIMG_OK)
+			break;
+
+		delivered++;
+		if (expected == FSIMG_OK) {
+			for (size_t i = 0; i < expected_count; i++) {
+				if (strcmp(entry->path, expected_entries[i].path) != 0)
+					continue;
+				EXPECT(!seen[i], "%s: entry %s delivered once", name, entry->path);
+				seen[i] = true;
+				wanted = &expected_entries[i];
+				break;
+			}
+			EXPECT(wanted != NULL, "%s: expected path %s", name, entry->path);
+			if (wanted != NULL)
+				EXPECT(entry->kind == wanted->kind && entry->size == wanted->size,
+				    "%s: %s kind and size", name, entry->path);
+		}
+		saw_extra |= (entry->metadata.valid & FSIMG_META_EXTRA_DATA) != 0;
+		if (entry->kind != FSIMG_ENTRY_FILE && entry->kind != FSIMG_ENTRY_SYMLINK)
+			continue;
+		for (uint64_t offset = 0; offset < entry->size; offset += 257) {
+			unsigned char bytes[257];
+			size_t transferred, length = entry->size - offset;
+
+			if (length > sizeof(bytes))
+				length = sizeof(bytes);
+			status = fsimg_reader_read_at(r.reader, offset, bytes, length,
+			    &transferred, &error);
+			if (status != FSIMG_OK)
+				break;
+			EXPECT(transferred == length, "%s: complete content", name);
+			if (wanted != NULL && transferred == length) {
+				unsigned char bytes_expected[sizeof(bytes)];
+
+				memset(bytes_expected, wanted->byte, length);
+				EXPECT(bcmp(bytes, bytes_expected, length) == 0,
+				    "%s: %s content at %llu", name, entry->path,
+				    (unsigned long long)offset);
+			}
+		}
+	}
+	STATUS(status, expected, error.message, phrase, name);
+	if (expected == FSIMG_OK) {
+		EXPECT(delivered == expected_count, "%s: %zu expected entries, %zu delivered",
+		    name, expected_count, delivered);
+		for (size_t i = 0; i < expected_count; i++)
+			EXPECT(seen[i], "%s: delivered %s", name, expected_entries[i].path);
+	}
+	if (named_entry != NULL)
+		EXPECT(strstr(error.path, named_entry) != NULL,
+		    "%s: diagnostic names %s: %s (%s)", name, named_entry, error.path, error.message);
+	if (extra_data)
+		EXPECT(saw_extra, "%s: attribute area marked extra data", name);
+	generated_close(&r);
+}
+
+/* Fields in an on-disk directory record, relative to its first byte. */
+typedef enum generated_record_field {
+	RECORD_INODE,
+	RECORD_LENGTH,
+	RECORD_TYPE,
+	RECORD_NAME_LENGTH,
+	RECORD_NAME_FIRST
+} generated_record_field_t;
+
+static void
+mutate_root_record(ufs_gen_image_t *image, unsigned record_offset,
+    generated_record_field_t field, uint64_t value)
+{
+	unsigned char *record = generated_content(image, 2, 2) + record_offset;
+
+	switch (field) {
+	case RECORD_INODE:
+		put_le(record, value, 4);
+		break;
+	case RECORD_LENGTH:
+		put_le(record + 4, value, 2);
+		break;
+	case RECORD_TYPE:
+		record[6] = value;
+		break;
+	case RECORD_NAME_LENGTH:
+		record[7] = value;
+		break;
+	case RECORD_NAME_FIRST:
+		record[8] = value;
+		break;
+	}
+}
+
+/* Root records are '.', '..', 'child', 'other'. Each mutation starts from
+ * fresh bytes; record offsets are fixed by these short names. */
+static void
+test_reader_directory_mutations(void)
+{
+	enum {
+		WHITEOUT, LATER_DOT, LATER_DOTDOT,
+		EMPTY_REMAINDER, EMPTY_NAMED_SLOT,
+		SCENARIO_COUNT
+	};
+	typedef struct directory_mutation {
+		const char *name;
+		unsigned record_offset;
+		generated_record_field_t field;
+		uint64_t value;
+		fsimg_status_t status;
+		const char *phrase;
+		const char *entry;
+	} directory_mutation_t;
+	static const directory_mutation_t cases[] = {
+		{ "zero record", 24, RECORD_LENGTH, 0, FSIMG_ECORRUPT, "record length", NULL },
+		{ "four-byte record", 24, RECORD_LENGTH, 4, FSIMG_ECORRUPT, "record length", NULL },
+		{ "unaligned record", 24, RECORD_LENGTH, 15, FSIMG_ECORRUPT, "record length", NULL },
+		{ "name exceeds record", 24, RECORD_LENGTH, 12, FSIMG_ECORRUPT, "record length", NULL },
+		{ "record exceeds chunk", 24, RECORD_LENGTH, 512, FSIMG_ECORRUPT, "record length", NULL },
+		{ "four-byte tail", 40, RECORD_LENGTH, 468, FSIMG_ECORRUPT, "crosses its chunk", NULL },
+		{ "missing dot", 0, RECORD_NAME_FIRST, 'x', FSIMG_ECORRUPT, "dot", NULL },
+		{ "dot name length disagrees", 0, RECORD_NAME_LENGTH, 2, FSIMG_ECORRUPT, "dot", NULL },
+		{ "dot wrong inode", 0, RECORD_INODE, 3, FSIMG_ECORRUPT, "dot", NULL },
+		{ "root dotdot wrong inode", 12, RECORD_INODE, 3, FSIMG_ECORRUPT, "dot", NULL },
+		{ "dot type file", 0, RECORD_TYPE, 8, FSIMG_ECORRUPT, "dot", NULL },
+		{ "dot fills chunk", 0, RECORD_LENGTH, 512, FSIMG_ECORRUPT, "dot", NULL },
+		{ "child names directory", 24, RECORD_INODE, 2, FSIMG_ECORRUPT, "parent", NULL },
+		{ "empty file slot", 24, RECORD_INODE, 0, FSIMG_OK, NULL, NULL },
+		{ "reserved inode", 24, RECORD_INODE, 1, FSIMG_ECORRUPT, "entry type", NULL },
+		{ "inode outside volume", 24, RECORD_INODE, 128, FSIMG_ECORRUPT, "inode number", NULL },
+		{ "NUL name", 24, RECORD_NAME_FIRST, 0, FSIMG_ECORRUPT, "entry name", NULL },
+		{ "slash name", 24, RECORD_NAME_FIRST, '/', FSIMG_ECORRUPT, "entry name", NULL },
+		{ "empty live name", 24, RECORD_NAME_LENGTH, 0, FSIMG_ECORRUPT, "entry name", NULL },
+		{ "whiteout wrong inode", 24, RECORD_TYPE, 14, FSIMG_ECORRUPT, "entry type", NULL },
+		{ "unknown record type", 24, RECORD_TYPE, 3, FSIMG_ECORRUPT, "entry type", NULL },
+		{ "unknown type uses inode", 24, RECORD_TYPE, 0, FSIMG_OK, NULL, NULL },
+		{ "uninitialized inode", 24, RECORD_INODE, 32, FSIMG_ECORRUPT, "uninitialized", NULL }
+	};
+	static const ufs_gen_entry_t entries[] = {
+		{ .path = "/", .mode = 0040755 },
+		{ .path = "/child", .mode = 0100644, .size = 513 },
+		{ .path = "/other", .mode = 0100644 }
+	};
+
+	static const expected_generated_entry_t all_children[] = {
+		{ "/child", FSIMG_ENTRY_FILE, 513, 0 },
+		{ "/other", FSIMG_ENTRY_FILE, 0, 0 }
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+		ufs_gen_image_t image;
+
+		ufs_gen_build(&image, 2, 1, entries, ARRAY_SIZE(entries), NULL, NULL);
+		mutate_root_record(&image, cases[i].record_offset, cases[i].field,
+		    cases[i].value);
+		expect_generated_result(&image, cases[i].name, cases[i].status,
+		    cases[i].phrase, cases[i].entry, false,
+		    cases[i].field == RECORD_INODE ? all_children + 1 : all_children,
+		    cases[i].field == RECORD_INODE ? 1 : ARRAY_SIZE(all_children));
+		ufs_gen_free(&image);
+	}
+	for (unsigned scenario = WHITEOUT; scenario < SCENARIO_COUNT; scenario++) {
+		ufs_gen_image_t image;
+		unsigned char *chunk;
+		const char *name, *phrase = NULL, *refused_entry = NULL;
+		fsimg_status_t expected = FSIMG_OK;
+
+		ufs_gen_build(&image, 2, 1, entries, ARRAY_SIZE(entries), NULL, NULL);
+		chunk = generated_content(&image, 2, 2);
+		if (scenario == WHITEOUT) {
+			put_le(chunk + 24, 1, 4);
+			chunk[30] = 14;
+		} else if (scenario < EMPTY_REMAINDER) {
+			chunk[31] = scenario == LATER_DOT ? 1 : 2;
+			bcopy("..", chunk + 32, chunk[31]);
+		} else {
+			/* One empty slot consumes the remainder, including its name. */
+			put_le(chunk + 24, 0, 4);
+			put_le(chunk + 28, 488, 2);
+			chunk[31] = scenario == EMPTY_REMAINDER ? 0 : 255;
+		}
+		switch (scenario) {
+		case WHITEOUT:
+			name = "whiteout";
+			phrase = "whiteout";
+			refused_entry = "child";
+			expected = FSIMG_EUNSUPPORTED;
+			break;
+		case LATER_DOT:
+		case LATER_DOTDOT:
+			name = "later dot entry";
+			phrase = "repeated dot";
+			expected = FSIMG_ECORRUPT;
+			break;
+		default:
+			name = "empty slot";
+			break;
+		}
+		expect_generated_result(&image, name, expected, phrase,
+		    refused_entry, false, NULL, 0);
+		ufs_gen_free(&image);
+	}
+}
+
+static void
+test_reader_directory_relationships(void)
+{
+	enum {
+		DUPLICATE_DIRECTORY, DUPLICATE_UNKNOWN, FILE_ON_DIRECTORY,
+		UNKNOWN_ON_DIRECTORY, WRONG_PARENT, CHILD_NAMES_PARENT,
+		SCENARIO_COUNT
+	};
+	static const ufs_gen_entry_t entries[] = {
+		{ .path = "/", .mode = 0040755 },
+		{ .path = "/child", .mode = 0040755 },
+		{ .path = "/other", .mode = 0100644 },
+		{ .path = "/child/file", .mode = 0100644 }
+	};
+	static const char *const names[] = {
+		"duplicate directory type 4", "duplicate directory type 0",
+		"file record on directory inode", "unknown record on directory inode",
+		"child dotdot wrong parent", "child names parent"
+	};
+
+	static const expected_generated_entry_t children[] = {
+		{ "/child", FSIMG_ENTRY_DIRECTORY, 0, 0 },
+		{ "/child/file", FSIMG_ENTRY_FILE, 0, 0 },
+		{ "/other", FSIMG_ENTRY_FILE, 0, 0 }
+	};
+
+	for (unsigned scenario = DUPLICATE_DIRECTORY; scenario < ARRAY_SIZE(names); scenario++) {
+		ufs_gen_image_t image;
+		unsigned char *root, *child;
+
+		ufs_gen_build(&image, 2, 1, entries, ARRAY_SIZE(entries), NULL, NULL);
+		root = generated_content(&image, 2, 2);
+		child = generated_content(&image, 2, 3);
+		switch (scenario) {
+		case DUPLICATE_DIRECTORY:
+		case DUPLICATE_UNKNOWN:
+			put_le(root + 40, 3, 4);
+			root[30] = root[46] = scenario == DUPLICATE_DIRECTORY ? 4 : 0;
+			break;
+		case FILE_ON_DIRECTORY:
+		case UNKNOWN_ON_DIRECTORY:
+			root[30] = scenario == FILE_ON_DIRECTORY ? 8 : 0;
+			break;
+		case WRONG_PARENT:
+			put_le(child + 12, 4, 4);
+			break;
+		case CHILD_NAMES_PARENT:
+			put_le(child + 24, 2, 4);
+			break;
+		}
+		expect_generated_result(&image, names[scenario],
+		    scenario == UNKNOWN_ON_DIRECTORY ? FSIMG_OK : FSIMG_ECORRUPT, NULL,
+		    NULL, false, children, ARRAY_SIZE(children));
+		ufs_gen_free(&image);
+	}
+}
+
+static void
+test_reader_inode_mutations(void)
+{
+	enum {
+		BAD_HASH, UNALIGNED_DIRECTORY, FIFO_CONTENT,
+		INVALID_DEVICE, DIRECTORY_HOLE,
+		SCENARIO_COUNT
+	};
+	typedef struct inode_mutation {
+		const char *name;
+		unsigned offset, width;
+		uint64_t value;
+		fsimg_status_t status;
+		const char *phrase;
+	} inode_mutation_t;
+	static const char *const names[] = {
+		"inode hash mismatch", "unaligned directory size",
+		"FIFO has content", "all-ones device", "directory hole"
+	};
+	static const inode_mutation_t cases[] = {
+		{ "unknown inode type", 0, 2, 0030644, FSIMG_ECORRUPT, "inode type" },
+		{ "nanosecond range", 64, 4, 1000000000, FSIMG_ECORRUPT, "nanoseconds" },
+		{ "size past file limit", 16, 8, UINT64_MAX, FSIMG_ECORRUPT, "inode size" },
+		{ "snapshot directory", 88, 4, 0x200000, FSIMG_EUNSUPPORTED, "snapshot" }
+	};
+	ufs_gen_entry_t entries[] = {
+		{ .path = "/", .mode = 0040755 },
+		{ .path = "/child", .mode = 0040755 }
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+		ufs_gen_image_t image;
+
+		ufs_gen_build(&image, 2, 1, entries, ARRAY_SIZE(entries), NULL, NULL);
+		put_le(generated_inode(&image, 2, 3) + cases[i].offset,
+		    cases[i].value, cases[i].width);
+		generated_inode_rehash(&image, 3);
+		expect_generated_result(&image, cases[i].name, cases[i].status,
+		    cases[i].phrase, NULL, false, NULL, 0);
+		ufs_gen_free(&image);
+	}
+	for (unsigned scenario = BAD_HASH; scenario < SCENARIO_COUNT; scenario++) {
+		ufs_gen_image_t image;
+		unsigned char *inode;
+
+		entries[1].mode = 0040755;
+		if (scenario == FIFO_CONTENT)
+			entries[1].mode = 0010600;
+		else if (scenario == INVALID_DEVICE)
+			entries[1].mode = 0020600;
+		ufs_gen_build(&image, 2, 1, entries, ARRAY_SIZE(entries), NULL, NULL);
+		inode = generated_inode(&image, 2, 3);
+		if (scenario == BAD_HASH)
+			inode[4] ^= 1;
+		else if (scenario == UNALIGNED_DIRECTORY || scenario == FIFO_CONTENT)
+			put_le(inode + 16, 1, 8);
+		else if (scenario == INVALID_DEVICE)
+			put_le(inode + 112, UINT64_MAX, 8);
+		else
+			put_le(inode + 112, 0, 8);
+		if (scenario != BAD_HASH)
+			generated_inode_rehash(&image, 3);
+		expect_generated_result(&image, names[scenario],
+		    FSIMG_ECORRUPT, NULL, NULL, false, NULL, 0);
+		ufs_gen_free(&image);
+	}
+}
+
+static void
+test_reader_symlinks(void)
+{
+	enum {
+		INLINE_BOUNDARY, MAPPED_BOUNDARY, EMPTY_TARGET, LONG_TARGET,
+		MAPPED_NUL, MAPPED_HOLE, INLINE_NUL, SCENARIO_COUNT
+	};
+	static const char *const names[] = {
+		"inline boundary", "mapped boundary", "empty", "too long",
+		"mapped NUL target", "mapped hole", "inline NUL target"
+	};
+	unsigned char target[1025];
+	ufs_gen_entry_t entries[] = {
+		{ .path = "/", .mode = 0040755 },
+		{ .path = "/child", .mode = 0120777, .data = target }
+	};
+
+	memset(target, 't', sizeof(target));
+	for (unsigned version = 1; version <= 2; version++) {
+		for (unsigned scenario = 0; scenario < SCENARIO_COUNT; scenario++) {
+			ufs_gen_image_t image;
+			unsigned char *inode;
+			unsigned threshold = version == 2 ? 120 : 60;
+			unsigned direct = version == 2 ? 112 : 40;
+			unsigned size_field = version == 2 ? 16 : 8;
+			fsimg_status_t expected = FSIMG_ECORRUPT;
+			const char *refused_entry = NULL;
+			char name[80];
+			expected_generated_entry_t child;
+
+			entries[1].size = threshold;
+			if (scenario == INLINE_BOUNDARY || scenario == INLINE_NUL)
+				entries[1].size--;
+			ufs_gen_build(&image, version, 1, entries,
+			    ARRAY_SIZE(entries), NULL, NULL);
+			inode = generated_inode(&image, version, 3);
+			switch (scenario) {
+			case INLINE_BOUNDARY:
+			case MAPPED_BOUNDARY:
+				expected = FSIMG_OK;
+				break;
+			case EMPTY_TARGET:
+			case LONG_TARGET:
+				put_le(inode + size_field,
+				    scenario == EMPTY_TARGET ? 0 : 1025, 8);
+				expected = FSIMG_EUNSUPPORTED;
+				refused_entry = "child";
+				break;
+			case MAPPED_NUL:
+				generated_content(&image, version, 3)[0] = 0;
+				break;
+			case MAPPED_HOLE:
+				put_le(inode + direct, 0, version == 2 ? 8 : 4);
+				break;
+			case INLINE_NUL:
+				inode[direct] = 0;
+				break;
+			}
+			if (version == 2)
+				generated_inode_rehash(&image, 3);
+			snprintf(name, sizeof(name), "UFS%u symlink %s", version,
+			    names[scenario]);
+			child = (expected_generated_entry_t){ .path = "/child",
+			    .kind = FSIMG_ENTRY_SYMLINK, .size = entries[1].size, .byte = 't' };
+			expect_generated_result(&image, name, expected, NULL,
+			    refused_entry, false, &child, 1);
+			ufs_gen_free(&image);
+		}
+	}
+}
+
+static void
+test_reader_attribute_areas(void)
+{
+	typedef struct attribute_mutation {
+		const char *name;
+		uint32_t area_size;
+		uint64_t first_pointer;
+		uint64_t second_pointer;
+		uint32_t record_length;
+		unsigned char padding;
+		fsimg_status_t expected;
+	} attribute_mutation_t;
+	static const attribute_mutation_t cases[] = {
+		{ .name = "attribute size exceeds two blocks", .area_size = 8193,
+		  .first_pointer = 1024, .expected = FSIMG_ECORRUPT },
+		{ .name = "unused attribute pointer", .area_size = 16,
+		  .first_pointer = 1024, .second_pointer = 1032,
+		  .expected = FSIMG_ECORRUPT },
+		{ .name = "missing attribute pointer", .area_size = 16,
+		  .expected = FSIMG_ECORRUPT },
+		{ .name = "valid attribute record", .area_size = 16,
+		  .first_pointer = 1024, .record_length = 16, .expected = FSIMG_OK },
+		{ .name = "attribute padding 255", .area_size = 16,
+		  .first_pointer = 1024, .record_length = 16, .padding = 255,
+		  .expected = FSIMG_OK },
+		{ .name = "attribute short record", .area_size = 16,
+		  .first_pointer = 1024, .record_length = 8, .expected = FSIMG_OK },
+		{ .name = "attribute record exceeds area", .area_size = 16,
+		  .first_pointer = 1024, .record_length = 24, .expected = FSIMG_OK }
+	};
+	static const ufs_gen_entry_t entries[] = {
+		{ .path = "/", .mode = 0040755 },
+		{ .path = "/child", .mode = 0100644 }
+	};
+
+	static const expected_generated_entry_t child = {
+		"/child", FSIMG_ENTRY_FILE, 0, 0
+	};
+
+	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+		const attribute_mutation_t *c = &cases[i];
+		ufs_gen_image_t image;
+		unsigned char *inode, *area;
+
+		ufs_gen_build(&image, 2, 1, entries, ARRAY_SIZE(entries), NULL, NULL);
+		inode = generated_inode(&image, 2, 3);
+		/* Fragment 1024 is unused by this tree and inside its volume. */
+		area = image.bytes + 1024 * 512;
+		put_le(inode + 92, c->area_size, 4);
+		put_le(inode + 96, c->first_pointer, 8);
+		put_le(inode + 104, c->second_pointer, 8);
+		put_le(area, c->record_length, 4);
+		area[4] = 1;
+		area[5] = c->padding;
+		area[6] = 2;
+		bcopy("ab", area + 7, 2);
+		generated_inode_rehash(&image, 3);
+		/* Reader admission validates framing only. The verification walk
+		 * owns record lengths and padding; malformed records remain opaque. */
+		expect_generated_result(&image, c->name, c->expected,
+		    c->expected == FSIMG_OK ? NULL : "attribute area",
+		    NULL, c->expected == FSIMG_OK, &child, 1);
+		ufs_gen_free(&image);
+	}
+}
+
+static void
+test_reader_open_mutations(void)
+{
+	enum {
+		SWAPPED_MAGIC, TRUNCATED_INODE, BAD_SUPER_HASH,
+		GJOURNAL, UNCLEAN_SUJ,
+		SCENARIO_COUNT
+	};
+	static const ufs_gen_entry_t entries[] = { { .path = "/", .mode = 0040755 } };
+	static const char *const names[] = {
+		"big-endian magic", "truncated inode block", "superblock hash mismatch",
+		"gjournal", "unclean SUJ"
+	};
+
+	for (unsigned scenario = SWAPPED_MAGIC; scenario < ARRAY_SIZE(names); scenario++) {
+		ufs_gen_image_t image;
+		unsigned char *sb;
+
+		ufs_gen_build(&image, 2, 1, entries, ARRAY_SIZE(entries), NULL, NULL);
+		sb = image.bytes + 65536;
+		switch (scenario) {
+		case SWAPPED_MAGIC:
+			put_le(sb + SB_MAGIC, 0x19015419, 4);
+			/* Its location claim must use the same byte order as its magic. */
+			put_le(sb + 1000, UINT64_C(0x0000010000000000), 8);
+			break;
+		case TRUNCATED_INODE:
+			image.length = 168 * 512 + 3 * 256;
+			break;
+		case BAD_SUPER_HASH:
+			sb[680] ^= 1;
+			break;
+		case GJOURNAL:
+			put_le(sb + SB_FLAGS, 0x200 | 0x40, 4);
+			generated_super_rehash(&image);
+			break;
+		case UNCLEAN_SUJ:
+			sb[209] = 0;
+			put_le(sb + SB_FLAGS, 0x200 | 0x8, 4);
+			generated_super_rehash(&image);
+			break;
+		}
+		expect_generated_result(&image, names[scenario], scenario == SWAPPED_MAGIC || scenario == GJOURNAL ?
+		    FSIMG_EUNSUPPORTED : scenario == UNCLEAN_SUJ ? FSIMG_OK : FSIMG_ECORRUPT,
+		    scenario == SWAPPED_MAGIC ? "big-endian" : NULL, NULL, false, NULL, 0);
+		if (scenario == UNCLEAN_SUJ) {
+			generated_reader_t r;
+			fsimg_volume_info_t info;
+
+			CHECK(generated_open(&r, &image, NULL) == FSIMG_OK);
+			CHECK(fsimg_reader_get_info(r.reader, &info, NULL) == FSIMG_OK);
+			EXPECT(!info.clean, "unclean SUJ reports volume state");
+			generated_close(&r);
+		}
+		ufs_gen_free(&image);
+	}
+}
+
+static void
+test_reader_empty_chunks_and_long_names(void)
+{
+	enum {
+		LONG_NAME, EMPTY_CHUNK, SWAPPED_DOTS,
+		SCENARIO_COUNT
+	};
+	static const ufs_gen_entry_t entries[] = {
+		{ .path = "/", .mode = 0040755 },
+		{ .path = "/child", .mode = 0100644 }
+	};
+
+	for (unsigned scenario = LONG_NAME; scenario < SCENARIO_COUNT; scenario++) {
+		ufs_gen_image_t image;
+		unsigned char *root, *inode;
+		char long_path[257];
+		expected_generated_entry_t child = { "/child", FSIMG_ENTRY_FILE, 0, 0 };
+
+		long_path[0] = '/';
+		memset(long_path + 1, 'n', 255);
+		long_path[256] = 0;
+		if (scenario == LONG_NAME)
+			child.path = long_path;
+
+		ufs_gen_build(&image, 2, 1, entries, ARRAY_SIZE(entries), NULL, NULL);
+		root = generated_content(&image, 2, 2);
+		if (scenario == LONG_NAME) {
+			/* A live 255-byte name fits in the final 488-byte record. */
+			root[31] = 255;
+			memset(root + 32, 'n', 255);
+			root[287] = 0;
+		} else if (scenario == EMPTY_CHUNK) {
+			/* Move the directory to two unused fragments and append a
+			 * whole empty chunk, with no stored name. */
+			bcopy(root, image.bytes + 1024 * 512, 512);
+			root = image.bytes + 1024 * 512;
+			put_le(root + 512 + 4, 512, 2);
+			inode = generated_inode(&image, 2, 2);
+			put_le(inode + 112, 1024, 8);
+			put_le(inode + 16, 1024, 8);
+			put_le(inode + 24, 2, 8);
+			generated_inode_rehash(&image, 2);
+		} else {
+			unsigned char saved[12];
+
+			bcopy(root, saved, 12);
+			bcopy(root + 12, root, 12);
+			bcopy(saved, root + 12, 12);
+		}
+		expect_generated_result(&image, scenario == LONG_NAME ? "live name length 255" :
+		    scenario == EMPTY_CHUNK ? "whole empty chunk" : "swapped dot records",
+		    scenario == SWAPPED_DOTS ? FSIMG_ECORRUPT : FSIMG_OK,
+		    scenario == SWAPPED_DOTS ? "dot" : NULL, NULL, false, &child, 1);
+		ufs_gen_free(&image);
+	}
+}
+
+/* An all-hole file reaches an absent double-indirect root as well as its
+ * direct and single roots. It is readable but deliberately not an fsck
+ * fixture: verification additionally requires an allocated final block. */
+static void
+test_reader_absent_indirect_roots(void)
+{
+	static const ufs_gen_entry_t entries[] = {
+		{ .path = "/", .mode = 0040755 },
+		{ .path = "/child", .mode = 0100644,
+		  .size = 0 }
+	};
+
+	for (unsigned version = 1; version <= 2; version++) {
+		ufs_gen_image_t image;
+		generated_reader_t r;
+		const fsimg_entry_t *entry;
+		unsigned pointers = version == 2 ? 512 : 1024;
+		unsigned char *inode;
+		uint64_t offsets[] = { 0, 12 * 4096, (12 + pointers) * UINT64_C(4096) };
+
+		ufs_gen_build(&image, version, 1, entries, ARRAY_SIZE(entries), NULL, NULL);
+		inode = generated_inode(&image, version, 3);
+		put_le(inode + (version == 2 ? 16 : 8),
+		    (12 + 1024 + 1) * UINT64_C(4096), 8);
+		if (version == 2)
+			generated_inode_rehash(&image, 3);
+		CHECK(generated_open(&r, &image, NULL) == FSIMG_OK);
+		CHECK(fsimg_reader_next(r.reader, &entry, NULL) == FSIMG_OK);
+		for (size_t i = 0; i < ARRAY_SIZE(offsets); i++) {
+			unsigned char bytes[513], zeros[513] = { 0 };
+			size_t transferred;
+
+			reader_cases++;
+			CHECK(fsimg_reader_read_at(r.reader, offsets[i], bytes, sizeof(bytes),
+			    &transferred, NULL) == FSIMG_OK);
+			EXPECT(transferred == sizeof(bytes) && bcmp(bytes, zeros, sizeof(bytes)) == 0,
+			    "UFS%u absent root level %zu gives zero bytes", version, i);
+		}
+		generated_close(&r);
+		ufs_gen_free(&image);
+	}
+}
+
+static void
+test_generator_sparse_accounting(void)
+{
+	ufs_gen_entry_t entries[] = {
+		{ .path = "/", .mode = 0040755 },
+		{ .path = "/zero", .mode = 0100644, .size = 3 * 4096 + 37,
+		  .zero_blocks_are_holes = true }
+	};
+
+	for (unsigned version = 1; version <= 2; version++) {
+		ufs_gen_image_t image;
+		unsigned width = version == 2 ? 8 : 4;
+		unsigned direct = version == 2 ? 112 : 40;
+		unsigned blocks = version == 2 ? 24 : 104;
+		unsigned group_fragment = version == 2 ? 160 : 48;
+		unsigned free_map = version == 2 ? 184 : 190;
+		unsigned char *inode, *bitmap;
+		uint64_t address;
+
+		ufs_gen_build(&image, version, 1, entries, ARRAY_SIZE(entries), NULL, NULL);
+		inode = generated_inode(&image, version, 3);
+		bitmap = image.bytes + group_fragment * 512 + free_map;
+		for (unsigned slot = 0; slot < 3; slot++)
+			EXPECT(generated_word(inode + direct + slot * width, width) == 0,
+			    "UFS%u zero block %u is unallocated", version, slot);
+		address = generated_word(inode + direct + 3 * width, width);
+		CHECK(address != 0);
+		EXPECT(generated_word(inode + blocks, width) == 1,
+		    "UFS%u sparse tail holds one 512-byte sector", version);
+		EXPECT((bitmap[address / 8] & (1u << (address % 8))) == 0,
+		    "UFS%u tail is allocated in the fragment bitmap", version);
+		EXPECT((bitmap[(address + 1) / 8] & (1u << ((address + 1) % 8))) != 0,
+		    "UFS%u fragment after tail is free", version);
+		ufs_gen_free(&image);
+	}
+}
+
+static void
+test_real_fixtures(void)
+{
+	const char *root = getenv("FSIMG_UFS_FIXTURES");
+	unsigned initial_fixtures = fixtures;
+
+	if (root == NULL) {
+		printf("SKIP: real images (set FSIMG_UFS_FIXTURES to fixture directory)\n");
+		return;
+	}
+	scan_fixtures(root);
+	EXPECT(fixtures > initial_fixtures, "fixture directory contains images");
 }
 
 int
@@ -1580,12 +2723,22 @@ main(void)
 		test_codecs_and_hashes,
 		test_imported_fragment_and_block_helpers,
 		test_cluster_summaries,
+		test_generated_fixtures,
+		test_reader_empty_chunks_and_long_names,
+		test_reader_absent_indirect_roots,
+		test_generator_sparse_accounting,
+		test_reader_directory_mutations,
+		test_reader_directory_relationships,
+		test_reader_inode_mutations,
+		test_reader_symlinks,
+		test_reader_attribute_areas,
+		test_reader_open_mutations,
 		test_real_fixtures
 	};
 
 	for (size_t i = 0; i < ARRAY_SIZE(groups); i++)
 		groups[i]();
-	printf("test-ufs: %zu test groups, %u checks, %u fixtures, %u failures\n",
-	    ARRAY_SIZE(groups), checks, fixtures, failures);
+	printf("test-ufs: %zu test groups, %u checks, %u fixtures, %u reader cases, %u failures\n",
+	    ARRAY_SIZE(groups), checks, fixtures, reader_cases, failures);
 	return (failures == 0 ? 0 : 1);
 }
