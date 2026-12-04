@@ -72,9 +72,10 @@ from proved bytes, charges the session, and maps the result to a status:
 Imported code performs no I/O and allocates nothing; it sees only decoded
 structures. `ufs_geometry_t` holds a pointer to the imported superblock,
 whose type `ufs.h` declares without defining; the reader or the plan that
-owns the geometry owns that allocation. Only `codec.c` and the three pure
-modules include the import's headers, so only they can name an imported
-field.
+owns the geometry owns that allocation. Only `codec.c`, the three pure
+modules and `write-plan.c`, the derivation's one caller, which also sets
+the superblock fields that are the writer's policy, include the import's
+headers, so only they can name an imported field.
 
 ### Facilities shared beyond the driver
 

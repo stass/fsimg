@@ -1815,7 +1815,8 @@ setting could only contradict the first.
 
 A volume holds the plan when both hold:
 
-* `n + 2 <= ncg * ipg`, for `n` catalog entries;
+* `n + 2 <= ncg * ipg`, for `n` catalog entries counting the root, which
+  takes inode 2;
 * `F + ceil(min_free_bytes / fsize) <= D * frag`, where `F` is the
   cursor's final position in the block sequence and `D` the number of whole
   data blocks after the summary area.

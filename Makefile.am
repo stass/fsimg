@@ -135,6 +135,8 @@ libfsimg_core_la_SOURCES = lib/core/context.c lib/core/internal.h \
 	lib/formats/ufs/read.c lib/formats/ufs/inode.c lib/formats/ufs/map.c \
 	lib/formats/ufs/directory.c lib/formats/ufs/content.c \
 	lib/formats/ufs/xattr.c lib/formats/ufs/verify.c \
+	lib/formats/ufs/write-ufs.h lib/formats/ufs/write-plan.c \
+	lib/formats/ufs/write-dir.c lib/formats/ufs/write-emit.c \
 	lib/formats/ufs/freebsd/fs.h lib/formats/ufs/freebsd/import.h \
 	lib/formats/ufs/freebsd/ffs_subr.c lib/formats/ufs/freebsd/ffs_tables.c \
 	lib/formats/ufs/freebsd/mkfs.c lib/formats/ufs/freebsd/fsck_inode.c \

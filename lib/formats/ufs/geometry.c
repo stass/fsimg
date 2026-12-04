@@ -319,3 +319,111 @@ ufs_block_frags(const ufs_geometry_t *g, uint64_t size, ufs_lblk_t lbn)
 	bytes = sblksize(g->sb, (int64_t)size, (int64_t)lbn);
 	return ((uint32_t)(bytes >> g->fshift));
 }
+
+/*
+ * The data sequence the writer allocates from (specs/design-ufs.md,
+ * Layout): the volume's whole data blocks in address order, the ranges the
+ * format owns left out. Group 0 contributes the blocks from the first block
+ * boundary after the summary area; every later group the blocks before its
+ * superblock copy, then its data area; the last group ends at the volume's
+ * last whole block. A position counts fragments from the sequence's start,
+ * and every piece begins on a block boundary, so a block of the sequence
+ * is a block of the volume. These are used on a geometry the writer
+ * derived, whose groups each hold their metadata and whose summary area
+ * lies in group 0; on any other geometry a piece that would be negative is
+ * empty.
+ */
+static void
+sequence_piece(const ufs_geometry_t *g, uint32_t c, ufs_frag_t *lead_at,
+    uint64_t *lead, ufs_frag_t *data_at, uint64_t *data)
+{
+	ufs_frag_t base = ufs_group_base(g, c);
+	ufs_frag_t end = base + ufs_group_frags(g, c) / g->frag * g->frag;
+	ufs_frag_t first, cs;
+	uint64_t cs_frags;
+
+	*lead_at = base;
+	*lead = 0;
+	if (c == 0) {
+		ufs_summary_range(g, &cs, &cs_frags);
+		first = howmany(cs + cs_frags, g->frag) * g->frag;
+	} else {
+		*lead = ufs_group_sblock(g, c) - base;
+		if (base + *lead > end)
+			*lead = end - base;
+		first = ufs_group_data(g, c);
+	}
+	*data_at = first;
+	*data = end > first ? end - first : 0;
+}
+
+/* The fragments group c contributes to the data sequence. */
+static uint64_t
+sequence_group_frags(const ufs_geometry_t *g, uint32_t c)
+{
+	ufs_frag_t lead_at, data_at;
+	uint64_t lead, data;
+
+	sequence_piece(g, c, &lead_at, &lead, &data_at, &data);
+	return (lead + data);
+}
+
+/*
+ * The sequence's length in fragments: group 0, the full groups between,
+ * which contribute alike, and the last group.
+ */
+uint64_t
+ufs_sequence_length(const ufs_geometry_t *g)
+{
+	uint64_t length = sequence_group_frags(g, 0);
+
+	if (g->ncg > 1)
+		length += (uint64_t)(g->ncg - 2) * sequence_group_frags(g, 1) +
+		    sequence_group_frags(g, g->ncg - 1);
+	return (length);
+}
+
+/*
+ * Turn sequence position pos into the fragment address *frag and the
+ * number of fragments from it that are contiguous on the volume,
+ * *contiguous, at least one. False when pos is at or past the sequence's
+ * end. Groups 1 to ncg - 2 contribute equally, so the group is found by one
+ * division.
+ */
+bool
+ufs_sequence_address(const ufs_geometry_t *g, uint64_t pos, ufs_frag_t *frag,
+    uint64_t *contiguous)
+{
+	ufs_frag_t lead_at, data_at;
+	uint64_t lead, data, full, r;
+	uint32_t c;
+
+	sequence_piece(g, 0, &lead_at, &lead, &data_at, &data);
+	if (pos < data) {
+		*frag = data_at + pos;
+		*contiguous = data - pos;
+		return (true);
+	}
+	if (g->ncg < 2)
+		return (false);
+	pos -= data;
+	full = sequence_group_frags(g, 1);
+	c = g->ncg - 1;
+	if (full != 0 && pos / full < (uint64_t)(g->ncg - 2)) {
+		c = (uint32_t)(1 + pos / full);
+		r = pos % full;
+	} else
+		r = pos - (uint64_t)(g->ncg - 2) * full;
+	sequence_piece(g, c, &lead_at, &lead, &data_at, &data);
+	if (r < lead) {
+		*frag = lead_at + r;
+		*contiguous = lead - r;
+		return (true);
+	}
+	r -= lead;
+	if (r >= data)
+		return (false);
+	*frag = data_at + r;
+	*contiguous = data - r;
+	return (true);
+}

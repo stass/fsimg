@@ -460,6 +460,9 @@ ufs_lblk_t	ufs_lblk_of(const ufs_geometry_t *, ufs_foff_t);
 bool		ufs_lblk_offset(const ufs_geometry_t *, ufs_lblk_t,
 		    ufs_foff_t *);
 uint32_t	ufs_block_frags(const ufs_geometry_t *, uint64_t, ufs_lblk_t);
+uint64_t	ufs_sequence_length(const ufs_geometry_t *);
+bool		ufs_sequence_address(const ufs_geometry_t *, uint64_t,
+		    ufs_frag_t *, uint64_t *);
 
 /* group.c */
 fsimg_status_t	ufs_group_layout(const struct fs *, ufs_cg_layout_t *,

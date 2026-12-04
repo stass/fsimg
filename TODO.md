@@ -953,6 +953,15 @@ Worth doing first if cheap (not blocking):
 
 ## Planned features
 
+* [High] **UFS2 writer emission** (`lib/formats/ufs/write-emit.c`,
+  `write-dir.c`, [driver design](specs/design-ufs-driver.md#emission)):
+  planning, sizing and the layout iterator and placer are in place and the
+  writer is reachable only through the unregistered `fsimg_ufs_write_format`
+  descriptor; emission refuses with `FSIMG_EUNSUPPORTED`. Remaining for
+  [stage 6](docs/ufs-plan.md): directory chunk bytes, inode encoding, the
+  placed copy per file, indirect blocks, group headers from the claims, the
+  summary area and the superblocks, then `test/ufs-write.c`.
+
 * [Low] **LZBITMAP decmpfs decoder** (`lib/codec/`,
   `lib/formats/apfs/content.c`, `specs/design-apfs.md` compression table):
   types 13 and 14 are refused as unsupported for lack of a public decoder,
