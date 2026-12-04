@@ -44,6 +44,13 @@
 /* The cylinder group header. Offsets are from the header block's start. */
 #define	UFS_CG_HEADER_BYTES		168u
 #define	UFS_CG_CKHASH_OFFSET		132u
+#define	UFS_CG_CS_OFFSET		24u	/* the group's struct csum */
+
+/* A group's entry in the summary area: four 32-bit counts, as cg_cs. */
+#define	UFS_CS_BYTES			16u
+
+/* The UFS2 recovery record: five 32-bit words before byte 65536. */
+#define	UFS_RECOVERY_BYTES		20u
 
 /* The UFS2 inode's check hash. */
 #define	UFS2_INODE_BYTES		256u
@@ -58,6 +65,16 @@
 #define	UFS_DIRECT_POINTERS		12u
 #define	UFS_INDIRECT_LEVELS		3u
 #define	UFS_INODE_POINTERS		15u
+
+/* Mode type bits. */
+#define	UFS_IFMT			0170000u
+#define	UFS_IFIFO			0010000u
+#define	UFS_IFCHR			0020000u
+#define	UFS_IFDIR			0040000u
+#define	UFS_IFBLK			0060000u
+#define	UFS_IFREG			0100000u
+#define	UFS_IFLNK			0120000u
+#define	UFS_IFSOCK			0140000u
 
 /* The root directory's inode number. */
 #define	UFS_ROOT_INODE			2u
@@ -202,6 +219,27 @@ typedef struct ufs_group {
 	int32_t		 nffree;
 } ufs_group_t;
 
+/*
+ * What a group's maps say is in use, as the deriver is given it: the
+ * allocated inodes the inode map marks, reserved ones excepted, and the
+ * directories among them.
+ */
+typedef struct ufs_census {
+	uint32_t	 inodes;
+	uint32_t	 directories;
+} ufs_census_t;
+
+/*
+ * A group's counts, or their sums over the volume: struct csum's four,
+ * widened as fs_cstotal holds them.
+ */
+typedef struct ufs_counts {
+	int64_t		 ndir;
+	int64_t		 nbfree;
+	int64_t		 nifree;
+	int64_t		 nffree;
+} ufs_counts_t;
+
 /* A proved fragment run: what a block pointer names. */
 typedef struct ufs_run {
 	ufs_frag_t	 addr;
@@ -334,6 +372,7 @@ typedef fsimg_status_t (*ufs_visit_t)(fsimg_reader_t *reader, void *arg,
 extern const size_t ufs_super_struct_bytes;
 void		ufs_super_decode(const unsigned char *, struct fs *);
 void		ufs_cg_decode(const unsigned char *, struct cg *);
+void		ufs_cg_encode(const struct cg *, unsigned char *);
 bool		ufs_super_hash(const unsigned char *, size_t, uint32_t *);
 bool		ufs_cg_hash(const unsigned char *, size_t, uint32_t *);
 bool		ufs_inode_hash(const unsigned char *, uint32_t *);
@@ -356,6 +395,14 @@ fsimg_status_t	ufs_super_parse(const ufs_super_request_t *, struct fs *,
 		    ufs_features_t *, const char **);
 void		ufs_super_report(const struct fs *, const ufs_features_t *,
 		    uint32_t, fsimg_volume_info_t *);
+const char	*ufs_super_finding(uint32_t);
+fsimg_status_t	ufs_super_copy_check(const struct fs *, const unsigned char *,
+		    size_t, uint64_t, struct fs *, const char **);
+bool		ufs_super_recovery_at(const struct fs *, ufs_voff_t *);
+fsimg_status_t	ufs_super_recovery_check(const struct fs *,
+		    const unsigned char *, const char **);
+fsimg_status_t	ufs_super_totals_check(const struct fs *,
+		    const ufs_counts_t *, const char **);
 
 /* geometry.c */
 fsimg_status_t	ufs_geometry_init(ufs_geometry_t *, const struct fs *,
@@ -389,6 +436,9 @@ fsimg_status_t	ufs_group_layout(const struct fs *, ufs_cg_layout_t *,
 fsimg_status_t	ufs_group_check(const ufs_geometry_t *, uint32_t,
 		    const unsigned char *, size_t, uint32_t, ufs_group_t *,
 		    const char **);
+fsimg_status_t	ufs_group_derive(const ufs_geometry_t *, uint32_t,
+		    const unsigned char *, unsigned char *,
+		    const ufs_census_t *, ufs_counts_t *, const char **);
 
 /* read.c */
 extern const fsimg_reader_ops_t fsimg_ufs_reader_ops;
@@ -405,6 +455,10 @@ fsimg_status_t	ufs_inode_check(const ufs_geometry_t *, const ufs_features_t *,
 		    const char **);
 fsimg_status_t	ufs_inode_load(fsimg_reader_t *, ufs_ino_t, ufs_inode_t *,
 		    fsimg_error_t *);
+fsimg_status_t	ufs_group_load(fsimg_reader_t *, uint32_t, fsimg_error_t *);
+fsimg_status_t	ufs_inode_block_load(fsimg_reader_t *, ufs_frag_t,
+		    fsimg_error_t *);
+bool		ufs_snapshot_listed(const ufs_features_t *, ufs_ino_t);
 
 /* map.c */
 fsimg_status_t	ufs_map(fsimg_reader_t *, const ufs_inode_t *, ufs_lblk_t,
@@ -433,6 +487,10 @@ fsimg_status_t	ufs_content_read(fsimg_reader_t *, const ufs_inode_t *,
 fsimg_status_t	ufs_xattr_frame(const ufs_geometry_t *, const ufs_inode_t *,
 		    ufs_xattr_area_t *, const char **);
 fsimg_status_t	ufs_xattr_walk(fsimg_reader_t *, const ufs_xattr_area_t *,
+		    fsimg_error_t *);
+
+/* verify.c */
+fsimg_status_t	ufs_verify(fsimg_reader_t *, unsigned, fsimg_verify_report_t *,
 		    fsimg_error_t *);
 
 #endif /* !FSIMG_UFS_H */

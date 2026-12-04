@@ -228,6 +228,49 @@ ufs_cg_decode(const unsigned char *raw, struct cg *cg)
 }
 
 /*
+ * Encode cg into the 168-byte header at raw, every byte from a field of
+ * cg: the inverse of ufs_cg_decode(), so a header that decodes to cg
+ * encodes back to the same bytes.
+ */
+void
+ufs_cg_encode(const struct cg *cg, unsigned char *raw)
+{
+	fsimg_store_le32(raw + 0, (uint32_t)cg->cg_firstfield);
+	fsimg_store_le32(raw + 4, (uint32_t)cg->cg_magic);
+	fsimg_store_le32(raw + 8, (uint32_t)cg->cg_old_time);
+	fsimg_store_le32(raw + 12, cg->cg_cgx);
+	fsimg_store_le16(raw + 16, (uint16_t)cg->cg_old_ncyl);
+	fsimg_store_le16(raw + 18, (uint16_t)cg->cg_old_niblk);
+	fsimg_store_le32(raw + 20, cg->cg_ndblk);
+	fsimg_store_le32(raw + 24, (uint32_t)cg->cg_cs.cs_ndir);
+	fsimg_store_le32(raw + 28, (uint32_t)cg->cg_cs.cs_nbfree);
+	fsimg_store_le32(raw + 32, (uint32_t)cg->cg_cs.cs_nifree);
+	fsimg_store_le32(raw + 36, (uint32_t)cg->cg_cs.cs_nffree);
+	fsimg_store_le32(raw + 40, cg->cg_rotor);
+	fsimg_store_le32(raw + 44, cg->cg_frotor);
+	fsimg_store_le32(raw + 48, cg->cg_irotor);
+	for (size_t i = 0; i < MAXFRAG; i++)
+		fsimg_store_le32(raw + 52 + 4 * i, cg->cg_frsum[i]);
+	fsimg_store_le32(raw + 84, (uint32_t)cg->cg_old_btotoff);
+	fsimg_store_le32(raw + 88, (uint32_t)cg->cg_old_boff);
+	fsimg_store_le32(raw + 92, cg->cg_iusedoff);
+	fsimg_store_le32(raw + 96, cg->cg_freeoff);
+	fsimg_store_le32(raw + 100, cg->cg_nextfreeoff);
+	fsimg_store_le32(raw + 104, cg->cg_clustersumoff);
+	fsimg_store_le32(raw + 108, cg->cg_clusteroff);
+	fsimg_store_le32(raw + 112, cg->cg_nclusterblks);
+	fsimg_store_le32(raw + 116, cg->cg_niblk);
+	fsimg_store_le32(raw + 120, cg->cg_initediblk);
+	fsimg_store_le32(raw + 124, cg->cg_unrefs);
+	fsimg_store_le32(raw + 128, (uint32_t)cg->cg_sparecon32[0]);
+	fsimg_store_le32(raw + 132, cg->cg_ckhash);
+	fsimg_store_le64(raw + 136, (uint64_t)cg->cg_time);
+	for (size_t i = 0; i < 3; i++)
+		fsimg_store_le64(raw + 144 + 8 * i,
+		    (uint64_t)cg->cg_sparecon64[i]);
+}
+
+/*
  * The CRC-32C every UFS check hash is: the register seeded with all ones
  * over the first length bytes, the four bytes of the stored hash at
  * field taken as zero, and no final complement. False when length does

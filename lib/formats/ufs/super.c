@@ -704,3 +704,142 @@ ufs_super_report(const struct fs *sb, const ufs_features_t *f,
 	snprintf(text, sizeof(text), "%" PRId64, sb->fs_mtime);
 	text_add(info, "mounted", text);
 }
+
+/* The name of the first non-critical finding in findings, which is nonzero. */
+const char *
+ufs_super_finding(uint32_t findings)
+{
+	for (size_t i = 0; i < sizeof(finding_names) / sizeof(finding_names[0]);
+	    i++)
+		if ((findings & finding_names[i].bit) != 0)
+			return (finding_names[i].name);
+	return ("superblock field");
+}
+
+/*
+ * The fields from which a superblock copy locates every structure of the
+ * volume, each of which must equal the primary's. Each is compared as its
+ * stored bytes in the decoded structure, so a field of any width is one
+ * row.
+ */
+#define	LAYOUT_FIELD(f)	{ "backup superblock " #f, offsetof(struct fs, f), \
+	sizeof(((struct fs *)NULL)->f) }
+
+static const struct {
+	const char	*what;
+	size_t		 offset;
+	size_t		 size;
+} layout_fields[] = {
+	LAYOUT_FIELD(fs_magic),
+	LAYOUT_FIELD(fs_sblkno), LAYOUT_FIELD(fs_cblkno),
+	LAYOUT_FIELD(fs_iblkno), LAYOUT_FIELD(fs_dblkno),
+	LAYOUT_FIELD(fs_old_cgoffset), LAYOUT_FIELD(fs_old_cgmask),
+	LAYOUT_FIELD(fs_ncg), LAYOUT_FIELD(fs_size), LAYOUT_FIELD(fs_ipg),
+	LAYOUT_FIELD(fs_fpg), LAYOUT_FIELD(fs_old_cpg),
+	LAYOUT_FIELD(fs_bsize), LAYOUT_FIELD(fs_fsize), LAYOUT_FIELD(fs_frag),
+	LAYOUT_FIELD(fs_bmask), LAYOUT_FIELD(fs_fmask),
+	LAYOUT_FIELD(fs_qbmask), LAYOUT_FIELD(fs_qfmask),
+	LAYOUT_FIELD(fs_bshift), LAYOUT_FIELD(fs_fshift),
+	LAYOUT_FIELD(fs_fragshift), LAYOUT_FIELD(fs_fsbtodb),
+	LAYOUT_FIELD(fs_sbsize), LAYOUT_FIELD(fs_cgsize),
+	LAYOUT_FIELD(fs_cssize), LAYOUT_FIELD(fs_contigsumsize),
+	LAYOUT_FIELD(fs_nindir), LAYOUT_FIELD(fs_inopb),
+	LAYOUT_FIELD(fs_csaddr), LAYOUT_FIELD(fs_sblockloc)
+};
+
+/*
+ * Check one group's superblock copy, length bytes read at volume byte
+ * location, against the validated primary: parse it in COPY mode into
+ * copy, scratch of ufs_super_struct_bytes, which takes the primary's
+ * claimed location and checks the copy's hash when the copy's own flags
+ * keep one, then require every layout field to equal the primary's.
+ * Nothing else of a copy is compared: its totals, times, flags and state
+ * are whatever its producer left.
+ */
+fsimg_status_t
+ufs_super_copy_check(const struct fs *primary, const unsigned char *bytes,
+    size_t length, uint64_t location, struct fs *copy, const char **what)
+{
+	ufs_super_request_t req = { .bytes = bytes, .length = length,
+	    .location = location, .mode = UFS_SUPER_COPY,
+	    .primary_claim = primary->fs_sblockloc };
+	ufs_features_t features;
+	fsimg_status_t status;
+
+	status = ufs_super_parse(&req, copy, &features, what);
+	if (status != FSIMG_OK)
+		return (status);
+	for (size_t i = 0; i < sizeof(layout_fields) / sizeof(layout_fields[0]);
+	    i++) {
+		const unsigned char *p = (const unsigned char *)primary +
+		    layout_fields[i].offset;
+		const unsigned char *q = (const unsigned char *)copy +
+		    layout_fields[i].offset;
+
+		if (memcmp(p, q, layout_fields[i].size) != 0) {
+			*what = layout_fields[i].what;
+			return (FSIMG_ECORRUPT);
+		}
+	}
+	return (FSIMG_OK);
+}
+
+/*
+ * Where the volume's recovery record lies, when it can have one: the 20
+ * bytes before byte 65536 of a UFS2 volume whose primary is there.
+ */
+bool
+ufs_super_recovery_at(const struct fs *sb, ufs_voff_t *offset)
+{
+	if (sb->fs_magic != FS_UFS2_MAGIC ||
+	    sb->fs_sblockloc != (int64_t)UFS_SUPER_AT_UFS2)
+		return (false);
+	*offset = UFS_SUPER_AT_UFS2 - UFS_RECOVERY_BYTES;
+	return (true);
+}
+
+/*
+ * Check the recovery record, UFS_RECOVERY_BYTES of raw: absent unless its
+ * first word is the UFS2 magic; present, it holds the primary's
+ * fs_fsbtodb, fs_sblkno and fs_fpg, and a group count from 1 to fs_ncg,
+ * since a volume only gains groups after newfs writes the record.
+ */
+fsimg_status_t
+ufs_super_recovery_check(const struct fs *sb, const unsigned char *raw,
+    const char **what)
+{
+	uint32_t ncg;
+
+	if ((int32_t)fsimg_load_le32(raw) != FS_UFS2_MAGIC)
+		return (FSIMG_OK);
+	ncg = fsimg_load_le32(raw + 16);
+	if ((int32_t)fsimg_load_le32(raw + 4) != sb->fs_fsbtodb ||
+	    (int32_t)fsimg_load_le32(raw + 8) != sb->fs_sblkno ||
+	    (int32_t)fsimg_load_le32(raw + 12) != sb->fs_fpg ||
+	    ncg == 0 || ncg > sb->fs_ncg) {
+		*what = "recovery record";
+		return (FSIMG_ECORRUPT);
+	}
+	return (FSIMG_OK);
+}
+
+/*
+ * Compare the 64 bytes of fs_cstotal, whole, with the sums of the groups'
+ * derived counts: the four sums, and zero in the cluster total and the
+ * spare words, which no count fsck_ffs compares ever sets.
+ */
+fsimg_status_t
+ufs_super_totals_check(const struct fs *sb, const ufs_counts_t *sums,
+    const char **what)
+{
+	const struct csum_total *t = &sb->fs_cstotal;
+
+	if (t->cs_ndir != sums->ndir || t->cs_nbfree != sums->nbfree ||
+	    t->cs_nifree != sums->nifree || t->cs_nffree != sums->nffree ||
+	    t->cs_numclusters != 0 || t->cs_spare[0] != 0 ||
+	    t->cs_spare[1] != 0 || t->cs_spare[2] != 0) {
+		*what = "superblock summary totals";
+		return (FSIMG_ECORRUPT);
+	}
+	return (FSIMG_OK);
+}

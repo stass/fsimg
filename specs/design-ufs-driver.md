@@ -661,7 +661,7 @@ Memory at the largest block size, 65536 bytes:
 | Open | The prefix, 66912 bytes, and one superblock, at most 8192, both released; then six blocks, 384 KiB | None | Prefix, superblock, group 0's header, the root's inode block |
 | Listing | Open's | The walker's directory stack | Per directory its blocks; per entry at most a header and an inode block |
 | Content | Open's | None | One read per indirect block entered; data by common delivery |
-| Verification | Open's, a second group block and one 64 KiB verification buffer, for the summary area and then for payload; the sort's run buffer | Claims, 24 bytes per coalesced run; inode records and references, 16 bytes each; up to three stores while one sorts | Each group's superblock copy once, its header twice, its initialized inode blocks once; every indirect block once per inode holding it; directories once; payload once per inode when requested |
+| Verification | Open's, a second group block, one parsed superblock copy and one 64 KiB verification buffer, for each group's superblock copy, the summary area and then payload; the sort's run buffer | Claims, 24 bytes per coalesced run; inode records and references, 16 bytes each; up to three stores while one sorts | Each group's superblock copy once, its header twice, its initialized inode blocks once; every indirect block once per inode holding it; directories once; payload once per inode when requested |
 | Planning | One directory chunk; the paged array's cache | Rows | None on a volume or a source |
 | Emission | One inode block, three indirect blocks, one group block, one summary-area block, one directory chunk, the transfer buffer | The claims | Payload once; metadata writes proportional to inodes, indirect blocks, directory chunks and groups |
 

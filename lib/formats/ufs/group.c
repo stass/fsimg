@@ -8,7 +8,9 @@
  * them once, at open, through the imported initcg() computation, which
  * also bounds them by fs_cgsize. A stored header is then held to that
  * derivation, so no map index computed from a stored offset can leave the
- * header block. Pure: no I/O and no allocation.
+ * header block. ufs_group_derive() builds the header and maps a group
+ * must hold from the fragments and inodes in use, as pass 5 of fsck_ffs
+ * does. Pure: no I/O and no allocation.
  */
 
 #include "config.h"
@@ -18,6 +20,8 @@
 #include <stdint.h>
 
 #include "freebsd/fs.h"
+#include "freebsd/import.h"
+#include "fsimg-endian.h"
 #include "ufs.h"
 
 static bool	offsets_match(const ufs_cg_layout_t *, const struct cg *);
@@ -122,5 +126,123 @@ ufs_group_check(const ufs_geometry_t *g, uint32_t c,
 	out->nbfree = cg.cg_cs.cs_nbfree;
 	out->nifree = cg.cg_cs.cs_nifree;
 	out->nffree = cg.cg_cs.cs_nffree;
+	return (FSIMG_OK);
+}
+
+/*
+ * Finish the derived block of group c, cgsize bytes that start as zeros
+ * but for the bit of every free fragment of the group in the fragment map
+ * at freeoff and of every allocated inode at iusedoff, inodes 0 and 1
+ * excepted, which census counts. The
+ * deriver marks group 0's two reserved inodes, counts the free blocks,
+ * fragments and inodes, the free-run counts and the cluster map and
+ * summary with the imported functions, and encodes the 168-byte header
+ * whole. From stored, the stored header block, it takes only what pass 5
+ * of fsck_ffs copies: the two times, the unreferenced count, the check
+ * hash, the initialized count on UFS2, and each rotor that lies inside the
+ * group. Every other header byte, the reserved ones included, is derived,
+ * so a comparison of the two blocks holds every byte to its rule. *counts
+ * receives the derived header's four counts. A
+ * cluster summary longer than FS_MAXCONTIG, which nothing writes, is
+ * FSIMG_ECORRUPT.
+ */
+fsimg_status_t
+ufs_group_derive(const ufs_geometry_t *g, uint32_t c,
+    const unsigned char *stored, unsigned char *block,
+    const ufs_census_t *census, ufs_counts_t *counts, const char **what)
+{
+	const struct fs *fs = g->sb;
+	const ufs_cg_layout_t *layout = &g->cg;
+	uint8_t *freemap = block + layout->freeoff;
+	uint8_t *inomap = block + layout->iusedoff;
+	int32_t frsum[MAXFRAG] = { 0 };
+	int32_t clusters[FS_MAXCONTIG + 1] = { 0 };
+	uint32_t frags = ufs_group_frags(g, c), inodes = census->inodes;
+	struct cg old, cg = { 0 };
+
+	if (fs->fs_contigsumsize > FS_MAXCONTIG) {
+		*what = "cluster summary size";
+		return (FSIMG_ECORRUPT);
+	}
+	ufs_cg_decode(stored, &old);
+
+	cg.cg_magic = CG_MAGIC;
+	cg.cg_cgx = c;
+	cg.cg_ndblk = frags;
+	cg.cg_old_btotoff = (int32_t)layout->btotoff;
+	cg.cg_old_boff = (int32_t)layout->boff;
+	cg.cg_iusedoff = layout->iusedoff;
+	cg.cg_freeoff = layout->freeoff;
+	cg.cg_nextfreeoff = layout->nextfreeoff;
+	cg.cg_clustersumoff = layout->clustersumoff;
+	cg.cg_clusteroff = layout->clusteroff;
+	if (fs->fs_contigsumsize > 0)
+		cg.cg_nclusterblks = frags / g->frag;
+	if (g->version == UFS_VERSION_1) {
+		/* A short last group counts the cylinders it begins. */
+		cg.cg_old_ncyl = (int16_t)(c == g->ncg - 1 ?
+		    howmany(frags, g->fpg / (uint32_t)fs->fs_old_cpg) :
+		    (uint32_t)fs->fs_old_cpg);
+		cg.cg_old_niblk = (int16_t)g->ipg;
+	} else {
+		cg.cg_niblk = g->ipg;
+		cg.cg_initediblk = old.cg_initediblk < g->ipg ?
+		    old.cg_initediblk : g->ipg;
+	}
+	cg.cg_old_time = old.cg_old_time;
+	cg.cg_time = old.cg_time;
+	cg.cg_unrefs = old.cg_unrefs;
+	cg.cg_ckhash = old.cg_ckhash;
+	cg.cg_rotor = old.cg_rotor < frags ? old.cg_rotor : 0;
+	cg.cg_frotor = old.cg_frotor < frags ? old.cg_frotor : 0;
+	cg.cg_irotor = old.cg_irotor < g->ipg ? old.cg_irotor : 0;
+
+	if (c == 0)
+		for (uint32_t i = 0; i < UFS_ROOT_INODE; i++) {
+			inomap[i / NBBY] |= (uint8_t)(1u << (i % NBBY));
+			inodes++;
+		}
+	cg.cg_cs.cs_ndir = (int32_t)census->directories;
+	cg.cg_cs.cs_nifree = (int32_t)(g->ipg - inodes);
+
+	/*
+	 * Each block of the group, the last perhaps partial: wholly free it
+	 * is a free block and a free cluster; partly free its free runs are
+	 * counted. A fragment past the group's end is never free.
+	 */
+	for (uint32_t h = 0; (uint64_t)h * g->frag < frags; h++) {
+		uint32_t first = h * g->frag, free = 0;
+
+		for (uint32_t j = first; j < first + g->frag && j < frags; j++)
+			free += (freemap[j / NBBY] >> (j % NBBY)) & 1u;
+		if (free == g->frag) {
+			cg.cg_cs.cs_nbfree++;
+			if (fs->fs_contigsumsize > 0)
+				block[layout->clusteroff + h / NBBY] |=
+				    (uint8_t)(1u << (h % NBBY));
+		} else if (free > 0) {
+			cg.cg_cs.cs_nffree += (int32_t)free;
+			fsimg_ufs_fragacct(fs,
+			    (uint8_t)blkmap(fs, freemap, first), frsum, 1);
+		}
+	}
+	for (size_t i = 0; i < MAXFRAG; i++)
+		cg.cg_frsum[i] = (uint32_t)frsum[i];
+
+	/*
+	 * The summary's slot 0 is never stored: it may share its bytes with
+	 * the fragment map's last ones, as newfs lays the summary out.
+	 */
+	if (fs->fs_contigsumsize > 0) {
+		fsimg_ufs_cg_clusters(fs, block + layout->clusteroff,
+		    cg.cg_nclusterblks, clusters);
+		for (int32_t i = 1; i <= fs->fs_contigsumsize; i++)
+			fsimg_store_le32(block + layout->clustersumoff + 4 * i,
+			    (uint32_t)clusters[i]);
+	}
+	ufs_cg_encode(&cg, block);
+	*counts = (ufs_counts_t){ .ndir = cg.cg_cs.cs_ndir,
+	    .nbfree = cg.cg_cs.cs_nbfree, .nifree = cg.cg_cs.cs_nifree,
+	    .nffree = cg.cg_cs.cs_nffree };
 	return (FSIMG_OK);
 }

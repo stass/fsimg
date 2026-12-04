@@ -20,24 +20,12 @@
 #include "internal.h"
 #include "ufs.h"
 
-/* Mode type bits. */
-#define	UFS_IFMT	0170000u
-#define	UFS_IFIFO	0010000u
-#define	UFS_IFCHR	0020000u
-#define	UFS_IFDIR	0040000u
-#define	UFS_IFBLK	0060000u
-#define	UFS_IFREG	0100000u
-#define	UFS_IFLNK	0120000u
-#define	UFS_IFSOCK	0140000u
-
 /* A directory's size is a multiple of its 512-byte blocks. */
 #define	UFS_DIRBLKSIZ	512u
 
 #define	UFS_NSEC_MAX	999999999
 
 static bool		kind_of(uint16_t, fsimg_entry_kind_t *);
-static bool		listed_snapshot(const ufs_features_t *, ufs_ino_t);
-static fsimg_status_t	group_load(fsimg_reader_t *, uint32_t, fsimg_error_t *);
 static fsimg_status_t	sizes_check(const ufs_geometry_t *, const ufs_inode_t *,
 			    const char **);
 static bool		stamp_valid(const ufs_stamp_t *);
@@ -74,8 +62,8 @@ kind_of(uint16_t mode, fsimg_entry_kind_t *out)
 }
 
 /* Whether fs_snapinum, the words before its first zero, lists number. */
-static bool
-listed_snapshot(const ufs_features_t *f, ufs_ino_t number)
+bool
+ufs_snapshot_listed(const ufs_features_t *f, ufs_ino_t number)
 {
 	for (size_t i = 0; i < UFS_SNAPSHOTS_MAX && f->snapinum[i] != 0; i++)
 		if (f->snapinum[i] == number)
@@ -174,7 +162,7 @@ ufs_inode_check(const ufs_geometry_t *g, const ufs_features_t *f,
 		return (status);
 
 	snapshot = (out->flags & UFS_FLAG_SNAPSHOT) != 0 ||
-	    listed_snapshot(f, number);
+	    ufs_snapshot_listed(f, number);
 	if (snapshot && out->kind != FSIMG_ENTRY_FILE) {
 		*what = "snapshot that is not a regular file";
 		return (FSIMG_EUNSUPPORTED);
@@ -214,8 +202,8 @@ ufs_inode_check(const ufs_geometry_t *g, const ufs_features_t *f,
  * it, read it, check it against the derived offsets and its hash, and keep
  * its fields. The key is cleared first and set only once the check passes.
  */
-static fsimg_status_t
-group_load(fsimg_reader_t *reader, uint32_t c, fsimg_error_t *error)
+fsimg_status_t
+ufs_group_load(fsimg_reader_t *reader, uint32_t c, fsimg_error_t *error)
 {
 	fsimg_ufs_reader_t *ufs = ufs_state(reader);
 	const ufs_geometry_t *g = &ufs->geometry;
@@ -241,6 +229,31 @@ group_load(fsimg_reader_t *reader, uint32_t c, fsimg_error_t *error)
 }
 
 /*
+ * Make the inode window hold the inode block at fragment block, unless it
+ * does: the one place the window is filled, so its key always names the
+ * bytes it holds. The key is cleared first and set once the read succeeds.
+ */
+fsimg_status_t
+ufs_inode_block_load(fsimg_reader_t *reader, ufs_frag_t block,
+    fsimg_error_t *error)
+{
+	fsimg_ufs_reader_t *ufs = ufs_state(reader);
+	ufs_window_t *w = &ufs->inode_block;
+	fsimg_status_t status;
+
+	if (w->keyed && w->key == block)
+		return (FSIMG_OK);
+	w->keyed = false;
+	status = ufs_read(reader, block, w->bytes, ufs->geometry.bsize,
+	    "inode block", error);
+	if (status != FSIMG_OK)
+		return (status);
+	w->key = block;
+	w->keyed = true;
+	return (FSIMG_OK);
+}
+
+/*
  * Load inode number into out: the number in range; on UFS2 its index in
  * the group below the group's initialized count, before any inode byte is
  * read; its block in the inode window; then ufs_inode_check(). Every inode
@@ -254,7 +267,6 @@ ufs_inode_load(fsimg_reader_t *reader, ufs_ino_t number, ufs_inode_t *out,
 	fsimg_ufs_reader_t *ufs = ufs_state(reader);
 	const ufs_geometry_t *g = &ufs->geometry;
 	ufs_window_t *w = &ufs->inode_block;
-	ufs_frag_t block;
 	ufs_voff_t offset;
 	const char *what;
 	fsimg_status_t status;
@@ -267,7 +279,8 @@ ufs_inode_load(fsimg_reader_t *reader, ufs_ino_t number, ufs_inode_t *out,
 		return (ufs_reject(error, status, what));
 
 	if (g->version == UFS_VERSION_2) {
-		status = group_load(reader, ufs_inode_group(g, number), error);
+		status = ufs_group_load(reader, ufs_inode_group(g, number),
+		    error);
 		if (status != FSIMG_OK)
 			return (status);
 		if (ufs_inode_index(g, number) >= ufs->group.initialized)
@@ -275,16 +288,10 @@ ufs_inode_load(fsimg_reader_t *reader, ufs_ino_t number, ufs_inode_t *out,
 			    "uninitialized inode"));
 	}
 
-	block = ufs_inode_block(g, number);
-	if (!w->keyed || w->key != block) {
-		w->keyed = false;
-		status = ufs_read(reader, block, w->bytes, g->bsize,
-		    "inode block", error);
-		if (status != FSIMG_OK)
-			return (status);
-		w->key = block;
-		w->keyed = true;
-	}
+	status = ufs_inode_block_load(reader, ufs_inode_block(g, number),
+	    error);
+	if (status != FSIMG_OK)
+		return (status);
 
 	status = ufs_inode_check(g, &ufs->features, number,
 	    w->bytes + (size_t)ufs_inode_slot(g, number) * g->inode_size, out,
