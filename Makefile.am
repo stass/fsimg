@@ -590,6 +590,7 @@ EXTRA_DIST = LICENSE README.md NEWS SECURITY.md TODO.md \
 	tools/hfsplus/qualify.rb \
 	tools/erofs/capture.rb tools/erofs/erofsdump.rb tools/erofs/head2-bit.rb \
 	tools/erofs/manifest.rb tools/erofs/qualify.sh \
+	tools/ufs/capture.rb tools/ufs/md.sh \
 	tools/apfs/apfsdump.rb \
 	tools/hfsplus/check-unicode-tables.rb \
 	tools/hfsplus/e8_interrupt.rb tools/hfsplus/fields.rb \
