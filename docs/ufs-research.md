@@ -88,19 +88,27 @@ oracles: none is linked into, copied into or required by fsimg.
 `tools/ufs/md.sh` is the only tool that runs `sudo`. It copies an image (or
 creates a sparse file of a given size) into a fresh run directory made with
 `mktemp -d` under `$TMPDIR`, attaches that copy with `sudo mdconfig -a -t
-vnode -f`, and runs step lines read from a file or its standard input:
-`newfs`, `tunefs` and `growfs` on its unit, `resize`, `mount ro|rw`,
-`umount`, `root COMMAND` (a root shell in the mount point, for `mknod`,
+vnode -f` at a unit number it picks first, and runs step lines read from a
+file or its standard input: `newfs`, `tunefs` and `growfs` on its unit,
+`resize`, `mount ro|rw` with a fixed list of UFS mount options (`acls`,
+`nfsv4acls`, `userquota`, `groupquota`, `noatime`, `async`, `sync`,
+`noexec`, `nosuid`; `mount(8)` would run a program that `mountprog=`
+names), `umount`, `root COMMAND` (a root shell in the mount point, for `mknod`,
 `chown`, `chflags`, `setfacl`, `setextattr`, `mksnap_ffs` and kernel file
 operations), `record FILE` (the mounted tree's `find`, `stat`, SHA-256,
 link targets and extended attributes) and `copy FILE` (the image as it is,
-the live state while mounted). Before every privileged command it checks
-with `mdconfig -lv` that exactly one unit is backed by its copy and that it
-is the unit its own attach returned; no step takes a device name. On exit,
-failure, `SIGINT`, `SIGTERM`, `SIGHUP` or `SIGPIPE` it unmounts its mount
-point and detaches every unit backed by its copy, then removes the run
-directory; when a unit or mount remains it keeps the directory, names it
-and exits non-zero. Its header comment gives the full interface.
+the live state while mounted). Every privileged command after the attach
+runs in one root shell that opens the unit, checks with `mdconfig -lv` that
+it is backed by the copy, and runs the command while still holding the unit
+open: an open `md` unit cannot be detached without force, so the unit
+checked is the unit acted on. Its own detach is therefore forced, and only
+when `geom md list` shows the access mode `r1w0e0` (that one read-only
+open, with no mount, swap or GEOM consumer under any name). No step takes
+a device name. On exit, failure, `SIGINT`, `SIGTERM`, `SIGHUP` or
+`SIGPIPE` it unmounts its unit and detaches it under the same rule, then
+removes the run directory; when a unit or mount remains it keeps the
+directory, names it and exits non-zero. Its header comment gives the full
+interface.
 
 Both trust boundaries are the operator's. A `root` step is a root shell, so
 a recipe is reviewed like a root shell script before it runs, and the

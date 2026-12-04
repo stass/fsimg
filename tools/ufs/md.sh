@@ -11,17 +11,20 @@
 # md.sh makes a fresh run directory with mktemp -d under $TMPDIR (default
 # /tmp), puts the image there (a copy of IMAGE, or a new sparse file of SIZE
 # bytes, with an optional k, m, g or t suffix), and attaches it with
-# "sudo mdconfig -a -t vnode -f COPY". It then runs the steps read from the
-# file STEPS, or from standard input, one per line; empty lines and lines
-# starting with # are skipped. Arguments are split at blanks with no quoting
-# or globbing.
+# "sudo mdconfig -a -t vnode -f COPY -u UNIT". It then runs the steps read
+# from the file STEPS, or from standard input, one per line; empty lines and
+# lines starting with # are skipped. Arguments are split at blanks with no
+# quoting or globbing.
 #
 #   newfs ARG...      newfs ARG... /dev/UNIT
 #   tunefs ARG...     tunefs ARG... /dev/UNIT
 #   growfs ARG...     growfs -y ARG... /dev/UNIT
 #   resize SIZE       extend the copy and the unit to SIZE bytes; never shrinks
-#   mount ro|rw [OPT] mount the unit on the run's mount point, with the
-#                     comma-separated mount options OPT
+#   mount ro|rw [OPT] mount the unit on the run's mount point; OPT is a
+#                     comma-separated list of the UFS options that
+#                     check_mount_options below accepts, and nothing else:
+#                     mount(8) runs a program that another option names,
+#                     mountprog=
 #   umount            unmount it
 #   root COMMAND      run the rest of the line with sh -eu as root, in the
 #                     mount point, with only PATH and HOME set
@@ -34,27 +37,38 @@
 # file (record, copy, -o) refuse an existing one, write it as the invoking
 # user, not as root, and remove it again when they fail.
 #
-# Before every privileged step md.sh lists the md units with "mdconfig -lv"
-# and checks that exactly one is backed by its copy and that it is the unit
-# its own attach returned. A unit stays open while mounted, so it cannot be
-# detached and its number reused under a mounted step; for an unmounted one
-# the window between the check and the command is one sudo start-up, and
-# only another root process detaching this unit could exploit it. No option
-# or step takes a device name, and tool-step arguments may not contain "/",
-# so a step cannot name another device. Every privileged command is echoed
-# to standard error as "md.sh: + COMMAND", a root step as "md.sh: + root
-# COMMAND" and a record step as "md.sh: + record FILE".
+# Ownership. The unit is md.sh's own by one rule, which every privileged
+# command after the attach follows, cleanup included: the command runs in a
+# root shell (ON_UNIT below) that first opens /dev/UNIT, then checks with
+# "mdconfig -lv" that UNIT is backed by the copy, and runs the command while
+# it still holds the unit open. An open md unit cannot be detached without
+# force, so the unit checked is the unit acted on; md.sh's own detach is
+# forced, and only when nothing but that open uses the unit (DETACH below).
+# md.sh picks UNIT before attaching (the first unused number from 100 + PID
+# mod 900 up, clear of the low numbers mdconfig hands out and usually of
+# other md.sh runs), so it knows its unit even when an interrupt ends the
+# attach; a number taken meanwhile fails the attach and the run. Only
+# another root process detaching the unit between two steps and attaching
+# another file under its number could make a check open a device that is
+# not md.sh's, and the check then refuses it.
+#
+# Reach. No option or step takes a device name. Tool-step arguments may not
+# contain "/", and newfs, tunefs and growfs each take exactly one operand,
+# so an extra bare name such as md0 is a usage error rather than another
+# device. ON_UNIT runs in /; root and record steps run in the mount point.
+# Every privileged command is echoed to standard error as "md.sh: +
+# COMMAND", a root step as "md.sh: + root COMMAND" and a record step as
+# "md.sh: + record FILE".
 #
 # Trust: a root step is a root shell, so a recipe is reviewed like a root
 # shell script before it runs. A mount step mounts the image in the host's
 # kernel; an image from a writer under test can crash the host, which other
 # work shares, so the operator checks it with fsck_ffs -n first.
 #
-# On exit, failure, or SIGINT, SIGTERM, SIGHUP or SIGPIPE, md.sh unmounts
-# whatever is mounted on its mount point and detaches every unit backed by
-# its copy, both found by md.sh's own paths, so a unit attached just before
-# an interrupt is not leaked. It removes the run directory only when nothing
-# is mounted beneath it and no unit is backed by it; otherwise it names the
+# On exit, failure, or SIGINT, SIGTERM, SIGHUP or SIGPIPE, md.sh unmounts its
+# unit from its mount point, forcibly if need be, and detaches it, under the
+# same rule. It removes the run directory only when nothing is mounted
+# beneath it and no unit is backed by its copy; otherwise it names the
 # directory and exits non-zero. A SIGKILL leaves the unit and directory for
 # the user to clean up.
 #
@@ -82,6 +96,49 @@ ROOT_PATH=/sbin:/bin:/usr/sbin:/usr/bin
 
 # Root shell programs, inline so that no file a root shell runs can be
 # swapped. Paths and names reach them as arguments, never as shell text.
+
+# Every privileged command after the attach: ON_UNIT UNIT COPY COMMAND...
+# opens UNIT, checks that it is backed by COPY, and runs COMMAND in / while
+# still holding UNIT open (COMMAND itself does not get the descriptor). Its
+# status is COMMAND's, or non-zero when the open or the check fails.
+ON_UNIT='
+unit=$1 copy=$2
+shift 2
+cd / || exit 1
+exec 3</dev/"$unit" || exit 1
+line=$(mdconfig -lv -u "$unit") || exit 1
+IFS=$(printf "\t") read -r name type size file label <<EOF
+$line
+EOF
+if [ "$name" != "$unit" ] || [ "$type" != vnode ] || [ "$file" != "$copy" ]
+then
+	echo "md.sh: $unit is not backed by $copy" >&2
+	exit 1
+fi
+# The exit keeps COMMAND from being the last command, which sh would exec
+# in place of this shell, dropping the descriptor.
+"$@" 3<&-
+exit'
+
+# DETACH UNIT, run under ON_UNIT: detach UNIT when ON_UNIT's descriptor is
+# its only user. ON_UNIT holds the unit open so that the unit detached is the
+# unit checked; that makes a plain detach fail as busy, and a forced one
+# would also take the unit from a mount, swap or GEOM consumer under any
+# name, such as /dev/ufs/LABEL. So DETACH forces the detach only when the
+# provider's access mode is r1w0e0, ON_UNIT's one read-only open. GEOM
+# tasting a unit after a writer closes it raises the mode for a moment, so
+# DETACH reads it again a second later before it refuses.
+DETACH='
+only_ours() {
+	mode=$(geom md list "$1" | sed -n "s/^ *Mode: //p") &&
+	    [ "$mode" = r1w0e0 ]
+}
+if ! only_ours "$1" && ! { sleep 1; only_ours "$1"; }; then
+	echo "md.sh: $1 is in use (mode $mode)" >&2
+	exit 1
+fi
+exec mdconfig -d -o force -u "$1"'
+
 ROOT_STEP='cd -- "$1" && exec /bin/sh -euc "$2"'
 RECORD_TREE='cd -- "$1" && exec find -s . -exec /bin/sh -c "$2" sh {} +'
 RECORD_ENTRY='
@@ -127,8 +184,8 @@ done'
 run=		# the run directory, set once it exists
 copy=		# the image md.sh attached: $run/image
 mnt=		# the mount point: $run/mnt
-unit=		# what "mdconfig -a" returned, such as md3
-attaching=	# non-empty from just before the attach on
+unit=		# the unit md.sh attaches, such as md103, set before the
+		# attach and cleared once release has detached it
 partial=	# a file being written for the caller, removed if md.sh dies
 mounted=	# non-empty while a mount step has the unit mounted
 
@@ -143,7 +200,14 @@ warn() {
 
 die() {
 	warn "$@"
-	exit 1
+	finish 1
+}
+
+# Every exit after the traps are set: signals are ignored before the EXIT
+# trap starts, so a signal cannot cut its cleanup short.
+finish() {
+	trap '' INT TERM HUP PIPE
+	exit "$1"
 }
 
 # The text before the first blank, and the text with leading blanks removed.
@@ -180,6 +244,27 @@ size_bytes() {
 	fi
 }
 
+# Root mounts on and runs steps in paths under the run directory, so no
+# other user may be able to replace it: it and every directory above it is
+# owned by root or the user, and writable by group or others only when it is
+# sticky, as /tmp is. The path is a resolved one, without symbolic links.
+# Only mode bits are read: a TMPDIR whose ACLs grant others more is the
+# operator's to avoid.
+safe_from_others() {
+	_me=$(id -u)
+	_d=$1
+	while :; do
+		_st=$(stat -f '%u %p' -- "$_d") || return 1
+		_owner=${_st% *}
+		_mode=$((0${_st#* }))
+		[ "$_owner" -eq 0 ] || [ "$_owner" -eq "$_me" ] || return 1
+		[ $((_mode & 022)) -eq 0 ] || [ $((_mode & 01000)) -ne 0 ] ||
+		    return 1
+		[ "$_d" != / ] || return 0
+		_d=$(dirname -- "$_d")
+	done
+}
+
 # The units backed by the copy, one per line; fails when mdconfig does, so
 # that "no unit" is never inferred from an error.
 units_of_copy() {
@@ -197,16 +282,9 @@ mounted_in_run() {
 	    END { exit !found }'
 }
 
-# The check before every privileged step: exactly one unit is backed by the
-# copy, and it is the unit md.sh attached.
-check_unit() {
-	_units=$(units_of_copy) || die "cannot list md units"
-	[ "$_units" = "$unit" ] ||
-	    die "md unit $unit is no longer the only unit backed by $copy"
-}
-
-# Run a command as root after the unit check, echoing it; priv_as echoes
-# LABEL instead, for a command whose arguments carry a script.
+# Run a command as root on the unit, under ON_UNIT, echoing it; priv_as
+# echoes LABEL instead, for a command whose arguments carry a script. Both
+# return the command's status, so cleanup can go on after a failure.
 priv() {
 	priv_as "$*" "$@"
 }
@@ -214,20 +292,30 @@ priv() {
 priv_as() {
 	_label=$1
 	shift
-	check_unit
 	warn "+ $_label"
-	sudo -n "$@"
+	sudo -n /usr/bin/env -i PATH="$ROOT_PATH" HOME=/root \
+	    /bin/sh -c "$ON_UNIT" sh "$unit" "$copy" "$@"
 }
 
+# Attach the copy at a unit number md.sh picks and records first, so that
+# cleanup knows the unit however the attach ends.
 attach() {
-	warn "+ /sbin/mdconfig -a -t vnode -f $copy"
-	attaching=1
-	unit=$(sudo -n /sbin/mdconfig -a -t vnode -f "$copy") ||
+	# The first number from 100 + PID mod 900 up that no unit has.
+	_used=$(sudo -n /sbin/mdconfig -l) || die "cannot list md units"
+	_n=$((100 + $$ % 900))
+	while case " $_used " in *" md$_n "*) ;; *) false ;; esac; do
+		_n=$((_n + 1))
+	done
+	unit=md$_n
+	warn "+ /sbin/mdconfig -a -t vnode -f $copy -u $unit"
+	sudo -n /sbin/mdconfig -a -t vnode -f "$copy" -u "$unit" ||
 	    die "mdconfig -a failed"
-	expr "$unit" : 'md[0-9][0-9]*$' >/dev/null ||
-	    die "mdconfig -a returned \"$unit\""
 	warn "attached $unit"
-	check_unit
+}
+
+detach() {
+	priv_as "/sbin/mdconfig -d -o force -u $unit" /bin/sh -c "$DETACH" \
+	    sh "$unit"
 }
 
 check_args() {
@@ -258,6 +346,22 @@ copy_image() {
 	partial=
 }
 
+# The mount options a mount step accepts, each comma-separated one checked
+# alone so that an empty one is refused too: ACLs, quotas, the write
+# behaviours the live-state recipes vary, noexec and nosuid.
+check_mount_options() {
+	_rest=${1:+$1,}
+	while [ -n "$_rest" ]; do
+		_opt=${_rest%%,*}
+		_rest=${_rest#*,}
+		case $_opt in
+		acls|nfsv4acls|userquota|groupquota) ;;
+		noatime|async|sync|noexec|nosuid) ;;
+		*) die "mount option not allowed: \"$_opt\"" ;;
+		esac
+	done
+}
+
 step_mount() {
 	_mode=$1
 	_opts=${2-}
@@ -265,6 +369,7 @@ step_mount() {
 	ro|rw) ;;
 	*) die "mount takes ro or rw, not $_mode" ;;
 	esac
+	check_mount_options "$_opts"
 	[ -z "$mounted" ] || die "already mounted"
 	priv /sbin/mount -t ufs -o "$_mode${_opts:+,$_opts}" "/dev/$unit" \
 	    "$mnt" || die "mount failed"
@@ -287,23 +392,23 @@ step_resize() {
 	[ "$_new" -ge "$_old" ] || die "resize would shrink the image"
 	[ -z "$mounted" ] || die "resize needs an unmounted unit"
 	truncate -s "$_new" "$copy" || die "truncate failed"
-	priv /sbin/mdconfig -r -s "${_new}b" -u "$unit" || die "mdconfig -r failed"
+	priv /sbin/mdconfig -r -s "${_new}b" -u "$unit" ||
+	    die "mdconfig -r failed"
 }
 
 step_record() {
 	need_mount record
 	check_new_file "$1"
-	check_unit
 	partial=$1
-	priv_as "record $1" /usr/bin/env -i PATH="$ROOT_PATH" /bin/sh -c \
-	    "$RECORD_TREE" sh "$mnt" "$RECORD_ENTRY" >"$1" || die "record failed"
+	priv_as "record $1" /bin/sh -c "$RECORD_TREE" sh "$mnt" \
+	    "$RECORD_ENTRY" >"$1" || die "record failed"
 	partial=
 }
 
 step_root() {
 	need_mount root
-	priv_as "root $1" /usr/bin/env -i PATH="$ROOT_PATH" HOME=/root \
-	    /bin/sh -c "$ROOT_STEP" sh "$mnt" "$1" || die "root step failed: $1"
+	priv_as "root $1" /bin/sh -c "$ROOT_STEP" sh "$mnt" "$1" ||
+	    die "root step failed: $1"
 }
 
 # One step line: the verb, then its arguments. A root step takes the rest of
@@ -348,7 +453,7 @@ run_steps() {
 # is left mounted or attached, so that OUT is only ever a released image.
 release() {
 	[ -z "$mounted" ] || step_umount
-	priv /sbin/mdconfig -d -u "$unit" || die "cannot detach $unit"
+	detach || die "cannot detach $unit"
 	_left=$(units_of_copy) || die "cannot list md units"
 	[ -z "$_left" ] || die "units still backed by $copy: $_left"
 	mounted_in_run
@@ -356,32 +461,29 @@ release() {
 	unit=
 }
 
-# The EXIT trap's release: unmount whatever is mounted on the mount point,
-# forcibly if need be, then detach every unit backed by the copy. Both are
-# found from md.sh's own paths, not from its variables, so an interrupt
-# between a command and the assignment that records it leaks nothing.
-# Failures are reported, never fatal: every step must be tried.
+# The EXIT trap's release of the unit, under the same rule as every step:
+# unmount it from the mount point, forcibly if need be, then detach it. A
+# unit not backed by the copy is never attached or already released, and
+# is not md.sh's to touch. Failures are reported, never fatal: every step
+# must be tried.
 release_best_effort() {
-	if mount -p | awk -v m="$mnt" '$2 == m { found = 1 } END { exit !found }'
+	if ! _units=$(units_of_copy); then
+		warn "cannot list md units"
+		return
+	fi
+	printf '%s\n' "$_units" | grep -qx "$unit" || return
+	if mount -p | awk -v d="/dev/$unit" -v m="$mnt" '
+	    $1 == d && $2 == m { found = 1 } END { exit !found }'
 	then
-		warn "+ /sbin/umount $mnt"
-		sudo -n /sbin/umount "$mnt" || sudo -n /sbin/umount -f "$mnt" ||
+		priv /sbin/umount "$mnt" || priv /sbin/umount -f "$mnt" ||
 		    warn "cannot unmount $mnt"
 	fi
-	if _units=$(units_of_copy); then
-		for _u in $_units; do
-			warn "+ /sbin/mdconfig -d -u $_u"
-			sudo -n /sbin/mdconfig -d -u "$_u" ||
-			    warn "cannot detach $_u"
-		done
-	else
-		warn "cannot list md units"
-	fi
+	detach || warn "cannot detach $unit"
 }
 
 # The EXIT trap: release the unit and remove the run directory once nothing
-# is mounted beneath it or attached to its copy. Before the attach there is
-# nothing to release.
+# is mounted beneath it or attached to its copy. Before the attach, and
+# after release, there is no unit to release.
 cleanup() {
 	_status=$?
 	# A caller that died may have closed standard error; a write to it must
@@ -389,20 +491,20 @@ cleanup() {
 	trap '' INT TERM HUP PIPE
 	[ -z "$partial" ] || rm -f -- "$partial"
 	[ -n "$run" ] || exit "$_status"
-	if [ -z "$attaching" ]; then
-		rm -rf -- "$run"
-		exit "$_status"
+	if [ -n "$unit" ]; then
+		release_best_effort
+		mounted_in_run
+		_mounted=$?
+		if ! _left=$(units_of_copy) || [ -n "$_left" ] ||
+		    [ "$_mounted" -ne 1 ]
+		then
+			warn "left $run: a unit or mount may remain" \
+			    "(mdconfig -lv, mount -p)"
+			[ "$_status" -ne 0 ] || _status=1
+			exit "$_status"
+		fi
 	fi
-	release_best_effort
-	mounted_in_run
-	_mounted=$?
-	if _left=$(units_of_copy) && [ -z "$_left" ] && [ "$_mounted" -eq 1 ]
-	then
-		rm -rf -- "$run"
-	else
-		warn "left $run: a unit or mount may remain (mdconfig -lv, mount -p)"
-		[ "$_status" -ne 0 ] || _status=1
-	fi
+	rm -rf -- "$run"
 	exit "$_status"
 }
 
@@ -433,13 +535,11 @@ else
 fi
 exec </dev/null
 
-# Each signal trap ignores further signals before the EXIT trap runs, so a
-# second interrupt cannot cut the cleanup short.
 trap cleanup EXIT
-trap 'trap "" INT TERM HUP PIPE; exit 129' HUP
-trap 'trap "" INT TERM HUP PIPE; exit 130' INT
-trap 'trap "" INT TERM HUP PIPE; exit 143' TERM
-trap 'trap "" INT TERM HUP PIPE; exit 141' PIPE
+trap 'finish 129' HUP
+trap 'finish 130' INT
+trap 'finish 143' TERM
+trap 'finish 141' PIPE
 
 _tmp=$(mktemp -d "${TMPDIR:-/tmp}/fsimg-md.XXXXXXXX") ||
     die "cannot make a run directory"
@@ -452,6 +552,8 @@ case $_real in
 */fsimg-md.*) run=$_real ;;
 *) rmdir -- "$_tmp"; die "unexpected run directory $_real" ;;
 esac
+safe_from_others "$run" ||
+    die "another user could replace $run; use a private or sticky TMPDIR"
 copy=$run/image
 mnt=$run/mnt
 mkdir -- "$mnt" || die "cannot make $mnt"
@@ -465,4 +567,4 @@ attach
 run_steps
 release
 [ -z "$out" ] || copy_image "$out"
-exit 0
+finish 0

@@ -81,6 +81,7 @@ module UfsCapture
 
   NAME_PATTERN = /\A[\w.+-]+\z/
   MD_SH = File.join(__dir__, "md.sh")
+  STOP_SIGNALS = %w[INT TERM HUP].freeze
   IMAGE = "image.ufs"
   MD_STEPS = %w[newfs tunefs growfs resize mount umount root].freeze
   TOOLS = %w[/sbin/newfs /usr/sbin/makefs /sbin/fsck_ffs /sbin/dumpfs /sbin/ffsinfo /sbin/tunefs
@@ -278,9 +279,7 @@ module UfsCapture
     steps_file = File.join(work, "md-steps.txt")
     log = File.join(work, "md-log.txt")
     File.write(steps_file, input)
-    pid = Process.spawn({ "TMPDIR" => "/tmp" }, "sh", MD_SH, *args, chdir: work, in: steps_file,
-                        %i[out err] => [log, "w"])
-    status = wait_for_md(pid, log:)
+    status = run_md(args, chdir: work, steps_file:, log:)
     out = File.read(log)
     [steps_file, log].each { File.delete(_1) }
     raise Error, "md.sh #{shell_line(args)} failed (#{status_text(status)}):\n#{out}" unless status.success?
@@ -288,17 +287,39 @@ module UfsCapture
     Produced.new(commands: "$ sh md.sh #{shell_line(args)} <<'EOF'\n#{input}EOF\n", output: abstract_unit(out))
   end
 
-  # On a signal, md.sh is sent the same signal, which makes it release its
-  # unit, and capture.rb waits for that with signals ignored, shows what
-  # md.sh reported (a unit or mount it could not release, above all), and
-  # only then lets the signal remove the fixture directory. A root step that
-  # hangs therefore holds capture.rb too; the operator kills the step.
-  def wait_for_md(pid, log:)
-    Process.wait2(pid).last
-  rescue SignalException => e
-    stop_md(pid, e.signo)
+  # Spawns md.sh and reaps it as one lifecycle. From before the spawn until
+  # md.sh has exited, SIGINT, SIGTERM and SIGHUP are caught and passed on to
+  # md.sh, which then releases its unit; once it is reaped capture.rb shows
+  # what md.sh reported (a unit or mount it could not release, above all)
+  # and only then raises the first signal, which removes the fixture
+  # directory. A root step that hangs therefore holds capture.rb too; the
+  # operator kills the step.
+  def run_md(args, chdir:, steps_file:, log:)
+    caught = nil
+    pid = nil
+    forward = lambda do |name|
+      caught ||= name
+      Process.kill(name, pid) if pid
+    rescue Errno::ESRCH
+      nil # md.sh has exited; the wait reaps it
+    end
+    saved = STOP_SIGNALS.to_h { |name| [name, trap(name) { forward.(name) }] }
+    begin
+      pid = Process.spawn({ "TMPDIR" => "/tmp" }, "sh", MD_SH, *args, chdir:, in: steps_file,
+                          %i[out err] => [log, "w"])
+      # A signal caught before pid was set has not reached md.sh. One caught
+      # since is sent twice, which is harmless: md.sh ignores signals once
+      # its trap runs.
+      forward.(caught) if caught
+      status = Process.wait2(pid).last
+      pid = nil # reaped: its number may belong to another process now
+    ensure
+      saved.each { |name, handler| trap(name, handler) }
+    end
+    return status unless caught
+
     show_log(log)
-    raise
+    raise caught == "INT" ? Interrupt : SignalException.new(caught)
   end
 
   # Best effort: the terminal that sent a SIGHUP may be gone.
@@ -306,22 +327,6 @@ module UfsCapture
     $stderr.write(File.read(log))
   rescue SystemCallError
     nil
-  end
-
-  def stop_md(pid, signo)
-    saved = %w[INT TERM HUP].to_h { [_1, trap(_1, "IGNORE")] }
-    begin
-      Process.kill(signo, pid)
-    rescue Errno::ESRCH
-      nil # md.sh has already exited; the wait reaps it
-    end
-    begin
-      Process.wait(pid)
-    rescue Errno::ECHILD
-      nil # the interrupted wait2 had already reaped md.sh
-    end
-  ensure
-    saved&.each { |signal, handler| trap(signal, handler) }
   end
 
   # md.sh's unit, which it names in its "attached" line, as $MD.
