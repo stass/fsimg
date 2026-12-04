@@ -18,10 +18,15 @@
  *    and used inodes, from which ufs_group_derive() builds the block the
  *    group must hold. The derived and stored blocks are compared, then the
  *    group's summary-area entry, then the superblock's totals.
- *
- * Passes 3 and 4, the namespace walk and the reference join, are not in
- * this file: verification names them as the reason it is incomplete once
- * the first two passes have found nothing.
+ * 3. The namespace walk. The common walker visits every directory from the
+ *    root, validating each entry as reading does; prepare reports every
+ *    live record to reference_sink(), which requires its type and its
+ *    name's terminator and appends one reference (inode number, role).
+ * 4. The reference join. The references, sorted by inode number, are
+ *    merged with the inode records: every reference names an allocated
+ *    inode, every allocated inode is named, each directory but the root by
+ *    exactly one name, and each link count equals the records naming the
+ *    inode. Under payload verification each regular file is then read once.
  *
  * Claims are exclusive over fragments [0, fs_size), so an overlap needs no
  * rule of its own, and their sum may not pass fs_size, which bounds the
@@ -49,6 +54,8 @@
 
 /* An inode record: number (u64), link count (u32), kind (u8), 3 zeros. */
 #define	RECORD_BYTES		16u
+/* A reference: inode number (u64), role (u8), 7 zeros. */
+#define	REFERENCE_BYTES		16u
 #define	BUFFER_BYTES		65536u
 #define	SECTOR_BYTES		512u
 
@@ -59,20 +66,24 @@ typedef struct inode_record {
 } inode_record_t;
 
 /*
- * The verifier. The pending claim, count fragments at first, is being
- * coalesced and not yet appended; claimed counts every fragment claimed,
- * the pending ones included; place and place_number name what is
- * claiming, for a finding. snapshot is the first snapshot inode the scan
- * met, 0 for none. In pass 2, run and record are the cursors' current
- * items, valid while has_run and has_record, chunk is the 64 KiB piece of
- * the summary area the buffer holds, and totals sums the groups' counts.
+ * The verifier. claims (freed after pass 2) and records are pass 1's
+ * streams, references pass 3's. The pending claim, count fragments at
+ * first, is being coalesced and not yet appended; claimed counts every
+ * fragment claimed, the pending ones included; place and place_number name
+ * what is claiming, for a finding. snapshot is the first snapshot inode
+ * the scan met, 0 for none. run is the claim cursor's current item, valid
+ * while has_run, in pass 2; record is the record cursor's, valid while
+ * has_record, in pass 2 and again, rewound, in pass 4. chunk is the 64 KiB
+ * piece of the summary area the buffer holds in pass 2, and totals sums
+ * the groups' counts.
  */
 typedef struct ufs_verifier {
 	fsimg_reader_t		*reader;
 	fsimg_owner_runs_t	*claims;
 	fsimg_stream_t		*records;
+	fsimg_stream_t		*references;
 	unsigned char		*derived;	/* the second group block */
-	unsigned char		*buffer;	/* superblock copy; summary area */
+	unsigned char		*buffer;	/* sb copy; summary; payload */
 	struct fs		*copy;		/* the parsed superblock copy */
 	ufs_frag_t		 pending_first;
 	uint64_t		 pending_count;
@@ -116,11 +127,29 @@ static fsimg_status_t	group_scan(ufs_verifier_t *, uint32_t, fsimg_error_t *);
 static fsimg_status_t	incomplete(const ufs_verifier_t *, fsimg_error_t *);
 static fsimg_status_t	inode_scan(ufs_verifier_t *, ufs_ino_t,
 			    const unsigned char *, fsimg_error_t *);
+static fsimg_status_t	inode_finding(fsimg_error_t *, const char *,
+			    ufs_ino_t);
+static fsimg_status_t	join_pass(ufs_verifier_t *, unsigned,
+			    fsimg_verify_report_t *, fsimg_error_t *);
+static fsimg_status_t	links_check(const ufs_verifier_t *, const uint64_t *,
+			    fsimg_error_t *);
+static fsimg_status_t	payload_verify(ufs_verifier_t *,
+			    fsimg_verify_report_t *, fsimg_error_t *);
+static int		reference_compare(const void *, size_t, const void *,
+			    size_t, void *);
+static fsimg_status_t	reference_next(ufs_verifier_t *, fsimg_stream_t *,
+			    uint64_t *, ufs_ino_t *, ufs_role_t *, bool *,
+			    fsimg_error_t *);
+static fsimg_status_t	reference_sink(void *, const ufs_reference_t *,
+			    fsimg_error_t *);
+static fsimg_status_t	walk_pass(ufs_verifier_t *, fsimg_verify_report_t *,
+			    fsimg_error_t *);
 static fsimg_status_t	inodes_mark(ufs_verifier_t *, uint32_t, unsigned char *,
 			    ufs_census_t *, fsimg_error_t *);
 static fsimg_status_t	record_append(ufs_verifier_t *, const ufs_inode_t *,
 			    fsimg_error_t *);
 static fsimg_status_t	record_next(ufs_verifier_t *, fsimg_error_t *);
+static void		records_rewind(ufs_verifier_t *);
 static const char	*region_name(const ufs_cg_layout_t *, size_t);
 static fsimg_status_t	scan_pass(ufs_verifier_t *, fsimg_error_t *);
 static fsimg_status_t	summary_entry(ufs_verifier_t *, uint32_t,
@@ -139,7 +168,7 @@ static fsimg_status_t	words_zero(const ufs_geometry_t *, const ufs_inode_t *,
 			    const unsigned char *, uint32_t, fsimg_error_t *);
 
 fsimg_status_t
-ufs_verify(fsimg_reader_t *reader, unsigned flags FSIMG_UNUSED,
+ufs_verify(fsimg_reader_t *reader, unsigned flags,
     fsimg_verify_report_t *report, fsimg_error_t *error)
 {
 	ufs_verifier_t *v;
@@ -154,6 +183,14 @@ ufs_verify(fsimg_reader_t *reader, unsigned flags FSIMG_UNUSED,
 		status = scan_pass(v, error);
 	if (status == FSIMG_OK)
 		status = group_pass(v, report, error);
+	if (status == FSIMG_OK) {
+		/* Pass 2 was the claims' last reader. */
+		fsimg_owner_runs_free(v->claims);
+		v->claims = NULL;
+		status = walk_pass(v, report, error);
+	}
+	if (status == FSIMG_OK)
+		status = join_pass(v, flags, report, error);
 	if (status == FSIMG_OK)
 		status = fsimg_reader_stable(reader, error);
 	if (status == FSIMG_OK)
@@ -207,6 +244,16 @@ as_finding(fsimg_error_t *error, fsimg_status_t status, const char *place,
 	return (status);
 }
 
+/* A finding that is about an inode, as "unreachable inode 17". */
+static fsimg_status_t
+inode_finding(fsimg_error_t *error, const char *what, ufs_ino_t number)
+{
+	char phrase[96];
+
+	snprintf(phrase, sizeof(phrase), "%s %" PRIu64, what, number);
+	return (volume_finding(error, FSIMG_ECORRUPT, phrase));
+}
+
 /* A finding about the volume as a whole, which names no place. */
 static fsimg_status_t
 volume_finding(fsimg_error_t *error, fsimg_status_t status, const char *what)
@@ -258,6 +305,9 @@ verifier_new(fsimg_reader_t *reader, ufs_verifier_t **out,
 	if (status == FSIMG_OK)
 		status = fsimg_stream_new(&reader->session, RECORD_BYTES,
 		    RECORD_BYTES, &v->records, error);
+	if (status == FSIMG_OK)
+		status = fsimg_stream_new(&reader->session, REFERENCE_BYTES,
+		    REFERENCE_BYTES, &v->references, error);
 	if (status != FSIMG_OK) {
 		verifier_free(v);
 		return (status);
@@ -278,6 +328,7 @@ verifier_free(ufs_verifier_t *v)
 		return;
 	fsimg_owner_runs_free(v->claims);
 	fsimg_stream_free(v->records);
+	fsimg_stream_free(v->references);
 	fsimg_dealloc(v->derived);
 	fsimg_dealloc(v->buffer);
 	fsimg_dealloc(v->copy);
@@ -864,13 +915,23 @@ claims_drain(ufs_verifier_t *v, fsimg_error_t *error)
 	return (status);
 }
 
+/* Start the record cursor over: the next record_next() reads the first. */
+static void
+records_rewind(ufs_verifier_t *v)
+{
+	v->has_record = false;
+	v->record_offset = 0;
+}
+
 /*
  * Advance the record cursor; at the end has_record is false. Numbers rise
- * strictly, as the scan wrote them. One unit of work.
+ * strictly and the kind is one the scan writes, as the scan wrote them.
+ * One unit of work.
  */
 static fsimg_status_t
 record_next(ufs_verifier_t *v, fsimg_error_t *error)
 {
+	static const unsigned char zeros[RECORD_BYTES - 13];
 	unsigned char bytes[RECORD_BYTES];
 	ufs_ino_t previous = v->has_record ? v->record.number : 0;
 	bool first = !v->has_record && v->record_offset == 0;
@@ -888,6 +949,11 @@ record_next(ufs_verifier_t *v, fsimg_error_t *error)
 	v->record = (inode_record_t){ .number = fsimg_load_le64(bytes),
 	    .nlink = fsimg_load_le32(bytes + 8),
 	    .kind = (fsimg_entry_kind_t)bytes[12] };
+	/* A kind is one bit, FSIMG_ENTRY_FILE to FSIMG_ENTRY_SOCKET. */
+	if (bytes[12] == 0 || bytes[12] > FSIMG_ENTRY_SOCKET ||
+	    (bytes[12] & (bytes[12] - 1)) != 0 ||
+	    memcmp(bytes + 13, zeros, sizeof(zeros)) != 0)
+		return (scratch_corrupt(error, "invalid UFS inode record"));
 	if (!first && v->record.number <= previous)
 		return (scratch_corrupt(error,
 		    "UFS inode records out of order"));
@@ -938,10 +1004,237 @@ summary_entry(ufs_verifier_t *v, uint32_t c, const unsigned char **out,
 }
 
 /*
+ * Pass 3: the common walk from the root, unpruned, every entry validated
+ * as reading validates it and counted in the report, the root among the
+ * directories. prepare reports each live record to reference_sink() while
+ * the walk runs. A replayed mapped link's target is read here, by replay,
+ * once per name, as reading reads it.
+ */
+static fsimg_status_t
+walk_pass(ufs_verifier_t *v, fsimg_verify_report_t *report,
+    fsimg_error_t *error)
+{
+	fsimg_ufs_reader_t *ufs = ufs_state(v->reader);
+	fsimg_status_t status;
+
+	ufs->sink = reference_sink;
+	ufs->sink_arg = v;
+	report->directories = 1;
+	do {
+		status = fsimg_walk_next(v->reader, error);
+		if (status == FSIMG_OK)
+			status = fsimg_verify_account(v->reader, report, error);
+	} while (status == FSIMG_OK);
+	ufs->sink = NULL;
+	ufs->sink_arg = NULL;
+	if (status == FSIMG_DONE)
+		return (fsimg_stream_seal(v->references, error));
+	/*
+	 * The walk's own refusals, a repeated name or directory record among
+	 * them, are findings too; budget, I/O and scratch failures carry other
+	 * operations and pass through.
+	 */
+	if (error != NULL && error->operation == FSIMG_OP_READER &&
+	    (status == FSIMG_ECORRUPT || status == FSIMG_EUNSUPPORTED))
+		error->operation = FSIMG_OP_VERIFY;
+	return (status);
+}
+
+/*
+ * The sink: a live record that passed reading's entry rules. Reading
+ * accepts a record of type 0 and one whose name has no terminator;
+ * fsck_ffs requires every record's type to equal its inode's, and the
+ * terminator, so verification refuses both. Otherwise the record becomes
+ * one reference.
+ */
+static fsimg_status_t
+reference_sink(void *arg, const ufs_reference_t *reference,
+    fsimg_error_t *error)
+{
+	ufs_verifier_t *v = arg;
+	unsigned char bytes[REFERENCE_BYTES] = { 0 };
+
+	if (reference->type == 0)
+		return (finding(error, FSIMG_ECORRUPT,
+		    "directory record of type 0", "directory inode",
+		    reference->directory));
+	if (!reference->terminated)
+		return (finding(error, FSIMG_ECORRUPT,
+		    "directory record name without its terminator",
+		    "directory inode", reference->directory));
+	fsimg_store_le64(bytes, reference->inode);
+	bytes[8] = (unsigned char)reference->role;
+	return (fsimg_stream_append(v->references, bytes, sizeof(bytes), NULL,
+	    error));
+}
+
+/* By inode number. */
+static int
+reference_compare(const void *a, size_t alen FSIMG_UNUSED, const void *b,
+    size_t blen FSIMG_UNUSED, void *argument FSIMG_UNUSED)
+{
+	uint64_t x = fsimg_load_le64(a), y = fsimg_load_le64(b);
+
+	return ((x > y) - (x < y));
+}
+
+/*
+ * Pass 4: the references sorted by inode number, merged with the inode
+ * records, which pass 1 wrote in that order. Each record takes the
+ * references naming its inode, counted by role, and links_check() reads
+ * the reference rules off them. A reference below the current record
+ * names no allocated inode. Under payload verification each regular file
+ * is then read, once whatever its names, and only after its link count
+ * matched.
+ */
+static fsimg_status_t
+join_pass(ufs_verifier_t *v, unsigned flags, fsimg_verify_report_t *report,
+    fsimg_error_t *error)
+{
+	fsimg_stream_t *sorted = NULL;
+	uint64_t cursor = 0, counts[UFS_ROLE_NAME + 1];
+	ufs_ino_t number = 0;
+	ufs_role_t role = UFS_ROLE_NAME;
+	bool more = false;
+	fsimg_status_t status;
+
+	status = fsimg_stream_sort(v->references, reference_compare, NULL,
+	    NULL, &sorted, error);
+	fsimg_stream_free(v->references);
+	v->references = NULL;
+	records_rewind(v);
+	if (status == FSIMG_OK)
+		status = record_next(v, error);
+	if (status == FSIMG_OK)
+		status = reference_next(v, sorted, &cursor, &number, &role,
+		    &more, error);
+	while (status == FSIMG_OK && v->has_record) {
+		bzero(counts, sizeof(counts));
+		while (status == FSIMG_OK && more &&
+		    number == v->record.number) {
+			counts[role]++;
+			status = reference_next(v, sorted, &cursor, &number,
+			    &role, &more, error);
+		}
+		/* A reference below the record names no allocated inode. */
+		if (status == FSIMG_OK && more && number < v->record.number)
+			break;
+		if (status == FSIMG_OK)
+			status = links_check(v, counts, error);
+		if (status == FSIMG_OK && (flags & FSIMG_VERIFY_PAYLOAD) != 0 &&
+		    v->record.kind == FSIMG_ENTRY_FILE)
+			status = payload_verify(v, report, error);
+		if (status == FSIMG_OK)
+			status = record_next(v, error);
+	}
+	fsimg_stream_free(sorted);
+	/* A reference left over, below a record or past the last, is that. */
+	if (status == FSIMG_OK && more)
+		return (inode_finding(error,
+		    "directory entry naming unallocated inode", number));
+	return (status);
+}
+
+/*
+ * The next sorted reference, or *more false at the stream's end. Scratch
+ * is untrusted: a record no append wrote fails as damaged scratch. One
+ * unit of work.
+ */
+static fsimg_status_t
+reference_next(ufs_verifier_t *v, fsimg_stream_t *sorted, uint64_t *cursor,
+    ufs_ino_t *number, ufs_role_t *role, bool *more, fsimg_error_t *error)
+{
+	static const unsigned char zeros[REFERENCE_BYTES - 9];
+	unsigned char bytes[REFERENCE_BYTES];
+	fsimg_status_t status;
+
+	*more = false;
+	status = fsimg_session_charge(&v->reader->session, 0, 0, 1, error);
+	if (status == FSIMG_OK)
+		status = fsimg_stream_next(sorted, cursor, bytes, sizeof(bytes),
+		    NULL, error);
+	if (status == FSIMG_DONE)
+		return (FSIMG_OK);
+	if (status != FSIMG_OK)
+		return (status);
+	if (bytes[8] > UFS_ROLE_NAME || memcmp(bytes + 9, zeros,
+	    sizeof(zeros)) != 0)
+		return (scratch_corrupt(error, "invalid UFS reference record"));
+	*number = fsimg_load_le64(bytes);
+	*role = (ufs_role_t)bytes[8];
+	*more = true;
+	return (FSIMG_OK);
+}
+
+/*
+ * The reference rules for the current inode record, given counts, its
+ * references by role, as pass 4 of fsck_ffs applies them: an inode no
+ * record names is unreachable; a directory other than the root has exactly
+ * one name that is neither "." nor "..", and the root none; and the link
+ * count equals the records naming the inode, which for a directory are its
+ * name, its own "." and each child's "..". The walk already holds a
+ * directory to one parent by its ".." rule, so the name rule restates what
+ * the walk guarantees.
+ */
+static fsimg_status_t
+links_check(const ufs_verifier_t *v, const uint64_t *counts,
+    fsimg_error_t *error)
+{
+	const inode_record_t *r = &v->record;
+	uint64_t names = counts[UFS_ROLE_NAME];
+	uint64_t total = counts[UFS_ROLE_DOT] + counts[UFS_ROLE_DOTDOT] + names;
+
+	if (total == 0)
+		return (inode_finding(error, "unreachable inode", r->number));
+	if (r->kind == FSIMG_ENTRY_DIRECTORY &&
+	    names != (r->number == UFS_ROOT_INODE ? 0 : 1))
+		return (finding(error, FSIMG_ECORRUPT,
+		    "directory name count", "inode", r->number));
+	if (total != r->nlink)
+		return (finding(error, FSIMG_ECORRUPT, "link count", "inode",
+		    r->number));
+	return (FSIMG_OK);
+}
+
+/*
+ * Payload verification of the current record's regular file. Its inode is
+ * loaded again, and when its pointer area holds addresses, a snapshot's
+ * not, it is made the reader's current entry, which the common payload
+ * step reads through ufs_resolve(): stored bytes once into the buffer, a
+ * hole for one unit of work and no read. The walk is over, so nothing else
+ * reads the current entry; it is cleared first as the walker clears it
+ * before a replay, so no state of the walk's last entry, such as a decoded
+ * link target, carries over.
+ */
+static fsimg_status_t
+payload_verify(ufs_verifier_t *v, fsimg_verify_report_t *report,
+    fsimg_error_t *error)
+{
+	fsimg_reader_t *reader = v->reader;
+	fsimg_ufs_reader_t *ufs = ufs_state(reader);
+	ufs_inode_t ino;
+	fsimg_status_t status;
+
+	status = ufs_inode_load(reader, v->record.number, &ino, error);
+	if (status == FSIMG_OK && ino.form == UFS_FORM_BLOCKS) {
+		ufs->current = ino;
+		fsimg_reader_entry_clear(reader);
+		reader->entry.kind = FSIMG_ENTRY_FILE;
+		reader->entry.size = ino.size;
+		reader->initialized = ino.size;
+		status = fsimg_verify_payload(reader, v->buffer, BUFFER_BYTES,
+		    report, error);
+	}
+	if (status != FSIMG_OK)
+		return (as_finding(error, status, "inode", v->record.number));
+	return (FSIMG_OK);
+}
+
+/*
  * The reasons verification is incomplete, after every pass found
  * nothing, the first named: a volume that is not clean, whose state names
- * the reason; a snapshot, named by its inode; a check hash fsimg cannot
- * check; and the passes this file lacks.
+ * the reason; a snapshot, named by its inode; and a check hash fsimg
+ * cannot check.
  */
 static fsimg_status_t
 incomplete(const ufs_verifier_t *v, fsimg_error_t *error)
@@ -960,8 +1253,7 @@ incomplete(const ufs_verifier_t *v, fsimg_error_t *error)
 	else if (f->ckhash_unknown)
 		snprintf(reason, sizeof(reason), "check hash");
 	else
-		snprintf(reason, sizeof(reason),
-		    "namespace and reference passes");
+		return (FSIMG_OK);
 	snprintf(phrase, sizeof(phrase), "%s; verification is incomplete",
 	    reason);
 	return (volume_finding(error, FSIMG_EUNSUPPORTED, phrase));

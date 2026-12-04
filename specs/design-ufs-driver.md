@@ -40,7 +40,7 @@ reader without sharing its state.
 | `inode.c` | `ufs_inode_load()`: the one way an inode number becomes a decoded inode, with the lazy-initialization bound, the inode window, the check hash and the field rules |
 | `map.c` | `ufs_map()` and `ufs_map_walk()`: the one descent from a logical block to a fragment run, and its indirect windows |
 | `directory.c` | `prepare`, `replay`, `keys` and `key`; chunk decoding, dot entries and the parent rule |
-| `content.c` | `resolve`: mapped and zero extents and the snapshot refusal; `ufs_content_read()`, which directory blocks, mapped link targets and payload verification read through |
+| `content.c` | `resolve`: mapped and zero extents and the snapshot refusal; `ufs_content_read()`, which directory blocks and mapped link targets read through; payload verification reads through `resolve` |
 | `xattr.c` | The attribute area's frame, which decides the extra-data mark, and the record walk verification calls, reading the area through its own window |
 | `verify.c` | The four verification passes and their three streams |
 | `write-ufs.h` | Plan rows and the plan object |
@@ -397,18 +397,20 @@ four passes, each sequential:
    drained to its end and the superblock's 64 bytes of totals are compared
    whole with the sums.
 3. **Namespace walk.** The common walk runs once, unpruned. `prepare`
-   appends one reference per live directory record (inode number, whether the
-   name is `.`, `..` or another, type byte) through the verifier's sink,
-   its one hook in a reading path, and the sink is where a live record's
-   name terminator is required. Replay validates each entry as reading
-   does, and `fsimg_verify_account()` counts it.
+   reports each live directory record that passed the entry rules to the
+   verifier's sink, its one hook in a reading path. The sink is where a
+   live record of type 0 and one whose name lacks its terminator are
+   refused, which reading accepts, and it appends one reference (inode
+   number, whether the name is `.`, `..` or another). Replay validates each
+   entry as reading does, and `fsimg_verify_account()` counts it.
 4. **Reference join.** Sort the references by inode number and merge them
    with the inode records, which the scan wrote in that order. The
    [reference rules](design-ufs.md#verification) are read off each
    inode's adjacent records. Under payload verification, each regular file
    whose link count matched is then loaded and, when its pointer area holds
-   addresses, read once through `ufs_content_read()` into the verification
-   buffer, a hole costing one unit of work and no read. A mapped symbolic
+   addresses, made the reader's current entry and read once by the common
+   payload step, `fsimg_verify_payload()`, through `resolve` into the
+   verification buffer, a hole costing one unit of work and no read. A mapped symbolic
    link's target is read by replay in pass 3, as reading reads it. A snapshot's pointer area does not, so its
    content, which `resolve` refuses, is never requested.
 
@@ -458,7 +460,9 @@ the totals and the whole-header comparison are not checked on such a
 volume; the other reasons skip nothing.
 Reasons are reported, as `FSIMG_EUNSUPPORTED` naming the first, only after
 every pass has succeeded, so a volume that is also corrupt reports its
-corruption. A finding is `FSIMG_ECORRUPT` under `FSIMG_OP_VERIFY` and names
+corruption. An entry reading refuses as unsupported, a whiteout or a
+symbolic link with an empty target, is not such a reason: the walk stops
+there, as reading does, and no later pass runs. A finding is `FSIMG_ECORRUPT` under `FSIMG_OP_VERIFY` and names
 the rule and the group, inode or fragment. A non-critical superblock
 finding fails before pass 1.
 
@@ -661,7 +665,7 @@ Memory at the largest block size, 65536 bytes:
 | Open | The prefix, 66912 bytes, and one superblock, at most 8192, both released; then six blocks, 384 KiB | None | Prefix, superblock, group 0's header, the root's inode block |
 | Listing | Open's | The walker's directory stack | Per directory its blocks; per entry at most a header and an inode block |
 | Content | Open's | None | One read per indirect block entered; data by common delivery |
-| Verification | Open's, a second group block, one parsed superblock copy and one 64 KiB verification buffer, for each group's superblock copy, the summary area and then payload; the sort's run buffer | Claims, 24 bytes per coalesced run; inode records and references, 16 bytes each; up to three stores while one sorts | Each group's superblock copy once, its header twice, its initialized inode blocks once; every indirect block once per inode holding it; directories once; payload once per inode when requested |
+| Verification | Open's, a second group block, one parsed superblock copy and one 64 KiB verification buffer, for each group's superblock copy, the summary area and then payload; the sort's run buffer | Claims, 24 bytes per coalesced run; inode records and references, 16 bytes each; while one sorts, the records, the sort's input and its two working stores, the claims being freed before the references sort | Each group's superblock copy once, its header twice, its initialized inode blocks once; every indirect block once per inode holding it; directories once; payload once per inode when requested |
 | Planning | One directory chunk; the paged array's cache | Rows | None on a volume or a source |
 | Emission | One inode block, three indirect blocks, one group block, one summary-area block, one directory chunk, the transfer buffer | The claims | Payload once; metadata writes proportional to inodes, indirect blocks, directory chunks and groups |
 

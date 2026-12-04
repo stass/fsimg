@@ -323,6 +323,11 @@ fsimg_status_t fsimg_reader_content(fsimg_reader_t *, uint64_t, void *, size_t,
 fsimg_status_t fsimg_verify_payload(fsimg_reader_t *, unsigned char *, size_t,
     fsimg_verify_report_t *, fsimg_error_t *);
 fsimg_status_t fsimg_reader_abort(fsimg_reader_t *, fsimg_status_t);
+/* Clear the current entry and every per-entry state a replay may set, as
+ * the walker does before each replay. A verifier that makes an object
+ * current after the walk, to read it with fsimg_verify_payload, starts here.
+ */
+void fsimg_reader_entry_clear(fsimg_reader_t *);
 fsimg_status_t fsimg_reader_end_scope(fsimg_reader_t *);
 fsimg_status_t fsimg_reader_match_name(fsimg_reader_t *, const char *, bool *,
     fsimg_error_t *);

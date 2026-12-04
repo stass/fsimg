@@ -651,10 +651,7 @@ make_current(fsimg_reader_t *reader, walk_level_t *level, size_t length,
 		    &view, error);
 	if (status != FSIMG_OK)
 		return (status);
-	bzero(&reader->entry, sizeof(reader->entry));
-	reader->initialized = 0;
-	reader->link_length = 0;
-	reader->salvage.bound = UINT64_MAX;
+	fsimg_reader_entry_clear(reader);
 	fsimg_error_clear(&detail);
 	failure = reader->salvage.enabled ? &detail : error;
 	status = reader->ops->replay(reader, view.name, view.payload,

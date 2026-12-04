@@ -22,6 +22,8 @@
  * Each admitted child's payload is its inode number, the number of the
  * directory listing it, which becomes the child's parent when it is a
  * directory, and its type byte, which replay checks against the inode.
+ * While verification walks the namespace, every live record that passed
+ * these rules, the dot entries included, is also reported to its sink.
  */
 
 #include "config.h"
@@ -110,6 +112,8 @@ static fsimg_status_t	entry_fill(fsimg_reader_t *, const ufs_inode_t *,
 			    bool, fsimg_error_t *);
 static bool		name_is(const ufs_record_t *, const char *);
 static bool		name_native(const unsigned char *, size_t);
+static fsimg_status_t	record_report(ufs_scan_t *, const ufs_record_t *,
+			    ufs_role_t, fsimg_error_t *);
 static fsimg_status_t	symlink_target_declare(fsimg_reader_t *,
 			    const ufs_inode_t *, fsimg_error_t *);
 static fsimg_timestamp_t time_of(const ufs_stamp_t *);
@@ -201,6 +205,7 @@ chunk_decode(ufs_scan_t *scan, const unsigned char *chunk, bool first,
     fsimg_error_t *error)
 {
 	ufs_record_t record;
+	ufs_role_t role;
 	uint32_t need;
 	fsimg_status_t status;
 	unsigned index = 0;
@@ -223,16 +228,43 @@ chunk_decode(ufs_scan_t *scan, const unsigned char *chunk, bool first,
 			return (ufs_reject(error, FSIMG_ECORRUPT,
 			    "directory record length"));
 
-		if (first && index < 2)
+		if (first && index < 2) {
+			role = index == 0 ? UFS_ROLE_DOT : UFS_ROLE_DOTDOT;
 			status = dot_check(scan, &record, index, error);
-		else if (record.inode == 0)
-			status = FSIMG_OK;
-		else
+		} else if (record.inode == 0) {
+			continue;
+		} else {
+			role = UFS_ROLE_NAME;
 			status = child_take(scan, &record, error);
+		}
+		if (status == FSIMG_OK)
+			status = record_report(scan, &record, role, error);
 		if (status != FSIMG_OK)
 			return (status);
 	}
 	return (FSIMG_OK);
+}
+
+/*
+ * A live record that passed the entry rules, reported to verification's
+ * sink when one is set. The record's length covers its name and one byte
+ * more, so the terminator's place lies inside the chunk.
+ */
+static fsimg_status_t
+record_report(ufs_scan_t *scan, const ufs_record_t *record, ufs_role_t role,
+    fsimg_error_t *error)
+{
+	fsimg_ufs_reader_t *ufs = ufs_state(scan->reader);
+
+	if (ufs->sink == NULL)
+		return (FSIMG_OK);
+	return (ufs->sink(ufs->sink_arg, &(ufs_reference_t){
+		.directory = scan->directory.number,
+		.inode = record->inode,
+		.role = role,
+		.type = record->type,
+		.terminated = record->name[record->name_length] == '\0'
+	}, error));
 }
 
 static bool

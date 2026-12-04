@@ -38,8 +38,8 @@ static fsimg_status_t	window_alloc(fsimg_reader_t *, ufs_window_t *,
 
 /*
  * The reader. Open, close and volume information are here, the directory
- * operations in directory.c and resolve in content.c. There is no full
- * verification.
+ * operations in directory.c, resolve in content.c and full verification
+ * in verify.c.
  */
 const fsimg_reader_ops_t fsimg_ufs_reader_ops = {
 	.open = ufs_open,
@@ -50,7 +50,8 @@ const fsimg_reader_ops_t fsimg_ufs_reader_ops = {
 	.key = ufs_key,
 	.ambiguous = "duplicate UFS directory name or directory record",
 	.name_profile = FSIMG_NAME_PROFILE_PORTABLE,
-	.resolve = ufs_resolve
+	.resolve = ufs_resolve,
+	.verify = ufs_verify
 };
 
 fsimg_ufs_reader_t *

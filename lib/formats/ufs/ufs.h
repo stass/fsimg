@@ -326,6 +326,33 @@ typedef struct ufs_window {
 } ufs_window_t;
 
 /*
+ * Which of a directory's records names an inode: its own ".", its "..",
+ * or any other name.
+ */
+typedef enum ufs_role {
+	UFS_ROLE_DOT,
+	UFS_ROLE_DOTDOT,
+	UFS_ROLE_NAME
+} ufs_role_t;
+
+/*
+ * A live directory record as prepare reports it to verification's sink,
+ * once the entry rules reading applies have passed: the directory holding
+ * it, the inode it names, its role and its stored type byte. terminated
+ * says a NUL byte follows the name, which reading does not require.
+ */
+typedef struct ufs_reference {
+	ufs_ino_t	 directory;
+	ufs_ino_t	 inode;
+	ufs_role_t	 role;
+	uint8_t		 type;
+	bool		 terminated;
+} ufs_reference_t;
+
+typedef fsimg_status_t (*ufs_sink_t)(void *arg,
+    const ufs_reference_t *reference, fsimg_error_t *error);
+
+/*
  * The reader's state, fixed at open but for the windows, the last group
  * consulted and the current entry. sb is the validated superblock geometry
  * points at. group holds the fields of the header in group_block, valid
@@ -334,7 +361,9 @@ typedef struct ufs_window {
  * cutting into chunks; it has no key, since every prepare reads its blocks
  * afresh. current is the entry replay made current, and current_parent the
  * directory that listed it: the parent prepare checks ".." against when
- * current is a directory.
+ * current is a directory. sink, with sink_arg, is verification's one hook
+ * in a reading path: prepare reports every live record to it; it is NULL
+ * whenever verification's namespace walk is not running.
  */
 typedef struct fsimg_ufs_reader {
 	struct fs	*sb;
@@ -348,6 +377,8 @@ typedef struct fsimg_ufs_reader {
 	ufs_inode_t	 current;
 	ufs_ino_t	 current_parent;
 	uint32_t	 snapshots;	/* entries of fs_snapinum before its first 0 */
+	ufs_sink_t	 sink;
+	void		*sink_arg;
 } fsimg_ufs_reader_t;
 
 /*

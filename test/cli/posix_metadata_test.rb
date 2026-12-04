@@ -83,7 +83,7 @@ class CliTest < Minitest::Test
     assert_equal(0x3000, apfs.fetch("read_settings"))
     %w[ufs1 ufs2].each do |name|
       ufs = formats.delete(name)
-      assert_equal(1, ufs.fetch("capabilities"), name)
+      assert_equal(5, ufs.fetch("capabilities"), name)
       assert_equal(127, ufs.fetch("entry_kinds"), name)
       assert_equal(name == "ufs2" ? 0x77 : 0x76, ufs.fetch("metadata_fields"), name)
       assert_equal(1024, ufs.fetch("max_link_target_bytes"), name)

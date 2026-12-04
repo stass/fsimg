@@ -370,6 +370,19 @@ on the primary and on every copy, `fs_flags` 0, `fs_metackhash` 0,
 8192, csaddr 280 v1 and 552 v2), ncg 2 at 1 GiB (csaddr 2528 v1, 5056 v2) and
 maxcontig 2. Every makefs fixture but the invalid one passes fsck and ui.
 
+#### A partial last block
+
+`e1-odd-size` (`-O2`) and `e1-odd-size-ufs1` (`-O1`) are 67121152-byte
+images, 64 MiB and three 4096-byte fragments, made with `newfs` and given
+`d/f` (UFS2 also a hard link and a short symbolic link) through a kernel
+mount. newfs keeps the odd size: `fs_size` is 16387, not a multiple of
+`fs_frag` 8, and the last of the four groups has 4075 fragments, 509 blocks
+and three fragments of a block the volume ends inside. `fsck_ffs -fn`
+passes both (exit 0, 22 free fragments), and fsimg verification passes both,
+with and without payload: the deriver's rule that a fragment past the
+group's end is never free, so the partial block is three free fragments and
+not a free block, gives the maps and counts newfs and the kernel wrote.
+
 #### Minimum size
 
 `newfs -N` on a file with default geometry refuses UFS1 below 32 fragments

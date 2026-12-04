@@ -41,6 +41,15 @@ reader_ready(const fsimg_reader_t *reader, fsimg_error_t *error)
 	return (FSIMG_OK);
 }
 
+void
+fsimg_reader_entry_clear(fsimg_reader_t *reader)
+{
+	bzero(&reader->entry, sizeof(reader->entry));
+	reader->initialized = 0;
+	reader->link_length = 0;
+	reader->salvage.bound = UINT64_MAX;
+}
+
 fsimg_status_t
 fsimg_reader_abort(fsimg_reader_t *reader, fsimg_status_t status)
 {
