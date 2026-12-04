@@ -171,8 +171,10 @@ fsimg wrote from TREE (a GPT disk with `-p`) and writes its record to
 `$FSIMG_UFS_QUALIFY/NAME`, holding no image. Its checks run in order and
 the first failure ends the run: `fsck_ffs -n -f` on the volume, which must
 print nothing beyond its headings and summary line (for a GPT disk, both
-GPT copies must pass their CRCs and agree on the partition, so fsck checks
-the range GEOM mounts); a read-only `md.sh` mount, whose manifest must
+headers must pass the checks GEOM's `g_part_gpt.c` applies, sit at LBA 1
+and the disk's last LBA naming each other, and match, with equal entry
+arrays, so GEOM uses the primary and fsck checks the range it mounts); a
+read-only `md.sh` mount, whose manifest must
 equal TREE's (kind, permissions, owner, size, modification time to the
 nanosecond, link count, SHA-256, link target) apart from the root
 directory, which fsimg makes itself, and directory sizes and link counts,
@@ -181,7 +183,8 @@ which are checked against the subdirectories instead, with every file flag
 removes the largest file, appends to another, and creates, appends to and
 removes files under `./qualify`, and whose manifest must hold exactly the
 expected contents; `fsck_ffs -n -f` again on the result; and fsimg `W` and
-`t` on it, `t` listing exactly the read-write manifest's paths. Gating the
+`t --json` on it, the JSON listing ending in one complete summary and
+naming exactly the read-write manifest's paths. Gating the
 read-write mount on the read-only comparison means the root step's paths
 are plain files beneath plain directories of the image. Its header comment
 lists the record's files.
@@ -189,10 +192,16 @@ lists the record's files.
 `tools/ufs/qualify-linux.sh [-p INDEX] IMAGE`, run on macOS, prints the same
 manifest lines from a read-only mount through the Linux `ufs` driver in the
 colima VM below, so a record's `ro.txt` and its output compare with `diff`.
-It attaches the image with `losetup -r` (`-P` for a partition), mounts it
-with `-t ufs -o ro,ufstype=ufs2`, and runs the mount, the listing and the
-cleanup under the VM user's passwordless `sudo -n`. That VM is the
-disposable Linux check VM; on the FreeBSD host only `md.sh` runs `sudo`.
+It feeds `tools/ufs/qualify-linux-vm.sh` to the VM's shell, which attaches
+the image with `losetup -r` (`-P` for a partition), mounts it with
+`-t ufs -o ro,ufstype=ufs2`, and runs the mount, the listing and the
+release under the VM user's passwordless `sudo -n`; a release step that
+fails fails the run. The privileged `find` walks the mount itself and
+hashes each regular file through `-exec` on the path it reached, so no
+name from the image is read back as a path, and an entry whose name or
+link target holds a tab or newline fails the run rather than forge a
+manifest line. That VM is the disposable Linux check VM; on the FreeBSD
+host only `md.sh` runs `sudo`.
 
 ## Other oracles
 
@@ -1220,10 +1229,11 @@ compressed with gzip, xz and zstd. The rest:
 
 ## fsimg writer output
 
-Every output below is written by fsimg's UFS2 writer, the descriptor
-`fsimg_ufs_write_format` that revision `0fb94b85` keeps out of the registry,
-in a build of that revision whose only change puts it in the registry in
-place of the read-only `fsimg_ufs_format`. The writer runs on the FreeBSD
+Every output below is written by fsimg's UFS2 writer. The dir100k and
+groups outputs come from a build of revision `5f4ab694`, which registers
+the writer; the others come from a build of revision `88a684a6` whose only
+change put the then unregistered writer descriptor in the registry. The
+writer's sources (`lib/formats/ufs/write-*.c`) are the same in both. The writer runs on the FreeBSD
 host, from a source tree on the host's ZFS, and the outputs are
 qualified with `tools/ufs/qualify.rb` (`-p 1` for a GPT disk). Each record
 keeps the checks' outputs and the image's SHA-256 but not the image; the
@@ -1237,7 +1247,12 @@ column is `tools/ufs/qualify-linux.sh` in the colima VM (kernel
 coreutils 9.4) on a copy of the same image, whose manifest is compared with
 the record's `ro.txt` by `diff`: "same" is no difference. Each record also
 holds that run's manifest (`linux.txt`), the difference (`linux-diff.txt`)
-and its errors (`linux-err.txt`).
+and its errors (`linux-err.txt`). The dir100k and groups images, whose
+holes a copy into the macOS home would fill, are instead streamed into the
+VM's own disk (`gzip -c` on the host, `gunzip -c | dd conv=sparse` in the
+VM, the SHA-256 checked against the record) and listed by running
+`tools/ufs/qualify-linux-vm.sh` there directly, which is what
+`qualify-linux.sh` runs.
 
 The trees:
 
@@ -1246,6 +1261,8 @@ The trees:
   random, past the direct blocks at every block size used), an empty `f0`, an empty
   directory `e`, and `l`, a symbolic link to `a`.
 * **deep**: 60 nested directories, with a file at every tenth level.
+* **dir100k**: one directory `d` of 100000 empty files `f1` to `f100000`,
+  E11's large directory.
 * **wide**: `w1` with 3000 one-line files, a directory of more than one
   block, and `w2` with 100 empty files whose names are 244 bytes.
 * **sparse**: a 16 MiB file with data at 0, 1 MiB and its last 4 KiB, a
@@ -1267,7 +1284,10 @@ The trees:
 
 Outputs are bare `ufs2` unless named `-gpt` (`ufs2/gpt`). Host trees are
 written with `-p`; the pair outputs add `-o block=B -o cluster=F` to the
-small tree. The fsck column gives `fsck_ffs -n -f`'s summary of used and
+small tree, and the groups output, E11's many groups, writes the small tree
+with `-o block=4096 -o cluster=512 -s 25769803776`, a 24 GiB volume of
+512-byte fragments whose group count the notes below give. The fsck column
+gives `fsck_ffs -n -f`'s summary of used and
 free fragments as written, and the fsck after column the used fragments
 after the read-write cycle.
 
@@ -1291,6 +1311,7 @@ kinds, sizes, SHA-256 sums and link targets.
 | small | 2097152 | 8 | 414 used, 25 free | pass | pass | pass, 88 used | pass / pass | same |
 | deep | 528384 | 67 | 67 used, 13 free | pass | pass | pass, 69 used | pass / pass | same |
 | wide | 25268224 | 3103 | 3023 used, 2833 free | pass | pass | pass, 3025 used | pass / pass | same |
+| dir100k | 818806784 | 100002 | 401 used, 193142 free | pass | pass | pass, 404 used | pass / pass | same |
 | sparse | 22282240 | 5 | 5146 used, 13 free | pass | pass | pass, 1108 used | pass / pass | same |
 | large | 5555453952 | 3 | 1311050 used, 21 free | pass | pass | pass, 68 used | pass / pass | not run |
 | every | 1613824 | 25 | 300 used, 21 free | pass | pass | pass, 102 used | pass / pass | same |
@@ -1299,17 +1320,29 @@ kinds, sizes, SHA-256 sums and link targets.
 | 2048/4096 | 1925120 | 8 | 812 used, 3 free | pass | pass | pass, 174 used | pass / pass | same |
 | 4096/4096 | 1863680 | 8 | 408 used, 0 free | pass | pass | pass, 90 used | pass / pass | same |
 | 1024/8192 | 2080768 | 8 | 1617 used, 22 free | pass | pass | pass, 339 used | pass / pass | same |
+| 2048/8192 | 1949696 | 8 | 811 used, 8 free | pass | pass | pass, 173 used | pass / pass | same |
+| 4096/8192 | 1892352 | 8 | 408 used, 3 free | pass | pass | pass, 90 used | pass / pass | same |
+| 8192/8192 | 1867776 | 8 | 206 used, 0 free | pass | pass | pass, 48 used | pass / pass | refused |
 | 2048/16384 | 2064384 | 8 | 815 used, 24 free | pass | pass | pass, 177 used | pass / pass | same |
+| 4096/16384 | 1998848 | 8 | 410 used, 9 free | pass | pass | pass, 92 used | pass / pass | same |
+| 8192/16384 | 1916928 | 8 | 207 used, 4 free | pass | pass | pass, 49 used | pass / pass | refused |
+| 16384/16384 | 1884160 | 8 | 106 used, 0 free | pass | pass | pass, 28 used | pass / pass | refused |
 | 4096/32768 | 2097152 | 8 | 414 used, 25 free | pass | pass | pass, 88 used | pass / pass | same |
+| 8192/32768 | 1998848 | 8 | 209 used, 10 free | pass | pass | pass, 47 used | pass / pass | refused |
+| 16384/32768 | 2031616 | 8 | 107 used, 4 free | pass | pass | pass, 27 used | pass / pass | refused |
+| 32768/32768 | 2064384 | 8 | 56 used, 0 free | pass | pass | pass, 17 used | pass / pass | refused |
 | 8192/65536 | 2293760 | 8 | 213 used, 26 free | pass | pass | pass, 47 used | pass / pass | refused |
+| 16384/65536 | 2293760 | 8 | 109 used, 10 free | pass | pass | pass, 27 used | pass / pass | refused |
+| 32768/65536 | 2359296 | 8 | 57 used, 4 free | pass | pass | pass, 17 used | pass / pass | refused |
 | 65536/65536 | 2424832 | 8 | 31 used, 0 free | pass | pass | pass, 12 used | pass / pass | refused |
 | full | 4194304 | 9 | 846 used, 25 free | pass | pass | pass, 480 used | pass / pass | same |
+| groups | 25769803776 | 8 | 3236 used, 37664377 free | pass | pass | pass, 678 used | pass / pass | same |
 | empty-gpt | 1327616 disk | 1 | 1 used, 14 free | pass | pass | pass, 3 used | pass / pass | same |
 | small-gpt | 3162624 disk | 8 | 414 used, 25 free | pass | pass | pass, 88 used | pass / pass | same |
 | every-gpt | 2679296 disk | 25 | 300 used, 21 free | pass | pass | pass, 102 used | pass / pass | same |
 
 The pair rows name fragment/block sizes; the writer's default, used by every
-other row, is 4096/32768. In every record `fsck_ffs` prints only its
+other row but groups, is 4096/32768. In every record `fsck_ffs` prints only its
 headings and summary and exits 0, before and after the cycle, and fsimg
 verifies the image after the cycle and lists exactly its entries. The
 kernel mounts every volume read-only and read-write, the GPT ones through
@@ -1317,14 +1350,20 @@ the partition GEOM finds on the `md` unit.
 
 What the record shows beyond pass and fail:
 
-* **Linux refusals.** The Linux driver refuses the two volumes whose
-  fragment exceeds 4096 bytes, logging `ufs_fill_super(): fragment size
-  8192 is too large` and `fragment size 65536 is too large`. This is the
-  driver's limit, not the image's: FreeBSD mounts both and `fsck_ffs`
+* **Linux refusals.** The Linux driver refuses the ten volumes whose
+  fragment exceeds 4096 bytes, logging `ufs_fill_super(): fragment size N
+  is too large` for N of 8192, 16384, 32768 and 65536. This is the
+  driver's limit, not the image's: FreeBSD mounts all ten and `fsck_ffs`
   passes them.
 * **Large output on Linux.** The large output has no Linux comparison: the
-  VM reads images from the macOS home, and copying a 5.2 GiB image there
-  fills in its holes.
+  writer stores no holes, so its image is 5.2 GiB of allocated data, and
+  its record does not keep the image.
+* **Scale.** dir100k's directory of 100000 entries passes every check and
+  the Linux comparison; the writer sizes that volume at 818806784 bytes, 4
+  groups of 25088 inodes, nearly all of it free fragments, because the
+  inodes set the size. The groups volume has 2656 cylinder groups (`dumpfs`:
+  `ncg 2656`, `fpg 18952`, `ipg 9488`) and allocates 14 MiB of its 24 GiB on
+  the host.
 * **No holes.** The writer stores no holes (see the design's emitted
   profile): the sparse tree's 20 MiB of files take 5146 fragments, and the
   large file allocates all of its 5 GiB.
