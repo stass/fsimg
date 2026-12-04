@@ -53,9 +53,15 @@
 # Every loop over image data is bounded: the claims stop the scan once they
 # outnumber fs_size, a pointer tree is four levels deep by construction, a
 # directory chunk holds at most 64 records, the namespace walk uses an
-# explicit stack and enters each directory once, and the bitmaps are sized
-# from a superblock the inspector refuses past MAX_CLAIM_FRAGS fragments or
-# MAX_INODES inodes.
+# explicit stack, enters each directory once and stops past MAX_RECORDS
+# records or MAX_NAME_BYTES of names, and an object keeps at most
+# PROBLEMS_PER_OBJECT problem texts and counts the rest. The bitmaps are
+# sized from a superblock the inspector refuses, before any mode walks an
+# inode, past MAX_CLAIM_FRAGS fragments, MAX_INODES inodes or the image's
+# length. The scan reads content only once every claim is known, from a
+# clean inode on a volume where no fragment has two owners; --inode reads
+# a directory only when that same check, made against the format's claims
+# alone, finds it clean.
 #
 # Exit status: 0 clean, 1 an error or a `problem:` line, 2 an unsupported
 # feature or incomplete verification and no problem.
@@ -257,13 +263,16 @@ module UfsInspect
   NSEC_RANGE = (0..999_999_999).freeze
 
   # The inspector's own memory limits: the claim bitmap holds one bit per
-  # fragment and the allocation bitmap one per inode, so a superblock past
+  # fragment and each inode bitmap one per inode, so a superblock past
   # either is refused before anything is allocated. A tree deeper than
-  # MAX_DEPTH is not entered, and a file longer than HASH_LIMIT bytes is not
-  # hashed for --tree.
+  # MAX_DEPTH is not entered, the namespace walk stops once it has read
+  # MAX_RECORDS directory records or MAX_NAME_BYTES of their names, and a
+  # file longer than HASH_LIMIT bytes is not hashed for --tree.
   MAX_CLAIM_FRAGS = 1 << 28   # a 32 MiB bitmap
   MAX_INODES = 1 << 27        # a 16 MiB bitmap
   MAX_DEPTH = 4096
+  MAX_RECORDS = 1 << 20
+  MAX_NAME_BYTES = 1 << 25
   HASH_LIMIT = 1 << 30
   PROBLEMS_PER_OBJECT = 8     # problem lines printed per inode or directory
 
@@ -357,7 +366,9 @@ module UfsInspect
 
   # One live directory record (design-ufs.md, Directories, Entries):
   # `offset` is its place in the directory and `nul` the byte after the name.
-  DirRecord = Data.define(:offset, :ino, :reclen, :type, :name, :nul)
+  DirRecord = Data.define(:offset, :ino, :reclen, :type, :name, :nul) do
+    def whiteout? = type == DT_WHT && ino == WHITEOUT_INO
+  end
 
   # The fields a backup superblock must share with the primary: those that
   # fix the layout (design-ufs.md, Verification, Superblocks). Every other
@@ -883,6 +894,18 @@ module UfsInspect
     [records, nil]
   end
 
+  # The rules a record obeys on its own, a whiteout's included, as fsck_ffs's
+  # dircheck() applies them: a name of 1 to 255 bytes without NUL or `/`
+  # and followed by NUL, and type 14 exactly when the inode is 1.
+  def record_failures(rec)
+    [
+      rec.name.empty? && "empty name",
+      (rec.name.include?("\0") || rec.name.include?("/")) && "the name holds NUL or /",
+      rec.nul.nonzero? && "the name is not followed by a NUL byte",
+      (rec.type == DT_WHT) != (rec.ino == WHITEOUT_INO) && "type #{rec.type} with inode #{rec.ino}"
+    ].grep(String)
+  end
+
   # The first `limit` bytes of an inode's content.
   def read_content(volume, geo, inode, limit:)
     out = +"".b
@@ -891,6 +914,20 @@ module UfsInspect
       break if out.bytesize >= limit
     end
     out
+  end
+
+  # A mapped symbolic link's target (design-ufs.md, Symbolic links): its
+  # content, which is the whole target. An Error says why it cannot be
+  # delivered: longer than SYMLINK_MAX bytes, holding a NUL byte, or
+  # shorter than the size.
+  def mapped_target(volume, geo, inode)
+    raise Error, "target of #{inode.size} bytes" if inode.size > SYMLINK_MAX
+
+    target = read_content(volume, geo, inode, limit: SYMLINK_MAX)
+    raise Error, "target holds a NUL byte" if target.include?("\0")
+    raise Error, "target of #{target.bytesize} bytes, size #{inode.size}" unless target.bytesize == inode.size
+
+    target
   end
 
   private_class_method :failed, :log2, :size_rules, :shape_rules, :offset_rules, :stagger_rules, :ufs1_table_rules,
@@ -1023,6 +1060,24 @@ module UfsInspect
 
   # ---- inodes, pointer trees and claims ------------------------------------
 
+  # The problems one object (an inode, a directory) breaks: the first
+  # PROBLEMS_PER_OBJECT texts, the ones printed, and a count of the rest. A
+  # hostile pointer tree can break a rule at every pointer, so the texts
+  # past those printed are counted and not kept, and adding to a Findings
+  # costs the same however many came before.
+  Findings = Data.define(:texts, :more) do
+    def self.of(texts) = new(texts: texts.first(PROBLEMS_PER_OBJECT), more: [texts.size - PROBLEMS_PER_OBJECT, 0].max)
+
+    def +(other)
+      all = texts + other.texts
+      Findings.new(texts: all.first(PROBLEMS_PER_OBJECT),
+                   more: more + other.more + [all.size - PROBLEMS_PER_OBJECT, 0].max)
+    end
+
+    def empty? = texts.empty?
+  end
+  Findings::NONE = Findings.of([]).freeze
+
   # A fixed-length set of bits in a binary string, bit i in byte i / 8 at
   # bit i % 8, the order of the group maps.
   class Bits
@@ -1048,13 +1103,15 @@ module UfsInspect
 
   # The fragments claimed so far: the format's own ranges and every run an
   # inode holds. Claims are counted as they are made, so the scan's work is
-  # bounded by fs_size however the pointers repeat.
+  # bounded by fs_size however the pointers repeat. `shared?` tells whether
+  # any fragment was claimed twice.
   class ClaimMap
     attr_reader :total
 
     def initialize(frags)
       @frags = frags
       @bits = Bits.new(frags)
+      @shared = false
       @total = 0
     end
 
@@ -1066,10 +1123,13 @@ module UfsInspect
 
       (start...start + count).count do |frag|
         held = @bits.set?(frag)
+        @shared ||= held
         @bits.set(frag)
         held
       end
     end
+
+    def shared? = @shared
 
     # The free map the claims imply over `count` fragments at `from`: "1"
     # for each fragment no claim covers.
@@ -1162,6 +1222,15 @@ module UfsInspect
   module InodeRules
     module_function
 
+    # fsck_ffs reports an unallocated inode with a size or a pointer as
+    # partially allocated; it obeys no other rule.
+    def unallocated_failures(inode)
+      return [] if inode.size.zero? && inode.pointers.all?(&:zero?)
+
+      ["unallocated, with size #{inode.size} or a nonzero pointer"]
+    end
+
+    # The rules of an allocated inode (mode not zero).
     def failures(inode, geo:, hashes:)
       return ["mode #{format('0%o', inode.mode)} has no kind"] unless inode.kind
 
@@ -1180,7 +1249,7 @@ module UfsInspect
 
     def size_failures(inode, geo)
       size = inode.size
-      limit = inode.dir? ? DIR_SIZE_MAX : geo.file_limit
+      limit = inode.dir? ? [DIR_SIZE_MAX, geo.file_limit].min : geo.file_limit
       [
         size > limit && "size #{size} exceeds the limit #{limit}",
         inode.dir? && !(size.positive? && (size % DIRBLKSIZ).zero?) &&
@@ -1293,7 +1362,7 @@ module UfsInspect
       @geo = geo
       @claims = ClaimMap.new(geo.size)
       @used = Bits.new(geo.inodes)
-      @readable = Bits.new(geo.inodes)
+      @readable = nil
       @allocated = {}
       @ndir = Array.new(geo.ncg, 0)
       @gaps = []
@@ -1309,10 +1378,17 @@ module UfsInspect
     def inodes_complete? = !@gaps.include?(:inodes)
     def claims_complete? = inodes_complete? && !@gaps.include?(:claims)
 
-    # An inode whose claims were exclusive and complete, and whose content
-    # may therefore be read.
-    def readable(ino) = @readable.set(ino)
-    def readable?(ino) = @readable.set?(ino)
+    # The inodes whose content may be read: those whose claims were complete
+    # and held by no other owner. Only the scan's last step, once every
+    # claim is known, settles the set, and it is never changed after; until
+    # then no inode is readable, so a scan that stopped early reads nothing.
+    def settle(readable)
+      raise ArgumentError, "the readable inodes are settled once" if @readable
+
+      @readable = readable
+    end
+
+    def readable?(ino) = @readable&.set?(ino) || false
 
     # The inode map the allocated inodes imply, with inodes 0 and 1 marked
     # used in group 0.
@@ -1360,12 +1436,14 @@ module UfsInspect
       say("incomplete: #{text}")
     end
 
-    # One object's problems, at most PROBLEMS_PER_OBJECT lines of them.
-    def problems_of(context, texts)
-      texts.first(PROBLEMS_PER_OBJECT).each { problem("#{context}: #{_1}") }
-      rest = texts.size - PROBLEMS_PER_OBJECT
-      problem("#{context}: #{rest} more problems") if rest.positive?
+    # One object's problems: at most PROBLEMS_PER_OBJECT lines of them and
+    # one counting the rest.
+    def findings_of(context, findings)
+      findings.texts.each { problem("#{context}: #{_1}") }
+      problem("#{context}: #{findings.more} more problems") if findings.more.positive?
     end
+
+    def problems_of(context, texts) = findings_of(context, Findings.of(texts))
   end
 
   # The inode scan (design-ufs.md, Verification, Inode scan): claims the
@@ -1374,12 +1452,13 @@ module UfsInspect
   # area and claims what they hold. `run` returns the Census.
   class Scanner
     # What claiming part of an inode gives: the fragments claimed (nil when
-    # a read failed) and the problems met.
+    # a read failed) and the problems met, as Findings, so a tree that
+    # breaks a rule at every pointer costs constant work per pointer.
     Claimed = Data.define(:frags, :problems) do
-      def self.problem(text) = new(frags: 0, problems: [text])
+      def self.problem(text) = new(frags: 0, problems: Findings.of([text]))
       def +(other) = with(frags: frags && other.frags && frags + other.frags, problems: problems + other.problems)
     end
-    Claimed::NONE = Claimed.new(frags: 0, problems: []).freeze
+    Claimed::NONE = Claimed.new(frags: 0, problems: Findings::NONE).freeze
 
     def initialize(volume:, sb:, geo:, report:, list: false)
       @volume = volume
@@ -1388,6 +1467,7 @@ module UfsInspect
       @report = report
       @list = list
       @census = Census.new(geo)
+      @clean = Bits.new(geo.inodes)
       @snapinum = sb.fs_snapinum.take_while(&:nonzero?)
       @initialized = 0
     end
@@ -1397,11 +1477,21 @@ module UfsInspect
       @geo.ncg.times { scan_group(_1) }
       check_snapshot_list
       print_summary
+      settle_ownership
       @census
     rescue Overclaimed => e
       @report.problem("ownership: #{e.message}; the scan stopped")
       gap(:inodes, "the scan stopped before every inode was read")
       @census
+    end
+
+    # One inode checked as the scan checks it, against the format's claims
+    # alone (--inode): its problems, and whether its content may be read.
+    # `observe` sees each event of the pointer tree as it is claimed.
+    def check_alone(inode, &observe)
+      claim_format
+      problems = check_inode(inode, &observe)
+      [problems, @clean.set?(inode.ino)]
     end
 
     private
@@ -1459,26 +1549,43 @@ module UfsInspect
       nil
     end
 
-    # Checks one allocated inode and claims what it holds. An inode whose
-    # tree and attribute area raised no problem and whose size is within
-    # its kind's limit is marked readable: only such content is ever read,
-    # so every later read is bounded by the claims, hence by fs_size.
     def scan_inode(inode)
       return check_unallocated(inode) unless inode.allocated?
 
       @census.add(inode)
       list(inode) if @list
-      problems = InodeRules.failures(inode, geo: @geo, hashes: @sb.keeps_hash?(CK_INODE))
       refuse_link(inode)
-      if snapshot?(inode)
-        gap(:claims, "inode #{inode.ino} is a snapshot; its claims are not read")
-      elsif inode.kind
-        claimed = claim_inode(inode)
-        held = claimed.problems + block_count_problems(inode, claimed.frags)
-        @census.readable(inode.ino) if held.empty? && InodeRules.size_failures(inode, @geo).empty?
-        problems += held
-      end
-      @report.problems_of("inode #{inode.ino}", problems)
+      gap(:claims, "inode #{inode.ino} is a snapshot; its claims are not read") if snapshot?(inode)
+      @report.findings_of("inode #{inode.ino}", check_inode(inode))
+    end
+
+    # The problems of one allocated inode: the rules of its fields and,
+    # unless it is a snapshot, of claiming what it holds. An inode whose
+    # tree and attribute area raised no problem and whose size is within its
+    # kind's limit is clean; settle_ownership decides whether the clean
+    # inodes are readable. Only readable content is ever read, so every
+    # later read is bounded by the claims, hence by fs_size.
+    def check_inode(inode, &observe)
+      problems = Findings.of(InodeRules.failures(inode, geo: @geo, hashes: @sb.keeps_hash?(CK_INODE)))
+      return problems if snapshot?(inode) || !inode.kind
+
+      claimed = claim_inode(inode, &observe)
+      held = claimed.problems + Findings.of(block_count_problems(inode, claimed.frags))
+      @clean.set(inode.ino) if held.empty? && InodeRules.size_failures(inode, @geo).empty?
+      problems + held
+    end
+
+    # Settles which inodes may be read, once every claim is known
+    # (design-ufs.md, Verification: ownership before content). A clean
+    # inode met no earlier claim, but a later inode may still share its
+    # fragments, and the claim map does not record whose they were. So the
+    # clean inodes are readable only when no fragment was claimed twice;
+    # otherwise the volume already fails, and no content is read.
+    def settle_ownership
+      return @census.settle(@clean) unless @census.claims.shared?
+
+      @report.gap("content is not read: some fragments have two owners")
+      @census.settle(Bits.new(@geo.inodes))
     end
 
     # A target of zero bytes or beyond the common limit cannot be read
@@ -1489,12 +1596,8 @@ module UfsInspect
       @report.refuse("inode #{inode.ino}: symbolic link target of #{inode.size} bytes")
     end
 
-    # fsck_ffs reports an unallocated inode with a size or a pointer as
-    # partially allocated.
     def check_unallocated(inode)
-      return if inode.size.zero? && inode.pointers.all?(&:zero?)
-
-      @report.problem("inode #{inode.ino}: unallocated, with size #{inode.size} or a nonzero pointer")
+      InodeRules.unallocated_failures(inode).each { @report.problem("inode #{inode.ino}: #{_1}") }
     end
 
     def snapshot?(inode) = inode.di.di_flags.anybits?(SF_SNAPSHOT) || @snapinum.include?(inode.ino)
@@ -1510,19 +1613,21 @@ module UfsInspect
 
     # Claims everything the inode holds. A failed read leaves the fragment
     # count unknown (nil).
-    def claim_inode(inode)
-      tree = InodeRules.mapped?(inode, @geo) ? claim_tree(inode) : Claimed::NONE
+    def claim_inode(inode, &observe)
+      tree = InodeRules.mapped?(inode, @geo) ? claim_tree(inode, &observe) : Claimed::NONE
       tree + claim_attributes(inode)
     rescue Error => e
-      Claimed.new(frags: nil, problems: [e.message])
+      Claimed.new(frags: nil, problems: Findings.of([e.message]))
     end
 
     # A directory has no holes, and the last block of every mapped inode is
-    # allocated (design-ufs.md, Content mapping).
-    def claim_tree(inode)
+    # allocated (design-ufs.md, Content mapping). `observe` sees each event
+    # before it is claimed.
+    def claim_tree(inode, &observe)
       claimed = Claimed::NONE
       last = nil
       BlockMap.new(volume: @volume, geo: @geo, size: inode.size, pointers: inode.pointers).each do |event|
+        observe&.call(event)
         case event
         in [:data, lbn, frag, count]
           claimed += take(frag, count)
@@ -1543,8 +1648,9 @@ module UfsInspect
 
     def take(frag, count)
       overlap = @census.claims.claim(frag, count)
-      problems = overlap.positive? ? ["fragments #{frag}+#{count} overlap #{overlap} claimed before"] : []
-      Claimed.new(frags: count, problems:)
+      return Claimed.new(frags: count, problems: Findings::NONE) if overlap.zero?
+
+      Claimed.new(frags: count, problems: Findings.of(["fragments #{frag}+#{count} overlap #{overlap} claimed before"]))
     end
 
     # The UFS2 attribute area: the pointers its size requires are valid
@@ -1608,7 +1714,9 @@ module UfsInspect
   # directory is entered once, only when its `..` names the directory whose
   # record led to it, and only when the scan found its claims exclusive, so
   # a cycle or a second path ends in a problem line rather than a loop and
-  # the bytes read are bounded by the claims. Every record naming an
+  # the bytes read are bounded by the claims. The records the walk keeps
+  # are bounded too: it stops, incomplete, once it has read MAX_RECORDS
+  # records or MAX_NAME_BYTES of their names. Every record naming an
   # allocated inode is counted, `.` and `..` included. `entries` holds one
   # Entry per name, the root's first; a path is the chain of its parents'
   # names, built only when --tree prints it.
@@ -1629,11 +1737,14 @@ module UfsInspect
       @entered = {}
       @entries = [Entry.new(parent: nil, name: "".b, ino: ROOT_INO)]
       @complete = true
+      @records_left = MAX_RECORDS
+      @name_bytes_left = MAX_NAME_BYTES
+      @targets = {}
     end
 
     def walk
       stack = [Visit.new(ino: ROOT_INO, parent: ROOT_INO, entry: 0, depth: 0)]
-      stack.concat(enter(stack.pop)) until stack.empty?
+      stack.concat(enter(stack.pop)) until stack.empty? || spent?
       @report.say("directories #{@entered.size}")
       @report.say("names #{@entries.size}")
       self
@@ -1643,23 +1754,29 @@ module UfsInspect
     # named, its link count equals its records, and a directory other than
     # the root has exactly one record besides `.` and `..`. A record the walk
     # refused (a repeated name, say) still counts toward the link count.
+    # The problems are folded into Findings inode by inode, so a volume of
+    # unnamed inodes keeps only the texts printed.
     def check_references
       return @report.gap("references are not checked: the walk did not enter every directory") unless @complete
 
-      problems = @census.allocated.flat_map do |ino, entry|
-        count = @refs[ino]
-        next ["inode #{ino} (#{entry.kind || 'none'}) is allocated and no record names it"] if count.zero?
-
-        [
-          count != entry.nlink && "inode #{ino}: di_nlink #{entry.nlink}, #{count} records name it",
-          entry.type_bits == IFDIR && ino != ROOT_INO && @parent_records[ino] != 1 &&
-            "directory #{ino} has #{@parent_records[ino]} accepted records besides . and .."
-        ].grep(String)
+      findings = @census.allocated.reduce(Findings::NONE) do |found, (ino, entry)|
+        found + Findings.of(reference_problems(ino, entry))
       end
-      @report.problems_of("references", problems)
+      @report.findings_of("references", findings)
     end
 
     private
+
+    def reference_problems(ino, entry)
+      count = @refs[ino]
+      return ["inode #{ino} (#{entry.kind || 'none'}) is allocated and no record names it"] if count.zero?
+
+      [
+        count != entry.nlink && "inode #{ino}: di_nlink #{entry.nlink}, #{count} records name it",
+        entry.type_bits == IFDIR && ino != ROOT_INO && @parent_records[ino] != 1 &&
+          "directory #{ino} has #{@parent_records[ino]} accepted records besides . and .."
+      ].grep(String)
+    end
 
     # Decodes one directory and returns the visits of its subdirectories;
     # every early return enters nothing below it.
@@ -1672,8 +1789,8 @@ module UfsInspect
       return unread(context) unless @census.readable?(visit.ino)
 
       records, problems = read_records(visit.ino)
-      whiteouts, records = records.partition { _1.type == DT_WHT && _1.ino == WHITEOUT_INO }
-      refuse_whiteouts(context, whiteouts)
+      return stop(context) if spent?
+
       dots = dot_problems(visit, records)
       return no_children(context, problems + dots) unless dots.empty?
 
@@ -1691,11 +1808,27 @@ module UfsInspect
       []
     end
 
-    # A directory whose claims the scan found broken is not read, so the
+    # A directory the scan did not settle as readable is not read, so the
     # records below it are unknown and the references are not judged.
     def unread(context)
       @complete = false
-      no_children(context, ["not read: the scan found its claims broken"])
+      no_children(context, ["not read: the scan did not settle it as readable"])
+    end
+
+    # The budgets are spent: the walk stops here and the references are
+    # not judged.
+    def stop(context)
+      @complete = false
+      @report.gap("#{context}: the walk has read #{MAX_RECORDS} records or #{MAX_NAME_BYTES} bytes of names; it stops")
+      []
+    end
+
+    def spent? = @records_left.negative? || @name_bytes_left.negative?
+
+    # Takes one chunk's records from the walk's budgets.
+    def spend(records)
+      @records_left -= records.size
+      @name_bytes_left -= records.sum { _1.name.bytesize }
     end
 
     def no_children(context, problems)
@@ -1710,7 +1843,9 @@ module UfsInspect
     end
 
     # The directory's records in order, and the problems met reading them.
-    # Reading stops once a directory has more problems than are printed.
+    # Reading stops once a directory has more problems than are printed,
+    # and once the walk's budgets are spent: each chunk is charged as it is
+    # parsed, so the records kept exceed the budget by one chunk at most.
     def read_records(ino)
       records = []
       problems = []
@@ -1718,13 +1853,14 @@ module UfsInspect
       offset = 0
       UfsInspect.each_content(@volume, @geo, UfsInspect.read_inode(@volume, @geo, ino)) do |piece|
         buffer << piece
-        while buffer.bytesize >= DIRBLKSIZ
+        while buffer.bytesize >= DIRBLKSIZ && !spent?
           chunk_records, broken = UfsInspect.parse_chunk(buffer.slice!(0, DIRBLKSIZ), base: offset)
+          spend(chunk_records)
           records.concat(chunk_records)
           problems << broken if broken
           offset += DIRBLKSIZ
         end
-        break if problems.size > PROBLEMS_PER_OBJECT
+        break if spent? || problems.size > PROBLEMS_PER_OBJECT
       end
       [records, problems]
     rescue Error => e
@@ -1743,22 +1879,18 @@ module UfsInspect
       ].grep(String)
     end
 
-    # The rules every live record obeys: a name of 1 to 255 bytes without
-    # NUL or `/` and followed by NUL, an allocated inode, and the inode's
-    # type. Type 0 is a failure under verification, as in fsck_ffs.
+    # The rules a record obeys on its own (UfsInspect.record_failures), and
+    # for a record other than a whiteout an allocated inode of its type;
+    # type 0 is a failure under verification, as in fsck_ffs.
     def record_problems(rec)
-      where = "record #{rec.name.dump} at #{rec.offset}"
       target = @census.allocated[rec.ino]
-      [
-        rec.name.empty? && "#{where}: empty name",
-        (rec.name.include?("\0") || rec.name.include?("/")) && "#{where}: the name holds NUL or /",
-        rec.nul.nonzero? && "#{where}: the name is not followed by a NUL byte",
-        (rec.type == DT_WHT || rec.ino == WHITEOUT_INO) && "#{where}: type #{rec.type} with inode #{rec.ino}",
-        !target && "#{where}: inode #{rec.ino} is not an allocated inode",
-        target && rec.type.zero? && "#{where}: type 0",
+      texts = UfsInspect.record_failures(rec) + [
+        !rec.whiteout? && !target && "inode #{rec.ino} is not an allocated inode",
+        target && rec.type.zero? && "type 0",
         target && rec.type.nonzero? && rec.type != target.type_bits >> 12 &&
-          "#{where}: type #{rec.type}, the inode is a #{target.kind || 'none'}"
+          "type #{rec.type}, the inode is a #{target.kind || 'none'}"
       ].grep(String)
+      texts.map { "record #{rec.name.dump} at #{rec.offset}: #{_1}" }
     end
 
     # A record of type 4 or 0 takes its inode number as a second comparison
@@ -1768,14 +1900,44 @@ module UfsInspect
     # Records the names below `.` and `..` and returns the visits of the
     # subdirectories. A further `.` or `..`, a record naming the directory or
     # its parent, a repeated name and a repeated directory key are refused
-    # and not followed.
+    # and not followed; a whiteout takes part in these rules as any name
+    # does, and only one that passes them is classified as unsupported. A
+    # symbolic link's target is checked for each name it has.
     def children(visit, records, context)
       names = records.map(&:name).tally
       keys = records.select { directory_key?(_1) }.map(&:ino).tally
-      texts = records.to_h { [_1, refusal(_1, visit:, names:, keys:)] }
-      refused, accepted = records.partition { texts[_1] }
-      @report.problems_of(context, refused.map { texts[_1] }.uniq)
-      accepted.filter_map { child(visit, _1) }
+      refusals = records.map { refusal(_1, visit:, names:, keys:) }
+      accepted = records.zip(refusals).filter_map { |rec, refused| rec unless refused }
+      whiteouts, live = accepted.partition(&:whiteout?)
+      @report.problems_of(context, refusals.compact.uniq + live.filter_map { target_problem(_1) })
+      refuse_whiteouts(context, whiteouts)
+      live.filter_map { child(visit, _1) }
+    end
+
+    # The walk checks a mapped symbolic link's target for each of its names,
+    # as reading does (design-ufs.md, Verification): a problem text, or nil.
+    # The target is read once per inode and its verdict kept, so a link
+    # named a million times is read once.
+    def target_problem(rec)
+      return unless @census.allocated[rec.ino]&.type_bits == IFLNK
+
+      failure = @targets.fetch(rec.ino) { @targets[rec.ino] = target_failure(rec.ino) }
+      failure && "record #{rec.name.dump} at #{rec.offset}: symbolic link #{rec.ino}: #{failure}"
+    end
+
+    # Why a link's mapped target cannot be delivered, or nil. An inline
+    # target was checked with its inode; a target the scan refused as too
+    # long, or found unreadable, is not read here.
+    def target_failure(ino)
+      return unless @census.readable?(ino)
+
+      inode = UfsInspect.read_inode(@volume, @geo, ino)
+      return if InodeRules.inline_link?(inode, @geo) || inode.size > SYMLINK_MAX
+
+      UfsInspect.mapped_target(@volume, @geo, inode)
+      nil
+    rescue Error => e
+      e.message
     end
 
     # Why a record is refused, or nil.
@@ -1915,9 +2077,8 @@ module UfsInspect
     def target(inode)
       return inode.pointer_area.byteslice(0, inode.size) if InodeRules.inline_link?(inode, @geo)
       raise Error, "claims not verified" unless @census.readable?(inode.ino)
-      raise Error, "target of #{inode.size} bytes" if inode.size > SYMLINK_MAX
 
-      UfsInspect.read_content(@volume, @geo, inode, limit: SYMLINK_MAX)
+      UfsInspect.mapped_target(@volume, @geo, inode)
     end
   end
 
@@ -1953,9 +2114,10 @@ module UfsInspect
       print_superblock_hash(sb, location)
       geo = validate_geometry(sb)
       print_recovery_record(sb)
-      return dump_inode(sb, geo) if @inode
+      bounded = within_limits?(geo)
+      return dump_inode(sb, geo, bounded:) if @inode
 
-      @census = scan(sb, geo)
+      @census = scan(sb, geo) if bounded
       walk_namespace(geo) if @census
       totals = walk_groups(sb:, geo:)
       print_totals(sb, totals) if totals
@@ -2128,20 +2290,25 @@ module UfsInspect
 
     # ---- inodes and namespace -----------------------------------------------
 
-    # The inode scan, or nil when the volume is past the inspector's limits.
-    def scan(sb, geo)
-      section("inodes")
+    # Whether the volume is within the inspector's limits, checked once
+    # before any mode walks an inode: every claim map and allocation bitmap
+    # is sized from fs_size and the inode count, which the limits bound, and
+    # the claims bound every read by fs_size, which must then be the image's
+    # size and no more.
+    def within_limits?(geo)
       if geo.size > MAX_CLAIM_FRAGS || geo.inodes > MAX_INODES
         @report.gap("#{geo.size} fragments and #{geo.inodes} inodes exceed the inspector's limits " \
                     "(#{MAX_CLAIM_FRAGS} and #{MAX_INODES}); inodes, directories and maps are not checked")
-        return
+        return false
       end
-      # The claims bound every read by fs_size, which must then be the
-      # image's size and no more.
-      unless geo.bytes(geo.size) <= @volume.size
-        @report.gap("the volume is shorter than it declares; inodes, directories and maps are not checked")
-        return
-      end
+      return true if geo.bytes(geo.size) <= @volume.size
+
+      @report.gap("the volume is shorter than it declares; inodes, directories and maps are not checked")
+      false
+    end
+
+    def scan(sb, geo)
+      section("inodes")
       Scanner.new(volume: @volume, sb:, geo:, report: @report, list: @list).run
     end
 
@@ -2157,10 +2324,12 @@ module UfsInspect
       Tree.new(volume: @volume, geo:, census: @census, report: @report).lines(namespace.entries).each { say(_1) }
     end
 
-    # --inode N: the inode's fields, the rules it breaks on its own, its
-    # pointer tree with data runs coalesced, its attribute area and, for a
-    # directory, its records.
-    def dump_inode(sb, geo)
+    # --inode N: the inode's fields, its pointer tree with data runs
+    # coalesced, its attribute area and, for a directory, its records. The
+    # inode is checked by the scan's own rules (Scanner#check_alone), so it
+    # breaks the same rules there and here, as problem lines. Past the
+    # inspector's limits (`bounded` false) only its fields are checked.
+    def dump_inode(sb, geo, bounded:)
       ino = @inode
       raise Error, "inode #{ino} does not exist (#{geo.inodes} inodes)" unless ino < geo.inodes
 
@@ -2171,13 +2340,14 @@ module UfsInspect
 
       inode.fields.each { |field| Fmt.field_lines(field, inode.di.public_send(field.name)).each { say("#{_1} #{_2}") } }
       say("kind #{inode.kind || 'none'}")
-      InodeRules.failures(inode, geo:, hashes: sb.keeps_hash?(CK_INODE)).each { problem("inode #{ino}: #{_1}") }
-      return unless inode.allocated? && inode.kind
+      return @report.problems_of("inode #{ino}", InodeRules.unallocated_failures(inode)) unless inode.allocated?
+      return @report.problems_of("inode #{ino}", InodeRules.failures(inode, geo:, hashes: sb.keeps_hash?(CK_INODE))) unless bounded
 
-      sound = InodeRules.mapped?(inode, geo) && dump_block_map(geo, inode)
+      problems, readable = dump_block_map(sb, geo, inode)
       InodeRules.ea_frags(inode, geo).each_with_index { |(ptr, count), i| say("attribute_pointer #{i} #{ptr} frags=#{count}") }
+      @report.findings_of("inode #{ino}", problems)
       return unless inode.dir?
-      return say("records not read: the block map is not sound") unless sound && inode.size <= DIR_SIZE_MAX
+      return say("records not read: the scan would not read them") unless readable
 
       dump_records(geo, inode)
     end
@@ -2223,50 +2393,52 @@ module UfsInspect
       end
     end
 
-    # Prints the inode's pointer tree and returns whether it is sound: every
-    # pointer valid, no fragment claimed twice, no hole in a directory. The
-    # walk claims each run in a claim map of its own, so a tree whose
-    # pointers repeat stops once its claims outnumber fs_size.
-    def dump_block_map(geo, inode)
-      section("block map #{inode.ino}")
-      claims = ClaimMap.new(geo.size)
-      runs = []
-      sound = true
-      BlockMap.new(volume: @volume, geo:, size: inode.size, pointers: inode.pointers).each do |event|
+    # Checks the inode as the scan does, against the format's claims alone,
+    # and prints its pointer tree from that walk: [problems, readable]. A run
+    # is printed once the next cannot extend it, so only one run is held. A
+    # tree whose claims outnumber fs_size stops the walk.
+    def dump_block_map(sb, geo, inode)
+      section("block map #{inode.ino}") if inode.kind && InodeRules.mapped?(inode, geo)
+      pending = nil
+      scanner = Scanner.new(volume: @volume, sb:, geo:, report: @report)
+      checked = scanner.check_alone(inode) do |event|
         run = MapRun.from(event)
-        # Every run is claimed, sound or not, so a looping tree reaches
-        # Overclaimed.
-        overlap = run.frags.positive? ? claims.claim(run.frag, run.frags) : 0
-        sound &&= overlap.zero? && run.kind != :problem && !(run.kind == :hole && inode.dir?)
-        if runs.last&.continued_by?(run)
-          runs[-1] = runs.last.merge(run)
+        if pending&.continued_by?(run)
+          pending = pending.merge(run)
         else
-          runs << run
+          say(pending.to_s) if pending
+          pending = run
         end
       end
-      runs.each { say(_1.to_s) }
-      sound
-    rescue Error, Overclaimed => e
-      runs.each { say(_1.to_s) }
-      problem("inode #{inode.ino}: #{e.message}")
-      false
+      say(pending.to_s) if pending
+      checked
+    rescue Overclaimed => e
+      say(pending.to_s) if pending
+      fields = InodeRules.failures(inode, geo:, hashes: sb.keeps_hash?(CK_INODE))
+      [Findings.of(fields + ["ownership: #{e.message}; the walk stopped"]), false]
     end
 
+    # Prints the directory's records chunk by chunk; a chunk whose records
+    # do not tile it, and a record that breaks the rules it obeys on its own,
+    # are problems.
     def dump_records(geo, inode)
       section("records #{inode.ino}")
       offset = 0
       buffer = +"".b
+      findings = Findings::NONE
       UfsInspect.each_content(@volume, geo, inode) do |piece|
         buffer << piece
         while buffer.bytesize >= DIRBLKSIZ
           records, broken = UfsInspect.parse_chunk(buffer.slice!(0, DIRBLKSIZ), base: offset)
           records.each { say("record #{_1.offset} ino=#{_1.ino} reclen=#{_1.reclen} type=#{_1.type} name=#{_1.name.dump}") }
-          say("record problem: #{broken}") if broken
+          texts = records.flat_map { |rec| UfsInspect.record_failures(rec).map { "record #{rec.offset}: #{_1}" } }
+          findings += Findings.of(texts + [broken].compact)
           offset += DIRBLKSIZ
         end
       end
+      @report.findings_of("inode #{inode.ino} records", findings)
     rescue Error => e
-      problem("inode #{inode.ino}: #{e.message}")
+      @report.findings_of("inode #{inode.ino} records", findings + Findings.of([e.message]))
     end
 
     # ---- groups ------------------------------------------------------------
