@@ -72,12 +72,14 @@
  *   stops where a group would become smaller than that metadata, which
  *   the original passes on small volumes at small block sizes, writing
  *   groups shorter than their own header offsets or dividing by zero.
- *   It returns FSIMG_ERANGE with *needp the size at which the last group
- *   of the unshrunk geometry holds its metadata;
- * - a summary area that would extend past group 0's data area, which the
+ *   It returns FSIMG_ERANGE with *needp the next fragment count, as no
+ *   closed form gives the next size whose groups fit;
+ * - a summary area that would reach the end of group 0, which the
  *   original writes and FreeBSD's validate_sblock() refuses, returns
  *   FSIMG_ERANGE: with *needp the fragments it needs when the volume ends
- *   inside it, and as a volume too large for its sizes otherwise;
+ *   inside it, the next fragment count when the groups stopped growing
+ *   at the volume's size (MINCYLGRPS), and as a volume too large for its
+ *   sizes when they stopped at their header's limit;
  * - the bytes per inode, minfpg, lastminfpg, the group count and the
  *   metaspace product are computed in 64 bits in place of int and long,
  *   with the same values wherever the original does not overflow;
@@ -235,9 +237,11 @@ fsimg_ufs_cg_clusters(const struct fs *fs, const uint8_t *mapp,
  * superblock of a UFS2 volume of fssize 512-byte sectors, block size bsize
  * and fragment size fsize, at *densityp bytes per inode, zero selecting
  * newfs's default. On FSIMG_OK *densityp holds the bytes per inode the
- * derivation reached. On FSIMG_ERANGE *needp is the volume's minimum in
- * fragments when the volume is below it, and zero when the volume is too
- * large for the sizes; *what names the failed rule either way.
+ * derivation reached. On FSIMG_ERANGE *needp is nonzero when the volume
+ * is too small for its own metadata: the size in fragments to try next,
+ * where no smaller size above this one derives. It is zero when the
+ * volume is too large for the sizes; *what names the failed rule either
+ * way.
  *
  * The derivation chooses the fragments and inodes per group: first the
  * smallest group meeting the density whose header fits a block, lowering
@@ -250,9 +254,10 @@ fsimg_ufs_mkfs_geometry(struct fs *fs, int64_t fssize, int32_t bsize,
     int32_t fsize, int32_t *densityp, int64_t *needp, const char **what)
 {
 	int64_t density, fragsperinode, minfragsperinode, maxinum;
-	int64_t minfpg, lastminfpg, optimalfpg, optimallastfpg;
+	int64_t minfpg, lastminfpg;
 	int64_t ncg, cssize, csfrags;
 	uint64_t sizepb;
+	bool groupsfew = false;	/* growth stopped at MINCYLGRPS groups */
 	int i;
 
 	*needp = 0;
@@ -379,8 +384,10 @@ fsimg_ufs_mkfs_geometry(struct fs *fs, int64_t fssize, int32_t bsize,
 	for ( ; fs->fs_fpg < MAXBLKSPERCG; fs->fs_fpg += fs->fs_frag) {
 		fs->fs_ipg = roundup(howmany(fs->fs_fpg, fragsperinode),
 		    INOPB(fs));
-		if (fs->fs_size / fs->fs_fpg < MINCYLGRPS)
+		if (fs->fs_size / fs->fs_fpg < MINCYLGRPS) {
+			groupsfew = true;
 			break;
+		}
 		if (CGSIZE(fs) < (uint64_t)fs->fs_bsize - CGSIZEFUDGE)
 			continue;
 		if (CGSIZE(fs) == (uint64_t)fs->fs_bsize - CGSIZEFUDGE)
@@ -396,9 +403,6 @@ fsimg_ufs_mkfs_geometry(struct fs *fs, int64_t fssize, int32_t bsize,
 	 * per cylinder group which will have the effect of moving more
 	 * blocks into the last cylinder group.
 	 */
-	optimalfpg = fs->fs_fpg;
-	optimallastfpg = roundup(fs->fs_iblkno + fs->fs_ipg / INOPF(fs),
-	    fs->fs_frag);
 	for (;;) {
 		ncg = howmany(fs->fs_size, fs->fs_fpg);
 		lastminfpg = roundup(fs->fs_iblkno +
@@ -412,8 +416,7 @@ fsimg_ufs_mkfs_geometry(struct fs *fs, int64_t fssize, int32_t bsize,
 		    fs->fs_size % fs->fs_fpg == 0)
 			break;
 		if (fs->fs_fpg - fs->fs_frag < lastminfpg) {
-			*needp = (fs->fs_size / optimalfpg) * optimalfpg +
-			    optimallastfpg;
+			*needp = fs->fs_size + 1;
 			*what = "no group size leaves the last group its "
 			    "metadata";
 			return (FSIMG_ERANGE);
@@ -446,8 +449,16 @@ fsimg_ufs_mkfs_geometry(struct fs *fs, int64_t fssize, int32_t bsize,
 		*what = "volume below the minimum its summary area needs";
 		return (FSIMG_ERANGE);
 	}
-	if (fs->fs_csaddr + csfrags > fs->fs_fpg) {
-		*what = "summary area larger than group 0's data area";
+	/*
+	 * validate_sblock() refuses a summary area ending at the group's end
+	 * as well as past it. Groups that stopped growing at the volume's size
+	 * are larger on a larger volume, so the volume is too small; groups
+	 * that stopped at their header's limit are not, so it is too large.
+	 */
+	if (fs->fs_csaddr + csfrags >= fs->fs_fpg) {
+		if (groupsfew)
+			*needp = fs->fs_size + 1;
+		*what = "summary area not within group 0's data area";
 		return (FSIMG_ERANGE);
 	}
 	fs->fs_sbsize = fragroundup(fs, UFS_SBLOCK_BYTES);

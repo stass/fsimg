@@ -526,19 +526,19 @@ position; row `r` is inode `r + 2`. Planning runs these passes:
    the final position `F`.
 3. **Geometry and sizing.** `ufs_plan_geometry()` runs the imported
    derivation for a volume size and the fixed sizes. It returns a
-   `ufs_geometry_t`; or *too small*, with the
-   [minimum volume](design-ufs.md#geometry) in fragments, which is the
-   derivation's need or eight blocks, whichever is larger; or an error:
+   `ufs_geometry_t`; or [*too small*](design-ufs.md#geometry), with the
+   next size to try in fragments, the derivation's need or eight blocks,
+   whichever is larger; or an error:
    `FSIMG_EINVAL` for an explicit density the
    derivation changed, `FSIMG_ERANGE` for a volume too large for the
    sizes. The plan [fits](design-ufs.md#settings-and-sizing) when the
    inodes hold `n + 2`
-   and the sequence holds `F` and the free reserve. An exact size is
-   derived once, and one that is too small or does not fit is
-   `FSIMG_ERANGE`. Automatic sizing is one loop: it starts from the bytes
-   of `F` and the reserve, and a candidate that is too small is raised to
-   the reported minimum, one that does not fit by the fragments and inodes
-   it lacks, at least one fragment; the first fit wins. Every step raises
+   and the sequence holds `F` and the free reserve. Sizing is one loop:
+   it starts from the exact size, or from the bytes of `F` and the
+   reserve, and a candidate that is too small is raised to the reported
+   next size, one that does not fit by the fragments and inodes it lacks,
+   at least one fragment; the first fit wins. An exact size that is not
+   that fit is `FSIMG_ERANGE` naming it. Every step raises
    the candidate, so the loop ends at a fit or at the `FSIMG_ERANGE` of a
    volume too large for the sizes. Under minimization with an unset
    density, each candidate first bisects the density over the fragment
@@ -546,9 +546,12 @@ position; row `r` is inode `r + 2`. Planning runs these passes:
    probes, each one derivation. The bisection keeps a lower bound whose
    derivation gives `n + 2` inodes and an upper bound whose derivation
    does not, and returns the lower bound when the two are adjacent
-   multiples. The two ends are probed first: a candidate that lacks the
-   inodes at one fragment has no density and is raised as one that does
-   not fit, and one that has them at the last multiple takes it. Neither
+   multiples. The two ends are probed first, the last multiple before
+   one fragment: a candidate that has the inodes at the last multiple
+   takes it, and one that lacks them at both ends has no density and is
+   raised as one that does not fit. A small candidate can be too small
+   for its metadata at one fragment per inode and not at the last
+   multiple, so the first probe decides nothing about the second. Neither
    the loop nor the bisection assumes a
    [monotone fit](design-ufs.md#settings-and-sizing): the loop returns its
    first fit, which is not claimed to be the smallest volume, and the
@@ -683,7 +686,7 @@ Writer:
 | --- | --- |
 | A setting outside its rule; an explicit density the derivation changes; a label outside the set; an unset identifier outside reproducible mode | `FSIMG_EINVAL` |
 | Writing `ufs1`; a kind the profile lacks, from the common capability check; a file above the size limit; a directory above `0x7fffffff` bytes or past the link limit | `FSIMG_EUNSUPPORTED` |
-| An exact size that does not hold the plan or is below the [minimum volume](design-ufs.md#geometry); a volume too large for its block and fragment sizes | `FSIMG_ERANGE` |
+| An exact size that does not hold the plan or is [too small](design-ufs.md#geometry) for its metadata, naming the size the search from it fits at; a volume too large for its block and fragment sizes | `FSIMG_ERANGE` |
 | A source that changes between planning and emission | `FSIMG_ESOURCE_CHANGED` |
 | A derived superblock the validation refuses; overlapping claims at emission | `FSIMG_ESTATE` |
 | A placed copy whose regions fail its preflight, or whose second run leaves the volume or ends before the bytes do, from the [common copy](design-emission.md#placed-copy) | `FSIMG_ECORRUPT` |
@@ -717,7 +720,7 @@ programs below. The pairs this design adds prove each construction ran:
 | Unused slots scanned in hand | A file ending inside an indirect block verifies | An empty file with a nonzero direct pointer, and a nonzero entry after the last one needed: `FSIMG_ECORRUPT` with no further read |
 | Scan bounded by the volume | A volume with every fragment claimed verifies | A double-indirect block whose entries all name one indirect block: `FSIMG_ECORRUPT` in pass 1, under a work budget the unbounded walk would exhaust |
 | One record per directory | A directory of a thousand subdirectories | Forty nested directories, each named twice by its parent: `FSIMG_ECORRUPT` at the root's preparation |
-| Sizes fixed, sizing recovers | An empty catalog sizes automatically from a candidate below the minimum, at the default sizes and at 65536-byte blocks with 8192-byte fragments. The test takes the derivation's own need from `fsimg_ufs_mkfs_geometry()`, expects the minimum `ufs_plan_geometry()` reports to be the larger of that need and eight blocks, and expects the sized volume to be no smaller. At the default sizes the need is 48 fragments, six blocks, the size from which `newfs -N` accepts a UFS2 volume (E1), so the reported minimum there is the eight-block floor | An exact size one fragment below the reported minimum at each pair, and a volume too large for 4096-byte blocks, set and defaulted: `FSIMG_ERANGE` |
+| Sizes fixed, sizing recovers | An empty catalog and a one-file catalog size automatically at every size pair, 512/4096, 1024/4096, 2048/4096, 4096/4096, 1024/8192, 2048/16384, 4096/32768, 8192/65536 and 65536/65536, each to a volume that verifies; over every volume size up to a bound, the derivation's next size for a too-small volume is above it and at most the next size that derives, and the validation accepts every superblock the derivation returns. At the default sizes the derivation needs 50 fragments, 48 of them the size from which `newfs -N` accepts a UFS2 volume, so the eight-block floor binds | An exact size one fragment below each automatic size: `FSIMG_ERANGE` naming the automatic size; a volume too large for 4096-byte blocks, set and defaulted: `FSIMG_ERANGE` |
 | Placed copy preflight | A file with indirect blocks copies in constant memory | A callback stubbed to give a last region past the volume: `FSIMG_ECORRUPT` before the source opens |
 | Buffers zeroed per block | An indirect block with one pointer, written after a full one, is zero past the pointer | The reset stubbed out: the comparison with the generator names the block |
 | Unclean is never certified | A clean volume completes | The same volume with the clean byte cleared, hash recomputed: incomplete naming the state |

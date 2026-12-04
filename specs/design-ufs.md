@@ -198,9 +198,9 @@ The adaptations, each listed in the file it applies to:
 * **No output and no exit.** `validate_sblock()`'s check macros record the
   text of the failed comparison in the error detail instead of printing it,
   and the `newfs` derivation returns `FSIMG_EINVAL` or `FSIMG_ERANGE` where
-  the original prints and exits. For a volume below its minimum it also
-  returns the fragments it needs, which
-  [automatic sizing](#settings-and-sizing) uses.
+  the original prints and exits. For a volume
+  [too small](#geometry) for its own metadata it also returns the next
+  size to try, which the [size search](#settings-and-sizing) uses.
 * **Validation order.** The original `validate_sblock()` records a failed
   fatal check and goes on to the next; the import returns at the first.
   It checks `fs_bsize`, `fs_fsize` and `fs_frag`, then the four shifts
@@ -1559,6 +1559,7 @@ unkeyed, and file data carries none.
 | A byte-swapped magic; an unknown `fs_flags` bit; the 4.2BSD inode format; gjournal on a volume not clean, and on a clean one until E7 confirms that it reads; a NetBSD write-ahead log, in-filesystem quotas or extended-attribute magic; an Apple UFS label; a whiteout entry; reading a snapshot's content; a symbolic-link target of zero or more than 1024 bytes; writing `ufs1` | `FSIMG_EUNSUPPORTED`, naming the feature or entry |
 | The unfinished-`newfs` magic; a failed fatal superblock check; a check-hash mismatch; a UFS1 `fs_old_cpg` outside its range, or group header offsets that end past `fs_cgsize`; a snapshot list entry outside the inode range; a group header whose magic, index or offsets differ from the derived values; an initialized count above `ipg`; an invalid fragment run or negative pointer; a field outside its range; an unknown inode type; a directory record that breaks the entry rules; a hole in a directory; an entry naming an invalid, uninitialized or unallocated inode; a type that disagrees with its inode; a parent-rule violation; a repeated name; a second record for one directory in the same parent; a referenced structure past the end of a truncated volume; and, in verification, any difference between stored and derived group headers, maps, counts, link counts and block counts, a nonzero pointer the size does not require, an overlapping claim or more fragments claimed than the volume has, an unreachable inode, a record of type 0 or without its name's terminator, a snapshot list entry that is not a snapshot, a non-critical superblock finding | `FSIMG_ECORRUPT` |
 | Verification that found nothing but is incomplete: a volume not clean, snapshots, or another reason under [verification](#verification) | `FSIMG_EUNSUPPORTED`, naming the first reason, after every rule has run |
+| Writing: a volume too large for its block and fragment sizes; an exact size [too small](#geometry) for its metadata or not holding the plan, naming the size the [size search](#settings-and-sizing) fits at | `FSIMG_ERANGE` |
 | Memory, scratch, work or time exhausted | The budget's error, never `FSIMG_ECORRUPT` |
 | An I/O failure | The I/O error |
 
@@ -1644,21 +1645,46 @@ the two kinds of input differently:
   default and refuses an explicit one the derivation would change with
   `FSIMG_EINVAL` naming the value it reached.
 
-The **minimum volume** is the larger of two sizes: the fragments the
-derivation needs for one group's metadata, and the eight blocks below
-which `validate_sblock()` refuses `fs_size` [SUB]. The derivation alone
-does not imply the second, at the default sizes among others: its need
-there is 48 fragments, six blocks, the size from which `newfs -N`,
-which runs the derivation and writes nothing, accepts a UFS2 volume,
-and E1 records `newfs -O1` and `makefs` in its UFS1 mode writing
-56-fragment volumes at 8 fragments per block, which FreeBSD then
-refuses to mount or check. The minimum bounds the geometry and says
-nothing of the plan: a volume of that size which does not
-[hold the plan](#settings-and-sizing) is raised or refused as any other
-size is. A volume smaller than the minimum
-is `FSIMG_ERANGE`
-for an exact size; [automatic sizing](#settings-and-sizing) raises its
-candidate to the minimum.
+A volume is **too small** when it has no room for its own metadata:
+below the fragments its last group's header needs; with no group size
+that leaves the last group its header; with a summary area that does not
+end inside group 0, since `validate_sblock()` refuses one that reaches
+the group's end as well as one past it [SUB]; or below the eight blocks
+below which `validate_sblock()` refuses `fs_size` [SUB]. A summary area
+that does not fit is too small only while the groups stopped growing
+because fewer than four would remain, `newfs`'s `MINCYLGRPS`, so a
+larger volume has larger groups. Groups that stopped at a header filling
+its block do not grow with the volume, which then only gains groups and
+summary entries: that volume is too large for its sizes, as above.
+
+For a volume too small, the writer names the next size to try: the
+fragments its last group's header or its summary area needs where the
+derivation's rule gives them, otherwise the next fragment, and at least
+the eight blocks. No size between the candidate and the one named
+derives. Too small is not
+one interval: under four groups the derivation shrinks the groups until
+the last holds its header, which only some sizes allow, so at 4096-byte
+blocks and fragments a volume of 24 fragments derives and those of 33 to
+45 do not. Stepping a fragment at a time finds the next size that derives
+without assuming more, and the steps are bounded by construction: a
+summary area steps only while fewer than four groups remain, below four
+times the largest group a header block maps, and with groups at that
+size fewer consecutive sizes than a group's header fail the last-group
+rule, since a remainder of zero or of at least the header needs no
+shrinking. Each step is one run of the derivation charged to the work
+budget; the longest run measured is 729 steps, at 512-byte fragments,
+4096-byte blocks and the default bytes per inode.
+
+At the default sizes the derivation needs 50 fragments: 48 for the
+group's header, the size from which `newfs -N`, which runs the
+derivation and writes nothing, accepts a UFS2 volume; one for the
+summary area; and one more so that the summary area ends inside the
+group. The eight blocks, 64 fragments, are the larger, and E1 records
+`newfs -O1` and `makefs` in its UFS1 mode writing 56-fragment volumes at
+8 fragments per block, which FreeBSD then refuses to mount or check.
+Being large enough for its metadata says nothing of the plan: a volume
+which does not [hold the plan](#settings-and-sizing) is raised or
+refused as any other size is.
 
 ### Volume
 
@@ -1824,14 +1850,17 @@ A volume holds the plan when both hold:
 `F` depends on the catalog, the block size and the fragment size and not on
 the volume size, because the cursor's steps are the same in every geometry
 of those sizes. Each candidate size therefore costs one run of the
-derivation and no pass over the catalog. Automatic sizing raises the size
-until both hold: a candidate below the [minimum volume](#geometry) is
-raised to that minimum, and any other by what it lacks. Under
+derivation and no pass over the catalog. The size search raises the size
+until both hold: a candidate [too small](#geometry) for its metadata is
+raised to the next size the derivation names, and any other by what it
+lacks, at least a fragment. Automatic sizing starts it from `F` and the
+reserve. Under
 [minimization](design-sizing.md) the bytes per
 inode, when unset, is a fragment multiple at which the derivation yields
 `n + 2` inodes and at whose next multiple it does not, found by
-bisection. An exact size that does not hold the plan
-fails with `FSIMG_ERANGE`.
+bisection. An exact size too small for its metadata or one that does
+not hold the plan fails with `FSIMG_ERANGE`, naming the size at which the
+same search, started from it, fits.
 
 Neither search assumes that fitting is monotone. In the volume size it is
 not: the derivation rounds a group's inodes up to a whole inode block and
@@ -1839,7 +1868,11 @@ resizes the groups so the last one holds its metadata [NF], so one more
 fragment of volume can cost every group an inode block and leave less
 room for data. In the bytes per inode it is not shown to be, since the
 same rounding decides the inode count. The size search therefore returns
-its first fit, which is not claimed to be the smallest volume, and the
+its first fit, which is not claimed to be the smallest volume: its
+too-small steps pass no size that derives at the bytes per inode probed,
+but raising a candidate that derives and does not hold the plan by what
+it lacks can pass a fit, since one more fragment of volume can complete
+a data block or an inode block. The
 bisection's result is the largest fitting bytes per inode only where the
 inode count falls as the value rises. Both results are checked, never
 assumed: a size or a value is used only when its own derivation holds
@@ -1955,7 +1988,7 @@ refusal comes from the rule under test and proves that rule ran.
 | Snapshots and attributes | A volume with two snapshots that hold blocks, listed, with verification incomplete naming the first, payload verification included and no read through a snapshot's pointers; entries with ACLs and user attributes, marked | Reading a snapshot's content; on the snapshot volume, an ordinary file's block count off by one, two ordinary inodes claiming one fragment and a snapshot's link count off by one, each `FSIMG_ECORRUPT`; an attribute size above two blocks; an attribute pointer out of range; under verification, an attribute record with a padding count of 8, one of length 16 with a 1-byte name and a padding count of 255, and one of length 8 with a 1-byte name and a padding count of 1, whose rounded header leaves no byte for padding |
 | Verification | Every clean producer fixture in which `fsck_ffs -fn` reports no inconsistency has the outcome its [profile](#compatibility-profiles) gives it: with a snapshot, incomplete, naming the snapshot's inode; with an empty symbolic link or a whiteout, `FSIMG_EUNSUPPORTED`, naming the entry; under any other refusal the volume-state table names, such as gjournal, the outcome that table gives; every other one verifies, a grown volume whose recovery record holds the earlier group count, a `makefs` volume whose copies equal its primary and a UFS1 volume with 65536-byte blocks among them; a fixture that verifies, with only its clean byte cleared, is incomplete, naming the state; an inline link whose target bytes form valid addresses; a file with an attribute fragment, whose block count includes it; a volume `growfs` has extended, and a generated volume whose summary area lies in its second group | One bit of each map flipped; on the volume with its summary area in the second group, the fragments behind group 0's inode blocks marked used with no claim on them, counts and hashes recomputed; each count off by one; a reserved header byte, an out-of-range rotor and a spare byte of the totals set; a summary entry and a total changed; a link count off by one; a block count off by one, and one that leaves out the attribute fragment; an empty file with a nonzero direct pointer; a nonzero entry after the last needed one of an indirect block; a device with a second nonzero word; two inodes claiming one fragment; a tree whose claims outnumber the volume's fragments, refused before the scan ends; a claim in the boot area; an allocated inode no entry names; a name without its terminator; a snapshot list entry naming an ordinary file; a backup superblock with a changed size, and one whose own flags keep a hash that does not hold; a recovery record with a changed `fs_fpg`, and one with a group count of 0 and of `fs_ncg + 1`; a nonzero UFS1 initialized count; the smallest `newfs` volumes, whose cluster summary `fsck_ffs` reports too; the stale root block count of the volume above; a file ending in a hole |
 | Imported code | `ffs_fragacct()` against a plain count for all 256 map bytes at each fragment count; the block tests at each fragment count; the geometry derivation against `newfs` at every size of E1 | The validation and geometry entry points fuzzed under AddressSanitizer and UndefinedBehaviorSanitizer with finite limits |
-| Writer | Empty, small, deep, wide, sparse and large-file volumes; every kind it writes; every size pair; volumes of one group and of many; the minimum volume at each size pair; byte identity across source order, budget, scratch and time zone; a poison scan of every unwritten byte | Settings out of range, bytes per inode below a fragment and above `2^31 - 1` among them; an explicit bytes per inode the derivation changes; a volume too large for its block and fragment sizes, set and defaulted; a label outside the set; a volume too small; a directory past `0x7fffffff` bytes; a source changed between planning and emission |
+| Writer | Empty, small, deep, wide, sparse and large-file volumes; every kind it writes; every size pair; volumes of one group and of many; the smallest automatic volume at each size pair; byte identity across source order, budget, scratch and time zone; a poison scan of every unwritten byte | Settings out of range, bytes per inode below a fragment and above `2^31 - 1` among them; an explicit bytes per inode the derivation changes; a volume too large for its block and fragment sizes, set and defaulted; a label outside the set; a volume too small; a directory past `0x7fffffff` bytes; a source changed between planning and emission |
 
 Independent oracles, in order of authority:
 

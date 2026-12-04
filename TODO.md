@@ -960,19 +960,6 @@ Worth doing first if cheap (not blocking):
   byte identity across source order, budget, scratch and time zone, a
   poison scan of every unused region, and faults.
 
-* [High] **UFS2 automatic sizing of small trees** (`lib/formats/ufs/write-plan.c`
-  `size_volume()`, `freebsd/mkfs.c`): an empty or tiny tree fails to size
-  at most non-default block and fragment sizes. At `cluster=512,block=4096`
-  (also 1024/4096, 2048/4096, 1024/8192) the derivation refuses the
-  candidate with "summary area larger than group 0's data area", which
-  sizing reports as `FSIMG_ERANGE` (too large for the sizes); at 2048/16384
-  and 4096/4096 the derived superblock fails `validate_sblock()` (summary
-  area crossing a group) and planning reports `FSIMG_ESTATE`. A larger
-  volume derives cleanly, so these candidates are too small, not too
-  large: the derivation needs to report a minimum for them, or the design a
-  rule for raising past them. Reproduce: `fsimg cnf /dev/null -F ufs2 -R
-  -o cluster=512 -o block=4096 -C empty .` with the writer registered.
-
 * [Low] **LZBITMAP decmpfs decoder** (`lib/codec/`,
   `lib/formats/apfs/content.c`, `specs/design-apfs.md` compression table):
   types 13 and 14 are refused as unsupported for lack of a public decoder,

@@ -67,7 +67,7 @@ _Static_assert(ROW_DEPTH + 4 <= UFS_ROW_BYTES, "a row holds its fields");
 /* A derivation's outcome for one volume size. */
 typedef struct ufs_derived {
 	struct fs	 sb;		/* when minimum is zero */
-	uint64_t	 minimum;	/* nonzero: too small, the fragments needed */
+	uint64_t	 minimum;	/* nonzero: too small, the next size to try */
 	uint64_t	 inodes;	/* ncg * ipg */
 	uint64_t	 sequence;	/* the data sequence's fragments */
 	int32_t		 density;	/* the bytes per inode it reached */
@@ -696,10 +696,11 @@ finish_superblock(const ufs_plan_t *plan, struct fs *sb)
 /*
  * Run the derivation for a volume of volume_bytes at density bytes per
  * inode, zero for newfs's default, into derived, which nothing else
- * shares: a probe never disturbs the accepted geometry. A volume below the
- * minimum, the derivation's need or eight blocks, whichever is larger,
- * sets derived->minimum to it in fragments and is not an error. A volume
- * too large for the sizes is FSIMG_ERANGE. A derived superblock the
+ * shares: a probe never disturbs the accepted geometry. A volume too small
+ * for its own metadata sets derived->minimum, in fragments, to the next
+ * size to try, the derivation's need or eight blocks, whichever is larger,
+ * and is not an error; no size between the two derives. A volume too large for
+ * the sizes is FSIMG_ERANGE. A derived superblock the
  * validation refuses, one with a finding, or one whose sizes are not the
  * layout's is FSIMG_ESTATE. Each derivation is one unit of work.
  */
@@ -809,11 +810,14 @@ has_inodes(ufs_plan_t *plan, uint64_t volume_bytes, int32_t density,
  * Under minimization with the bytes per inode unset: a fragment multiple
  * whose derivation gives the catalog its inodes while the next multiple's
  * does not, found by bisection over 1 to the last multiple below 2^31,
- * both ends probed first. When even one fragment per inode is not usable,
- * newfs's default (zero) is returned, so the caller raises the volume by
- * what that default lacks. The result is the largest such multiple only
- * where the inode count falls as the density rises; the caller derives the
- * volume at it again and uses it only if it fits.
+ * both ends probed first, the last multiple returned at once when it
+ * suffices. A small volume can be too small for its metadata at one
+ * fragment per inode and not at the last multiple, so neither end implies
+ * the other. When neither end suffices, newfs's default (zero) is
+ * returned, so the caller raises the volume by what that default lacks.
+ * The result is the largest such multiple only where the inode count
+ * falls as the density rises; the caller derives the volume at it again
+ * and uses it only if it fits.
  */
 static fsimg_status_t
 minimized_density(ufs_plan_t *plan, uint64_t volume_bytes, int32_t *density,
@@ -825,15 +829,17 @@ minimized_density(ufs_plan_t *plan, uint64_t volume_bytes, int32_t *density,
 	fsimg_status_t status;
 
 	*density = 0;
-	status = has_inodes(plan, volume_bytes, (int32_t)fsize, &enough, error);
-	if (status != FSIMG_OK || !enough)
-		return (status);
 	status = has_inodes(plan, volume_bytes, (int32_t)(high * fsize),
 	    &enough, error);
 	if (status != FSIMG_OK)
 		return (status);
-	if (enough)
-		low = high;
+	if (enough) {
+		*density = (int32_t)(high * fsize);
+		return (FSIMG_OK);
+	}
+	status = has_inodes(plan, volume_bytes, (int32_t)fsize, &enough, error);
+	if (status != FSIMG_OK || !enough)
+		return (status);
 	while (high - low > 1) {
 		middle = low + (high - low) / 2;
 		status = has_inodes(plan, volume_bytes,
@@ -851,13 +857,17 @@ minimized_density(ufs_plan_t *plan, uint64_t volume_bytes, int32_t *density,
 
 /*
  * Pass 3: the volume size and its geometry (specs/design-ufs.md, Settings
- * and sizing). An exact size is derived once. Automatic sizing starts from
- * the bytes of the final position and the reserve and raises the
- * candidate until it fits: to the reported minimum when too small, else by
- * the fragments and inodes it lacks, at least a fragment. Every step raises
- * the candidate, so the loop ends at a fit, at the FSIMG_ERANGE of a volume
- * too large for the sizes, or at the work budget. Fitting is not monotone
- * in the size, so the first fit is not claimed to be the smallest volume.
+ * and sizing). The search starts from the exact size, or from the bytes of
+ * the final position and the reserve, and raises the candidate until it
+ * fits: to the derivation's next size when too small for its metadata,
+ * else by the fragments and inodes it lacks, at least a fragment. Every
+ * step raises the candidate, so the loop ends at a fit, at the
+ * FSIMG_ERANGE of a volume too large for the sizes, or at the work budget.
+ * A too-small step never passes a size that derives, but fitting is not
+ * monotone in the size, and raising a candidate that derives by what it
+ * lacks can pass a fit, so
+ * the fit is not claimed to be the smallest volume. An exact size that
+ * does not fit is FSIMG_ERANGE naming the fit the search reaches.
  */
 static fsimg_status_t
 size_volume(ufs_plan_t *plan, uint64_t *volume_bytes, fsimg_error_t *error)
@@ -869,7 +879,7 @@ size_volume(ufs_plan_t *plan, uint64_t *volume_bytes, fsimg_error_t *error)
 	bool exact = options->volume_bytes != 0;
 	bool minimize = (options->flags & FSIMG_WRITE_MINIMIZE) != 0;
 	ufs_derived_t derived;
-	char message[96];
+	char message[160];
 	fsimg_status_t status;
 
 	if (!fsimg_add_u64(plan->final_position, plan->reserve_frags,
@@ -892,10 +902,6 @@ size_volume(ufs_plan_t *plan, uint64_t *volume_bytes, fsimg_error_t *error)
 		if (status != FSIMG_OK)
 			return (status);
 		if (derived.minimum != 0) {
-			if (exact)
-				return (writer_error(FSIMG_ERANGE, "UFS volume "
-				    "is below the minimum for its block and "
-				    "fragment sizes", error));
 			if (!fsimg_mul_u64(derived.minimum, fsize, &candidate))
 				return (writer_error(FSIMG_ERANGE,
 				    "UFS volume exceeds 2^64 bytes", error));
@@ -918,12 +924,18 @@ size_volume(ufs_plan_t *plan, uint64_t *volume_bytes, fsimg_error_t *error)
 				raise = lack;
 		}
 		if (raise == 0) {
+			if (exact && candidate != options->volume_bytes) {
+				snprintf(message, sizeof(message), "UFS volume "
+				    "of %" PRIu64 " bytes is too small for its "
+				    "metadata or contents; the size search from "
+				    "it fits at %" PRIu64 " bytes",
+				    options->volume_bytes, candidate);
+				return (writer_error(FSIMG_ERANGE, message,
+				    error));
+			}
 			*volume_bytes = candidate;
 			return (accept_geometry(plan, &derived, error));
 		}
-		if (exact)
-			return (writer_error(FSIMG_ERANGE,
-			    "UFS volume does not hold the plan", error));
 		candidate = candidate / fsize * fsize;
 		if (raise < fsize)
 			raise = fsize;
