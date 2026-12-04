@@ -9,12 +9,15 @@
 #
 # INDEX is the partition holding the volume, 0 for a bare volume. It
 # attaches IMAGE read-only to a loop device, mounts the volume with
-# "-t ufs -o ro,ufstype=ufs2" on a fresh directory, prints its manifest
-# (qualify-linux.sh gives the format) and, on exit or interruption,
-# unmounts, detaches and removes the directory. A step of that release
-# that fails is reported and fails the run. The mount, the listing (which
-# reads every file whatever its owner) and the release run under the VM
-# user's passwordless "sudo -n".
+# "-t ufs -o ro,nosuid,nodev,noexec,ufstype=ufs2" on a fresh directory,
+# prints its manifest (qualify-linux.sh gives the format) and, on exit or
+# interruption, unmounts, detaches and removes the directory. A step of
+# that release that fails is reported and fails the run. The mount takes
+# the image root's permissions, normally 0755, so nosuid, nodev and noexec
+# keep the image's set-id programs and device nodes from serving any VM
+# user while it is mounted. The mount, the listing (which reads every
+# file whatever its owner) and the release run under the VM user's
+# passwordless "sudo -n".
 #
 # The image is untrusted, and its names are not read back as paths: the
 # privileged find walks the mount itself and hashes each regular file by
@@ -36,6 +39,10 @@ tmp=${TMPDIR:-/tmp}
 release() {
 	rc=$1
 	trap "" INT TERM HUP PIPE
+	# Each step runs whatever happened in the one before it: a diagnostic
+	# that cannot be written, such as to a closed standard error, must not
+	# stop the release, and rc keeps the failure.
+	set +e
 	# A signal during mount runs this before mounted is set, so the mount
 	# point itself is asked too.
 	if { [ -n "$mounted" ] || mountpoint -q "$mnt" 2>/dev/null; } &&
@@ -78,21 +85,22 @@ else
 	loop=$(sudo -n losetup -r -f --show "$image")
 	dev=$loop
 fi
-sudo -n mount -t ufs -o ro,ufstype=ufs2 "$dev" "$mnt"
+sudo -n mount -t ufs -o ro,nosuid,nodev,noexec,ufstype=ufs2 "$dev" "$mnt"
 mounted=1
 
 # One line per entry: path, kind, permissions, uid, gid, size, time, link
 # count and link target as find prints them, then sha256sum's "SUM  -"
 # for a regular file and "-" for anything else. The hash reads the file
-# find has just reached, on standard input, so no name is parsed. An
-# unsupported name prunes its entry, and the "-exec ... +" for it makes
-# find exit nonzero. A failing hash does not: an "-exec ... ;" status never
-# reaches find's, so its line lacks the SHA-256 and the awk shape check
-# below fails the run. The listing goes to a file, not a pipe, so that a
-# failing find fails the run. A failed hash also drops its line's newline,
-# merging it with the next, which the shape check refuses too. Every path find reaches lies beneath the
-# mount: it starts there, follows no link, and the kernel refuses a "/" in
-# a directory entry's name (verify_dirent_name, fs/readdir.c).
+# find has just reached, on standard input, so no name is parsed.
+#
+# A command failing in an "-exec ... ;" only makes that test false and
+# never sets find's exit status. So when the hash test is false, the
+# expression runs a failing "-exec ... +", whose status find does keep; the
+# prune branch for an unsupported name fails the same way. The listing goes
+# to a file, not a pipe, so that a failing find fails the run. Every path
+# find reaches lies beneath the mount: it starts there, follows no link,
+# and the kernel refuses a "/" in a directory entry's name
+# (verify_dirent_name, fs/readdir.c).
 tabnl=$(printf '\t\n_')
 tabnl=${tabnl%_}
 # The redirection is the caller's own: only the listing is privileged.
@@ -101,8 +109,21 @@ sudo -n sh -c 'cd -- "$1" && exec env LC_ALL=C find . -xdev \
     \( -name "*[$2]*" -o -lname "*[$2]*" \) -prune \
     -exec sh -c "echo \"a name or link target holds a tab or newline\" >&2; exit 1" sh {} + \
     -o -printf "%p\t%y\t%m\t%U\t%G\t%s\t%T@\t%n\t%l\t" \
-    \( -type f -exec sh -c "exec sha256sum <\"\$1\"" sh {} \; -o ! -type f -printf "-\n" \)' \
+    \( -type f \( -exec sh -c "exec sha256sum <\"\$1\"" sh {} \; \
+    -o -exec sh -c "echo \"cannot hash a regular file\" >&2; exit 1" sh {} + \) \
+    -o ! -type f -printf "-\n" \)' \
     sh "$mnt" "$tabnl" >"$list"
+
+# awk takes a last line without its newline as a whole record, so a listing
+# cut short inside its last line would pass the shape check below. find
+# fails on every such cut it can see; this refuses one it does not report.
+# The x keeps the newline from being stripped; a failing tail fails the
+# run, and an empty listing leaves no match.
+last=$(tail -c 1 "$list" && echo x)
+if [ "$last" != "$(printf '\nx')" ]; then
+	echo "$PROG: the listing does not end in a newline" >&2
+	exit 1
+fi
 
 # The manifest lines, failing on any line not of that shape. find prints
 # %T@ with ten fractional digits; the manifest keeps nine.

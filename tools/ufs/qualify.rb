@@ -441,9 +441,9 @@ module UfsQualify
   end
 
   # The manifest paths ("./NAME...") of the entries in OUT, fsimg t --json's
-  # output, which must end in one complete summary and hold no error
-  # record. JSON carries each name itself, so no quoting or escape needs
-  # undoing.
+  # output, which must end in one complete summary, hold no error record
+  # and mark every entry complete. JSON carries each name itself, so no
+  # quoting or escape needs undoing.
   def listed_paths(out)
     records = out.each_line.map { JSON.parse(_1) }
     raise Error, "the listing holds a record that is not an object" unless records.all?(Hash)
@@ -454,14 +454,17 @@ module UfsQualify
     end
     raise Error, "the listing holds an error record" if records.any? { _1["type"] == "error" }
 
-    records.select { _1["type"] == "entry" }.map { ".#{_1.fetch('path')}".b }
+    entries = records.select { _1["type"] == "entry" }
+    raise Error, "the listing holds an incomplete entry" unless entries.all? { _1["complete"] == true }
+
+    entries.map { ".#{_1.fetch('path')}".b }
   rescue JSON::ParserError, KeyError => e
     raise Error, "malformed fsimg listing: #{e.message}"
   end
 
   # Runs one check; an Error it raises, such as a malformed record or
   # listing, fails it, with the message in the record's NAME-error.txt.
-  def passes?(put, name, check)
+  def passes?(put, name:, check:)
     check.call
   rescue Error => e
     put.("#{name}-error.txt", "#{e.message}\n")
@@ -523,7 +526,7 @@ module UfsQualify
     }
     failed = false
     lines = checks.map do |name, check|
-      verdict = if failed then "skipped" elsif passes?(put, name, check) then "pass" else "FAIL" end
+      verdict = if failed then "skipped" elsif passes?(put, name:, check:) then "pass" else "FAIL" end
       failed ||= verdict == "FAIL"
       "#{name} #{verdict}\n"
     end

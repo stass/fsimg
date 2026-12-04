@@ -104,7 +104,7 @@ class UfsQualifyTest < Minitest::Test
 
   def test_listing_preserves_quoted_and_special_names_as_binary_paths
     paths = ["/d/quote\"", "/d/back\\slash", "/d/new\nline", "/d/a space", "/d/@"]
-    records = paths.map { { type: "entry", path: _1 } }
+    records = paths.map { { type: "entry", path: _1, complete: true } }
     records << { type: "summary", complete: true }
 
     actual = UfsQualify.listed_paths(ndjson(records))
@@ -125,6 +125,13 @@ class UfsQualifyTest < Minitest::Test
       UfsQualify.listed_paths(ndjson([{ type: "summary", complete: false }]))
     end
     assert_match(/does not end in one complete summary/, error.message)
+  end
+
+  def test_listing_with_incomplete_entry_before_complete_summary_is_refused
+    records = [{ type: "entry", kind: "file", path: "/d/a", complete: false },
+               { type: "summary", complete: true }]
+
+    assert_raises(UfsQualify::Error) { UfsQualify.listed_paths(ndjson(records)) }
   end
 
   def test_listing_with_error_record_is_refused
@@ -246,6 +253,50 @@ class UfsQualifyTest < Minitest::Test
     end
   end
 
+  def test_linux_probe_mounts_read_only_with_privilege_and_execution_restrictions
+    with_linux_probe do |run:, root:, **|
+      _, err, status = run.call
+
+      assert status.success?, err
+      arguments = File.read(File.join(root, "mount.log")).split
+      options = arguments.fetch(arguments.index("-o") + 1).split(",")
+      %w[ro nosuid nodev noexec].each do |option|
+        assert_includes options, option
+      end
+    end
+  end
+
+  def test_linux_probe_detaches_loop_and_removes_list_after_unmount_failure_with_stderr_closed
+    with_linux_probe(close_stderr: true) do |run:, root:, tmp:, **|
+      _, status = run.call("UMOUNT_FAIL" => "1")
+
+      refute status.success?
+      assert_includes File.readlines(File.join(root, "losetup.log"), chomp: true), "-d /dev/loop9"
+      assert_empty Dir.glob(File.join(tmp, "fsimg-ufs-list.*"))
+    end
+  end
+
+  def test_linux_probe_refuses_hash_failure_even_with_valid_digest_output
+    with_linux_probe do |run:, **|
+      _, err, status = run.call("SHA256SUM_FAIL" => "1")
+
+      refute status.success?
+      assert_includes err, "cannot hash a regular file"
+    end
+  end
+
+  def test_linux_probe_refuses_listing_without_final_newline_and_prints_nothing
+    find_stub = <<~'SH'
+      printf '.\td\t755\t0\t0\t0\t0.0000000000\t2\t\t-'
+    SH
+    with_linux_probe(find_stub:) do |run:, **|
+      out, _, status = run.call
+
+      refute status.success?
+      assert_empty out
+    end
+  end
+
   private
 
   def ndjson(records) = records.map { "#{JSON.generate(_1)}\n" }.join
@@ -300,7 +351,7 @@ class UfsQualifyTest < Minitest::Test
 
   # All mounts and privilege operations are stand-ins inside this private tree.
   # umount clears contents but leaves the mount directory for release's rmdir.
-  def with_linux_probe
+  def with_linux_probe(close_stderr: false, find_stub: nil)
     find = find_gnu_tool(%w[gfind find])
     sha256sum = find_gnu_tool(%w[gsha256sum sha256sum])
     Dir.mktmpdir("ufsqualify-linux-") do |root|
@@ -314,28 +365,53 @@ class UfsQualifyTest < Minitest::Test
       stubs = {
         "sudo" => '[ "$1" != -n ] || shift; exec "$@"',
         "modprobe" => "exit 0",
-        "losetup" => 'for arg do [ "$arg" != --show ] || echo /dev/loop9; done; exit 0',
-        "mount" => 'for dest do :; done; cp -pPR "$FIXTURE/." "$dest"',
+        "losetup" => <<~'SH',
+          echo "$*" >>"$LOSETUP_LOG"
+          for arg do [ "$arg" != --show ] || echo /dev/loop9; done
+          exit 0
+        SH
+        "mount" => <<~'SH',
+          echo "$*" >>"$MOUNT_LOG"
+          for dest do :; done
+          cp -pPR "$FIXTURE/." "$dest"
+        SH
         "mountpoint" => "exit 1",
+        "sha256sum" => <<~'SH',
+          if [ -n "${SHA256SUM_FAIL:-}" ]; then
+            printf '%s  -\n' aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+            exit 1
+          fi
+          exec "$REAL_SHA256SUM" "$@"
+        SH
         "umount" => <<~'SH'
           [ -z "${UMOUNT_FAIL:-}" ] || exit 1
           for dest do :; done
-          find "$dest" -mindepth 1 -delete
+          "$REAL_FIND" "$dest" -mindepth 1 -delete
         SH
       }
+      stubs["find"] = find_stub if find_stub
       stubs.each do |name, body|
         path = File.join(bin, name)
         File.write(path, "#!/bin/sh\nset -eu\n#{body}\n")
         File.chmod(0o700, path)
       end
-      File.symlink(find, File.join(bin, "find"))
-      File.symlink(sha256sum, File.join(bin, "sha256sum"))
+      File.symlink(find, File.join(bin, "find")) unless find_stub
       image = File.join(root, "image")
       File.write(image, "")
       env = { "PATH" => "#{bin}:#{ENV.fetch('PATH')}", "TMPDIR" => tmp,
-              "FIXTURE" => fixture, "UMOUNT_FAIL" => nil }
+              "FIXTURE" => fixture, "UMOUNT_FAIL" => nil, "SHA256SUM_FAIL" => nil,
+              "REAL_FIND" => find, "REAL_SHA256SUM" => sha256sum,
+              "MOUNT_LOG" => File.join(root, "mount.log"),
+              "LOSETUP_LOG" => File.join(root, "losetup.log") }
       script = File.read(File.expand_path("../tools/ufs/qualify-linux-vm.sh", __dir__))
-      run = ->(overrides = {}) { Open3.capture3(env.merge(overrides), "sh", "-s", image, "0", stdin_data: script) }
+      run = lambda do |overrides = {}|
+        if close_stderr
+          Open3.capture2(env.merge(overrides), "sh", "-c", 'exec 2>&-; exec sh -s "$@"',
+                         "sh", image, "0", stdin_data: script)
+        else
+          Open3.capture3(env.merge(overrides), "sh", "-s", image, "0", stdin_data: script)
+        end
+      end
 
       yield fixture:, tmp:, run:, root:
     end
