@@ -19,6 +19,7 @@
 
 #include "baseline.h"
 #include "fat.h"
+#include "format.h"
 #include "fsimg-endian.h"
 #include "test.h"
 
@@ -43,6 +44,7 @@ typedef struct fixture {
 	uint64_t	 data_offset;
 	uint64_t	 calls;
 	uint64_t	 payload_calls;
+	uint64_t	 probe_read;
 	uint64_t	 fail_call;
 	uint64_t	 short_bytes;
 	uint64_t	 cancel_after_call;
@@ -256,12 +258,20 @@ image_read(void *argument, uint64_t offset, void *buffer, size_t length,
     size_t *transferred, fsimg_error_t *error)
 {
 	fixture_t *f = argument;
+	size_t probe_bytes;
 	ssize_t count;
-	bool fail;
+	bool fail, probing;
 
 	CHECK(offset <= f->bytes && length <= f->bytes - offset);
 	f->calls++;
-	if (offset >= f->data_offset && offset != f->root_offset &&
+	/* Detection can reach the data area and span multiple I/O batches.
+	 * Exempt only the initial contiguous prefix read, so later file reads
+	 * within that prefix still count, including during reader open.
+	 */
+	probe_bytes = fsimg_format_probe_bytes(NULL);
+	probing = offset == f->probe_read && offset < probe_bytes &&
+	    length <= probe_bytes - offset;
+	if (!probing && offset >= f->data_offset && offset != f->root_offset &&
 	    offset != cluster_offset(f, 7))
 		f->payload_calls++;
 	fail = f->fail_call != 0 && f->calls == f->fail_call;
@@ -278,6 +288,8 @@ image_read(void *argument, uint64_t offset, void *buffer, size_t length,
 		count = (ssize_t)length;
 	} else
 		count = pread(f->fd, buffer, length, (off_t)offset);
+	f->probe_read = probing && count > 0 ? offset + (size_t)count :
+	    probe_bytes;
 	*transferred = count > 0 ? (size_t)count : 0;
 	if (fail || count < 0)
 		return (fsimg_error_set(error, FSIMG_EIO, EIO,
@@ -835,7 +847,8 @@ test_variants(void)
 		CHECK(fsimg_reader_get_info(f.reader, &info, NULL) == FSIMG_OK);
 		CHECK(info.allocation_units == f.clusters && info.volume_bytes == f.bytes);
 		CHECK(info.scope == FSIMG_VALIDATION_HEADER && f.payload_calls == 0);
-		CHECK(f.calls <= 4);
+		/* Two detection batches and at most three FAT metadata reads. */
+		CHECK(f.calls <= 5);
 		CHECK(fsimg_reader_read_at(f.reader, 0, data, 1, &count, NULL) == FSIMG_ESTATE);
 
 		CHECK(fsimg_reader_next(f.reader, &entry, NULL) == FSIMG_OK);
