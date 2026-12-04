@@ -544,6 +544,22 @@ Worth doing first if cheap (not blocking):
 
 ## Bugs by subsystem
 
+* [Medium] **UFS relocated-summary verifier coverage**
+  (`test/ufs-verify.c`): add a clean image whose summary area has moved to
+  another cylinder group, then mutate allocation of its vacated fragments
+  with maps, counts and hashes repaired. The verifier tests exercise
+  overlap with the generated group-0 summary and native odd-size volumes,
+  but do not distinguish the actual `fs_csaddr` claim from its original
+  location on a grown volume.
+
+* [Low] **UFS zero-link findings name no inode**
+  (`lib/formats/ufs/inode.c`, `lib/formats/ufs/verify.c`):
+  `ufs_inode_load()` rejects a zero link count during the namespace walk
+  with "invalid UFS inode link count". Verification changes the operation
+  to `FSIMG_OP_VERIFY` but does not append the inode number. Preserve the
+  offending inode in this finding, as the allocation scan and reference
+  join do.
+
 * [Low] **Directory key scratch lives on the stack** (`lib/read/directory.c`):
   `fsimg_directory_admit`, `fsimg_walk_match` and `prepare_level` hold
   `fsimg_directory_keys_t` and key-record buffers sized by the 4096-byte
