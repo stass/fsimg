@@ -953,6 +953,14 @@ EXTRA_DIST += \
 	test/spec/lib/fsimg_spec/erofs/rules.rb \
 	test/spec/lib/fsimg_spec/erofs/suite.rb \
 	test/spec/lib/fsimg_spec/erofs/witnesses.rb \
+	test/spec/lib/fsimg_spec/ufs.rb \
+	test/spec/lib/fsimg_spec/ufs/builder.rb \
+	test/spec/lib/fsimg_spec/ufs/cases.rb \
+	test/spec/lib/fsimg_spec/ufs/layout.rb \
+	test/spec/lib/fsimg_spec/ufs/model.rb \
+	test/spec/lib/fsimg_spec/ufs/rules.rb \
+	test/spec/lib/fsimg_spec/ufs/suite.rb \
+	test/spec/lib/fsimg_spec/ufs/witnesses.rb \
 	test/spec/lib/fsimg_spec/iso9660.rb \
 	test/spec/lib/fsimg_spec/iso9660/builder.rb \
 	test/spec/lib/fsimg_spec/iso9660/cases.rb \
@@ -973,6 +981,9 @@ EXTRA_DIST += \
 	test/spec/suite/erofs/test_layout.rb \
 	test/spec/suite/erofs/test_model.rb \
 	test/spec/suite/erofs/test_rules.rb \
+	test/spec/suite/ufs/test_layout.rb \
+	test/spec/suite/ufs/test_model.rb \
+	test/spec/suite/ufs/test_rules.rb \
 	test/spec/suite/iso9660/test_model.rb \
 	test/spec/suite/iso9660/test_oracles.rb \
 	test/spec/suite/iso9660/test_rules.rb
