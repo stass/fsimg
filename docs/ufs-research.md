@@ -155,10 +155,123 @@ The kernel mounts such a copy (soft updates with journaling and a
 snapshot) read-only for the manifest; what `fsck_ffs -n -f` reports on
 copies like it is E7's evidence.
 
-## Linux kernel oracle
+## Other oracles
 
-The Linux check VM's `ufs` module configuration and its read-only loop-mount
-procedure for `ufstype=ufs2` and `44bsd`.
+### Linux kernel ufs driver (colima VM)
+
+The Linux check container runs under colima (profile `default`, x86_64,
+Docker runtime); the VM is reached with `colima ssh`. The container shares the
+VM kernel, so the driver is in the VM.
+
+    $ colima ssh -- uname -r
+    7.0.0-38-generic
+    $ colima ssh -- grep CONFIG_UFS /boot/config-7.0.0-38-generic
+    CONFIG_UFS_FS=m
+    # CONFIG_UFS_FS_WRITE is not set
+    # CONFIG_UFS_DEBUG is not set
+
+The stock 6.8.0-117-generic kernel in the same VM has the same settings.
+`/lib/modules/7.0.0-38-generic/kernel/fs/ufs/ufs.ko.zst` exists. The VM user
+(uid 501) has passwordless sudo. `sudo -n modprobe ufs` returns 0 and `ufs`
+then appears in `/proc/filesystems`. The driver is read-only by
+configuration (no UFS_FS_WRITE).
+
+Read-only loop mount, run inside `colima ssh` (macOS home is visible in the VM
+at the same path):
+
+    sudo -n mount -t ufs -o ro,loop,ufstype=ufs2 IMAGE MNT   # UFS2
+    sudo -n mount -t ufs -o ro,loop,ufstype=44bsd IMAGE MNT  # UFS1
+    sudo -n umount MNT
+
+Tested on four images built by the Linux makefs below (UFS2 LE, UFS1 LE,
+UFS2 BE, UFS1 BE, 16 MiB, tree of a.txt, sub/b.txt, 100000-byte random
+big.bin, symlink link). All four mounted; `find` listed all five entries, and
+`sha256sum` of a.txt (5891b5b5...be03) and big.bin (4b7ea8cc...64c4) matched
+across all four. The kernel driver reads big-endian images (ufstype=ufs2 and
+44bsd both autodetect byte order).
+
+### kusumi/makefs
+
+Source: https://github.com/kusumi/makefs, commit
+`607449619ef5f85b6a2b282e16182e342fdebeaa` (committed 2026-04-30), cloned to
+`~/.local/share/fsimg-oracles/makefs/src`. README platforms: Linux, Cygwin,
+FreeBSD, NetBSD, OpenBSD, DragonFly BSD. macOS is not supported.
+
+macOS build (fails):
+
+    cd src && make -j8 USE_HAMMER2=0 USE_EXFAT=0
+
+Errors (log: `makefs/build-macos.log`): `st_ctim/st_atim/st_mtim` missing from
+`struct stat` (msdosfs), `__uintptr_t` undeclared (cd9660 / mtree), missing
+`uid_from_user`, `gid_from_group`, `pwcache_*` declarations. No macOS binary
+was produced and none was patched.
+
+Linux build (works), in an ubuntu:24.04 container with a bind mount of
+`~/.local/share/fsimg-oracles/makefs` at `/m`, gcc 13.3.0:
+
+    apt-get install -y build-essential git libssl-dev uuid-dev
+    git clone /m/src /tmp/b && cd /tmp/b
+    make -j8 USE_HAMMER2=0 USE_EXFAT=0
+    cp src/usr.sbin/makefs/makefs /m/bin-linux/makefs
+
+The VM itself lacks OpenSSL headers, so the build is done in the container.
+The resulting x86_64 ELF is `makefs/bin-linux/makefs` (usable only inside
+Linux containers, for example `docker run -v ...:/m ubuntu:24.04
+/m/bin-linux/makefs ...`; it needs libssl3 and libuuid1 at runtime). The
+`makefs/bin` directory is empty because no macOS binary exists.
+
+Smoke test, inside the container, tree `t` as above:
+
+    makefs -t ffs -s 16m -o version=2 ufs2.img t
+    makefs -t ffs -s 16m -o version=1 ufs1.img t
+    makefs -t ffs -B be -s 16m -o version=2 ufs2-be.img t
+    makefs -t ffs -B le -s 16m -o version=1 ufs1-le.img t
+    makefs -t ffs -B be -s 16m -o version=1 ufs1-be.img t
+
+All five exit 0. UFS1 output: 1 cylinder group, 32768-byte blocks, 4096-byte
+fragments, 2048 inodes. `-B be` is supported and takes effect: the UFS2
+superblock magic at byte 66908 is `19015419` (little-endian 0x19540119) in
+ufs2.img and `19540119` in ufs2-be.img; the UFS1 magic at byte 9564 is
+`00011954` in ufs1-be.img. Images are in `makefs/out/`:
+
+    sha256 0ecf64eb2d84c543675da2915619f2bc1f03eefbecfc6afa31ff9a19fc340b80  ufs2.img
+    sha256 d8e9f8cdc213f564db0b75ab94615b819ed707d4044079228b442e9257ae73b8  ufs1.img
+    sha256 cc0be34f7cfac413de3c93c338553eeeebb5a32c2ef36deada3e9680fe2cef3b  ufs2-be.img
+    sha256 7afd1e2822172d14b3c539f720edbbfcba8711ebae3d521b7dba8c623efbd567  ufs1-be.img
+    sha256 9eebb4a0cf94ef3f9a02fda0aff3735365076c8d0786a442924ed37a2fea3bb4  ufs1-le.img
+
+(The random big.bin differs per run, so the hashes are not reproducible from a
+fresh tree.)
+
+### FreeBSD fsck_ffs on the images
+
+Host: FreeBSD 16.0-CURRENT, `/sbin/fsck_ffs`, unprivileged, own temp dir
+under /tmp (deleted afterwards); `/usr/sbin/makefs` is also present there.
+Command: `fsck_ffs -n -f IMG` (prints "IS NOT A DISK DEVICE / CONTINUE? yes"
+for a plain file, then proceeds; exit 0).
+
+- ufs2.img: phases 1-5 clean; "6 files, 29 used, 3898 free (2 frags, 487
+  blocks, 0.1% fragmentation)". Only message beyond phases: "UPDATE FILESYSTEM
+  TO TRACK DIRECTORY DEPTH? no" (a flag-upgrade prompt, not an error).
+- ufs1.img and ufs1-le.img: phases 1-5 complete; "6 files, 29 used, 3978 free
+  (2 frags, 497 blocks, 0.0% fragmentation)"; six "SETTING DIRTY FLAG IN
+  READ_ONLY MODE" lines in phase 1 (one per file/directory inode; fsck_ffs
+  notes dirty-flag state in -n mode). Exit 0.
+- ufs2-be.img and ufs1-be.img: "UFS superblock failed due to endian mismatch
+  between machine and filesystem / I/O error reading a usable superblock".
+  FreeBSD fsck_ffs does not read byte-swapped images, so it cannot serve as an
+  oracle for big-endian output. The Linux kernel mount above can.
+
+`sudo -n fsck_ffs` also works on the host and gave the same result for the two
+images tried; root is not needed.
+
+### NetBSD guests
+
+No NetBSD guest or VM is available on the development hosts, and none was
+installed. E9 therefore uses `kusumi/makefs`, which carries NetBSD `makefs`'s
+FFS producer, for the NetBSD-style little- and big-endian images; NetBSD
+`fsck_ffs` and a NetBSD WAPBL volume are unavailable, so the WAPBL
+discrimination stays on the design's safe default.
 
 ## Per-experiment observations
 
