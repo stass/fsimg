@@ -726,7 +726,7 @@ group_compare(ufs_verifier_t *v, uint32_t c, fsimg_error_t *error)
 {
 	fsimg_ufs_reader_t *ufs = ufs_state(v->reader);
 	const ufs_geometry_t *g = &ufs->geometry;
-	const unsigned char *stored, *entry;
+	const unsigned char *stored, *entry = NULL;
 	ufs_census_t census = { 0 };
 	ufs_counts_t counts;
 	size_t at;

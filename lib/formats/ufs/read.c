@@ -295,11 +295,11 @@ super_load(fsimg_reader_t *reader, const fsimg_format_variant_t *forced,
 	ufs_super_request_t request = { 0 };
 	unsigned char *area;
 	size_t length, transferred;
-	uint64_t location;
+	uint64_t location = 0;
 	const char *what;
 	fsimg_error_t detail;
 	fsimg_status_t status;
-	bool apple, assumed;
+	bool apple = false, assumed;
 
 	assumed = (reader->options.flags & FSIMG_READ_ASSUME_IDENTITY) != 0 &&
 	    forced != NULL;

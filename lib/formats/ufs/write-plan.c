@@ -1012,7 +1012,7 @@ run_passes(ufs_plan_t *plan, fsimg_error_t *error)
 	fsimg_writer_t *writer = plan->common.writer;
 	const fsimg_write_options_t *options = &writer->options;
 	ufs_write_sizes_t *sizes = &plan->sizes;
-	uint64_t volume_bytes, held = 0;
+	uint64_t volume_bytes = 0, held = 0;
 	ufs_row_t row;
 	fsimg_status_t status;
 

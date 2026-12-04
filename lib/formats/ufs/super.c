@@ -572,11 +572,14 @@ bytes_escape(const unsigned char *bytes, size_t length, char *out,
 static void
 piece_add(char *out, size_t size, const char *piece)
 {
-	size_t used = strlen(out), need = strlen(piece) + (used != 0);
+	size_t used = strlen(out), length = strlen(piece);
+	size_t need = length + (used != 0);
 
-	if (used + need < size)
-		snprintf(out + used, size - used, "%s%s", used == 0 ? "" : " ",
-		    piece);
+	if (used + need >= size)
+		return;
+	if (used != 0)
+		out[used++] = ' ';
+	bcopy(piece, out + used, length + 1);
 }
 
 /*
