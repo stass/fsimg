@@ -33,24 +33,12 @@ static fsimg_status_t	super_load(fsimg_reader_t *,
 static fsimg_status_t	ufs_open(fsimg_reader_t *,
 			    const fsimg_format_variant_t *, fsimg_error_t *);
 static void		ufs_close(fsimg_reader_t *);
-static fsimg_status_t	ufs_prepare(fsimg_reader_t *,
-			    fsimg_directory_build_t *, fsimg_error_t *);
-static fsimg_status_t	ufs_replay(fsimg_reader_t *, const char *,
-			    const unsigned char *, size_t, fsimg_error_t *);
-static fsimg_status_t	ufs_keys(fsimg_reader_t *, const char *,
-			    const unsigned char *, size_t,
-			    fsimg_directory_keys_t *, fsimg_error_t *);
-static fsimg_status_t	ufs_key(fsimg_reader_t *, const char *,
-			    unsigned char *, size_t *, fsimg_error_t *);
-static fsimg_status_t	ufs_resolve(fsimg_reader_t *, uint64_t,
-			    fsimg_extent_t *, fsimg_error_t *);
 static fsimg_status_t	window_alloc(fsimg_reader_t *, ufs_window_t *,
 			    size_t, fsimg_error_t *);
 
 /*
- * The reader. Open, close and volume information are here; the
- * directory and content operations refuse every call, so a volume opens,
- * describes itself and maps blocks but lists nothing. There is no full
+ * The reader. Open, close and volume information are here, the directory
+ * operations in directory.c and resolve in content.c. There is no full
  * verification.
  */
 const fsimg_reader_ops_t fsimg_ufs_reader_ops = {
@@ -60,7 +48,7 @@ const fsimg_reader_ops_t fsimg_ufs_reader_ops = {
 	.replay = ufs_replay,
 	.keys = ufs_keys,
 	.key = ufs_key,
-	.ambiguous = "duplicate UFS directory name",
+	.ambiguous = "duplicate UFS directory name or directory record",
 	.name_profile = FSIMG_NAME_PROFILE_PORTABLE,
 	.resolve = ufs_resolve
 };
@@ -108,13 +96,31 @@ ufs_read(fsimg_reader_t *reader, ufs_frag_t frag, void *out, size_t length,
     const char *what, fsimg_error_t *error)
 {
 	const ufs_geometry_t *g = &ufs_state(reader)->geometry;
-	char phrase[64];
 	ufs_voff_t offset;
+
+	char phrase[64];
+
+	if (!ufs_frag_offset(g, frag, &offset)) {
+		snprintf(phrase, sizeof(phrase), "%s outside the volume", what);
+		return (ufs_reject(error, FSIMG_ECORRUPT, phrase));
+	}
+	return (ufs_read_at(reader, offset, out, length, what, error));
+}
+
+/*
+ * ufs_read() from volume byte offset, for a structure that starts inside
+ * a fragment, such as a 512-byte window of an attribute area.
+ */
+fsimg_status_t
+ufs_read_at(fsimg_reader_t *reader, ufs_voff_t offset, void *out,
+    size_t length, const char *what, fsimg_error_t *error)
+{
+	const ufs_geometry_t *g = &ufs_state(reader)->geometry;
+	char phrase[64];
 	size_t transferred;
 	fsimg_status_t status;
 
-	if (!ufs_frag_offset(g, frag, &offset) ||
-	    !fsimg_range_fits(offset, length, g->volume_bytes)) {
+	if (!fsimg_range_fits(offset, length, g->volume_bytes)) {
 		snprintf(phrase, sizeof(phrase), "%s outside the volume", what);
 		return (ufs_reject(error, FSIMG_ECORRUPT, phrase));
 	}
@@ -183,6 +189,7 @@ ufs_close(fsimg_reader_t *reader)
 		return;
 	for (size_t i = 0; i < UFS_INDIRECT_LEVELS; i++)
 		fsimg_dealloc(ufs->indirect[i].bytes);
+	fsimg_dealloc(ufs->directory_block);
 	fsimg_dealloc(ufs->inode_block.bytes);
 	fsimg_dealloc(ufs->group_block.bytes);
 	fsimg_dealloc(ufs->sb);
@@ -380,26 +387,34 @@ geometry_set(fsimg_reader_t *reader, fsimg_error_t *error)
 	return (FSIMG_OK);
 }
 
+/* One block-sized buffer charged to the context, into *out. */
 static fsimg_status_t
-window_alloc(fsimg_reader_t *reader, ufs_window_t *w, size_t bytes,
+block_alloc(fsimg_reader_t *reader, unsigned char **out, size_t bytes,
     fsimg_error_t *error)
 {
 	fsimg_error_t detail;
 
-	w->bytes = fsimg_alloc(reader->ctx, bytes, &detail);
-	if (w->bytes == NULL) {
+	*out = fsimg_alloc(reader->ctx, bytes, &detail);
+	if (*out == NULL) {
 		if (error != NULL)
 			*error = detail;
 		return (detail.status);
 	}
-	w->keyed = false;
 	return (FSIMG_OK);
+}
+
+static fsimg_status_t
+window_alloc(fsimg_reader_t *reader, ufs_window_t *w, size_t bytes,
+    fsimg_error_t *error)
+{
+	w->keyed = false;
+	return (block_alloc(reader, &w->bytes, bytes, error));
 }
 
 /*
  * Step 6: the windows, each one block charged to the context: the group
- * block, the inode block and one indirect block per level. The directory
- * block is the listing's.
+ * block, the inode block, one indirect block per level and the directory
+ * block.
  */
 static fsimg_status_t
 buffers_alloc(fsimg_reader_t *reader, fsimg_error_t *error)
@@ -413,44 +428,8 @@ buffers_alloc(fsimg_reader_t *reader, fsimg_error_t *error)
 		status = window_alloc(reader, &ufs->inode_block, bsize, error);
 	for (size_t i = 0; status == FSIMG_OK && i < UFS_INDIRECT_LEVELS; i++)
 		status = window_alloc(reader, &ufs->indirect[i], bsize, error);
+	if (status == FSIMG_OK)
+		status = block_alloc(reader, &ufs->directory_block, bsize,
+		    error);
 	return (status);
-}
-
-/* The directory and content operations, which this reader refuses. */
-static fsimg_status_t
-ufs_prepare(fsimg_reader_t *reader FSIMG_UNUSED,
-    fsimg_directory_build_t *build FSIMG_UNUSED, fsimg_error_t *error)
-{
-	return (ufs_reject(error, FSIMG_EUNSUPPORTED, "directory listing"));
-}
-
-static fsimg_status_t
-ufs_replay(fsimg_reader_t *reader FSIMG_UNUSED, const char *name FSIMG_UNUSED,
-    const unsigned char *record FSIMG_UNUSED, size_t length FSIMG_UNUSED,
-    fsimg_error_t *error)
-{
-	return (ufs_reject(error, FSIMG_EUNSUPPORTED, "directory listing"));
-}
-
-static fsimg_status_t
-ufs_keys(fsimg_reader_t *reader FSIMG_UNUSED, const char *name FSIMG_UNUSED,
-    const unsigned char *record FSIMG_UNUSED, size_t length FSIMG_UNUSED,
-    fsimg_directory_keys_t *keys FSIMG_UNUSED, fsimg_error_t *error)
-{
-	return (ufs_reject(error, FSIMG_EUNSUPPORTED, "directory listing"));
-}
-
-static fsimg_status_t
-ufs_key(fsimg_reader_t *reader FSIMG_UNUSED, const char *name FSIMG_UNUSED,
-    unsigned char *out FSIMG_UNUSED, size_t *length FSIMG_UNUSED,
-    fsimg_error_t *error)
-{
-	return (ufs_reject(error, FSIMG_EUNSUPPORTED, "directory listing"));
-}
-
-static fsimg_status_t
-ufs_resolve(fsimg_reader_t *reader FSIMG_UNUSED, uint64_t offset FSIMG_UNUSED,
-    fsimg_extent_t *extent FSIMG_UNUSED, fsimg_error_t *error)
-{
-	return (ufs_reject(error, FSIMG_EUNSUPPORTED, "content"));
 }

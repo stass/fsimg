@@ -288,11 +288,15 @@ typedef struct ufs_window {
 } ufs_window_t;
 
 /*
- * The reader's state, fixed at open but for the windows and the last
- * group consulted. sb is the validated superblock geometry points at.
- * group holds the fields of the header in group_block, valid while
- * group_block is keyed. indirect[k] holds the indirect block at depth k + 1
- * of the last descent.
+ * The reader's state, fixed at open but for the windows, the last group
+ * consulted and the current entry. sb is the validated superblock geometry
+ * points at. group holds the fields of the header in group_block, valid
+ * while group_block is keyed. indirect[k] holds the indirect block at depth
+ * k + 1 of the last descent. directory_block is the block prepare is
+ * cutting into chunks; it has no key, since every prepare reads its blocks
+ * afresh. current is the entry replay made current, and current_parent the
+ * directory that listed it: the parent prepare checks ".." against when
+ * current is a directory.
  */
 typedef struct fsimg_ufs_reader {
 	struct fs	*sb;
@@ -302,8 +306,22 @@ typedef struct fsimg_ufs_reader {
 	ufs_window_t	 group_block;
 	ufs_window_t	 inode_block;
 	ufs_window_t	 indirect[UFS_INDIRECT_LEVELS];
+	unsigned char	*directory_block;
+	ufs_inode_t	 current;
+	ufs_ino_t	 current_parent;
 	uint32_t	 snapshots;	/* entries of fs_snapinum before its first 0 */
 } fsimg_ufs_reader_t;
+
+/*
+ * An inode's attribute area as its frame proved it: count runs, the
+ * fragments of each of its blocks, the last fragment-rounded as a file's
+ * tail is, holding bytes bytes in all. count is 0 when the inode has none.
+ */
+typedef struct ufs_xattr_area {
+	ufs_run_t	 run[2];
+	uint32_t	 count;
+	uint32_t	 bytes;
+} ufs_xattr_area_t;
 
 /*
  * A run ufs_map_walk() reports: a data run, or, with indirect set, an
@@ -378,6 +396,8 @@ fsimg_ufs_reader_t *ufs_state(const fsimg_reader_t *);
 fsimg_status_t	ufs_reject(fsimg_error_t *, fsimg_status_t, const char *);
 fsimg_status_t	ufs_read(fsimg_reader_t *, ufs_frag_t, void *, size_t,
 		    const char *, fsimg_error_t *);
+fsimg_status_t	ufs_read_at(fsimg_reader_t *, ufs_voff_t, void *, size_t,
+		    const char *, fsimg_error_t *);
 
 /* inode.c */
 fsimg_status_t	ufs_inode_check(const ufs_geometry_t *, const ufs_features_t *,
@@ -391,5 +411,28 @@ fsimg_status_t	ufs_map(fsimg_reader_t *, const ufs_inode_t *, ufs_lblk_t,
 		    ufs_extent_t *, fsimg_error_t *);
 fsimg_status_t	ufs_map_walk(fsimg_reader_t *, const ufs_inode_t *,
 		    ufs_visit_t, void *, uint64_t *, fsimg_error_t *);
+
+/* directory.c */
+fsimg_status_t	ufs_prepare(fsimg_reader_t *, fsimg_directory_build_t *,
+		    fsimg_error_t *);
+fsimg_status_t	ufs_replay(fsimg_reader_t *, const char *,
+		    const unsigned char *, size_t, fsimg_error_t *);
+fsimg_status_t	ufs_keys(fsimg_reader_t *, const char *,
+		    const unsigned char *, size_t, fsimg_directory_keys_t *,
+		    fsimg_error_t *);
+fsimg_status_t	ufs_key(fsimg_reader_t *, const char *, unsigned char *,
+		    size_t *, fsimg_error_t *);
+
+/* content.c */
+fsimg_status_t	ufs_resolve(fsimg_reader_t *, uint64_t, fsimg_extent_t *,
+		    fsimg_error_t *);
+fsimg_status_t	ufs_content_read(fsimg_reader_t *, const ufs_inode_t *,
+		    ufs_foff_t, size_t, void *, fsimg_error_t *);
+
+/* xattr.c */
+fsimg_status_t	ufs_xattr_frame(const ufs_geometry_t *, const ufs_inode_t *,
+		    ufs_xattr_area_t *, const char **);
+fsimg_status_t	ufs_xattr_walk(fsimg_reader_t *, const ufs_xattr_area_t *,
+		    fsimg_error_t *);
 
 #endif /* !FSIMG_UFS_H */

@@ -40,8 +40,8 @@ reader without sharing its state.
 | `inode.c` | `ufs_inode_load()`: the one way an inode number becomes a decoded inode, with the lazy-initialization bound, the inode window, the check hash and the field rules |
 | `map.c` | `ufs_map()` and `ufs_map_walk()`: the one descent from a logical block to a fragment run, and its indirect windows |
 | `directory.c` | `prepare`, `replay`, `keys` and `key`; chunk decoding, dot entries and the parent rule |
-| `content.c` | `resolve`: mapped and zero extents and the snapshot refusal; `ufs_content_read()`, which directory blocks, mapped link targets, attribute areas and payload verification read through |
-| `xattr.c` | The attribute area's frame, the extra-data mark and the record walk verification calls |
+| `content.c` | `resolve`: mapped and zero extents and the snapshot refusal; `ufs_content_read()`, which directory blocks, mapped link targets and payload verification read through |
+| `xattr.c` | The attribute area's frame, which decides the extra-data mark, and the record walk verification calls, reading the area through its own window |
 | `verify.c` | The four verification passes and their three streams |
 | `write-ufs.h` | Plan rows and the plan object |
 | `write-plan.c` | `validate`, `plan`, `free`: settings, the entry pass, the layout iterator, geometry and sizing |
@@ -308,9 +308,9 @@ checks the record's type against the inode's kind, validates the attribute
 frame through `xattr.c` unless the inode is a snapshot, whose allocation
 is never examined, and fills the entry from the
 [reader profile](design-ufs.md#reader-profile). A symbolic link's target is
-copied from the inode's pointer area or read through `ufs_content_read()`
-into the common link-target buffer, then checked and declared as decoded
-content. `reader->initialized` is the size. `keys` and `key` use the raw
+taken from the inode's pointer area or read through `ufs_content_read()`
+into a 1024-byte buffer of replay's own, then checked and declared as
+decoded content with `fsimg_reader_set_link_target()`. `reader->initialized` is the size. `keys` and `key` use the raw
 name through the common portable-profile functions, and for a record of
 type 4 or 0 `keys` adds the
 [inode key](design-ufs.md#dot-entries-and-the-parent-rule): a NUL byte,
@@ -320,8 +320,9 @@ walk enters each directory once.
 
 `xattr.c` validates the attribute area's
 [frame](design-ufs.md#extended-attribute-area) with `ufs_run_check()` and
-the tail rule, sets the extra-data mark, and hands the area's runs to its
-callers. Its record walk reads the area through a 512-byte window and runs
+the tail rule and hands the area's runs to its callers; replay sets the
+extra-data mark when the frame holds an area, and on a snapshot, whose
+frame is not examined, when its attribute size is nonzero. Its record walk reads the area through a 512-byte window and runs
 only under verification.
 
 ## Content
