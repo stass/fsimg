@@ -61,6 +61,9 @@ files, directories, symbolic links and FIFOs.
 UFS2 writing creates a clean volume without soft updates or a journal that
 holds files, directories, symbolic links and FIFOs and allocates every block
 within a file's size, writing no holes.
+Each inode's generation number is its inode number rather than a random
+one, so NFS file handles to such a volume can be guessed; a volume that
+will be exported over NFS needs its generations reassigned first.
 The ufs1 record states no write geometry, so its capabilities lack
 FSIMG_CAP_WRITE and writer construction for ufs1 fails with
 FSIMG_EUNSUPPORTED; a format's write_allocation_unit_size_mask is zero

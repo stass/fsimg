@@ -191,6 +191,13 @@ makes the root directory itself, with mode 0755, owner and group 0 and the
 volume's creation time
 .Pq the epoch under Fl R ,
 whatever the source root's metadata.
+Each inode's generation number is its inode number, where
+.Xr newfs 8
+draws it at random, so NFS file handles to a created volume can be guessed;
+do not export it over NFS to untrusted clients without first letting
+FreeBSD reassign the generations, for example by copying the tree onto a
+volume made by
+.Xr newfs 8 .
 UFS1 is read only, so
 .Fl F Ar ufs1
 cannot create, and a UFS volume cannot be placed in an MBR partition.
