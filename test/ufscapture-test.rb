@@ -144,11 +144,21 @@ class UfsCaptureTest < Minitest::Test
 
   def parse(text) = UfsCapture.send(:parse_recipe, text)
 
+  # A job started in the background with "&" inherits SIGINT ignored, and sh
+  # cannot trap a signal ignored on entry. A Ruby handler in the parent
+  # makes exec give the child the default disposition instead.
+  def spawn_with_default_int(*command, **options)
+    previous = trap("INT", "DEFAULT")
+    Process.spawn(*command, **options)
+  ensure
+    trap("INT", previous)
+  end
+
   # A disposable cwd and pipe isolate the child; cleanup also handles a failed assertion.
   def with_child(script)
     Dir.mktmpdir("ufscapture-test-") do |dir|
       reader, writer = IO.pipe
-      pid = Process.spawn("sh", "-c", script, chdir: dir, out: writer)
+      pid = spawn_with_default_int("sh", "-c", script, chdir: dir, out: writer)
       writer.close
       begin
         yield pid, reader
