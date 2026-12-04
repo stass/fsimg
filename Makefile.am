@@ -235,6 +235,7 @@ check_PROGRAMS = $(test_programs) layers-compose hfsplus-marks hfsplus-write-gen
 	test-iso9660-scale test-hfsplus-scale test-apfs-scale test-iso9660-write-scale \
 	test-erofs-scale
 QUICK_TESTS = $(test_programs) test/hfsplus-integration.sh test/erofsdump.sh test/erofs-integration.sh \
+	test/ufsinspect.sh \
 	test/apfsdump.sh test/apfs-tools.sh test/apfs-integration.sh \
 	test/fat-integration.sh test/exfat-integration.sh \
 	test/qnx6-integration.sh test/qnx4-integration.sh \
@@ -977,4 +978,5 @@ EXTRA_DIST += test/erofsdump-test.rb test/erofsdump.sh test/erofs-integration.sh
 	test/erofs-integration.rb
 EXTRA_DIST += test/hfsplus-integration-test.rb
 EXTRA_DIST += test/apfsdump-test.rb test/apfsdump.sh
+EXTRA_DIST += test/ufsinspect-test.rb test/ufscapture-test.rb test/ufsinspect.sh
 EXTRA_DIST += test/fixtures/apfs/name-hashes.txt
