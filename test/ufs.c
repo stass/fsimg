@@ -2306,7 +2306,7 @@ test_reader_inode_mutations(void)
 		{ "unknown inode type", 0, 2, 0030644, FSIMG_ECORRUPT, "inode type" },
 		{ "nanosecond range", 64, 4, 1000000000, FSIMG_ECORRUPT, "nanoseconds" },
 		{ "size past file limit", 16, 8, UINT64_MAX, FSIMG_ECORRUPT, "inode size" },
-		{ "snapshot directory", 88, 4, 0x200000, FSIMG_EUNSUPPORTED, "snapshot" }
+		{ "snapshot directory", 88, 4, 0x200000, FSIMG_ECORRUPT, "snapshot" }
 	};
 	ufs_gen_entry_t entries[] = {
 		{ .path = "/", .mode = 0040755 },

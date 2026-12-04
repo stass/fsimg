@@ -79,7 +79,8 @@ module FsimgSpec
           [change("outside_range", [set_sb(version:, field: :snapinum, value: Builder::IPG)])]
         in "inode.snapshot_kind"
           [change("directory", [set_ino(version:, number: Builder::SUB,
-             offset: :flags, value: SNAPSHOT_FLAG)])]
+             offset: :flags, value: SNAPSHOT_FLAG)]),
+           change("listed_directory", [set_sb(version:, field: :snapinum, value: Builder::SUB)])]
         in "data.snapshot"
           [change("flagged_file", [set_ino(version:, number: Builder::FILE,
              offset: :flags, value: SNAPSHOT_FLAG)], parameters: { kinds: 0 }),

@@ -121,7 +121,7 @@ sizes_check(const ufs_geometry_t *g, const ufs_inode_t *ino,
  * to 999999999; the size obeys its kind's rule. The pointer area's form is
  * then chosen once: a snapshot's words for a regular file the superblock
  * lists or that carries the snapshot flag (on any other kind of inode
- * either is unsupported), an inline target for a link
+ * either is damage, FSIMG_ECORRUPT), an inline target for a link
  * below fs_maxsymlinklen, a device number for a device, nothing for a FIFO
  * or socket, and block addresses otherwise. A device number of all ones
  * in its stored width fails. Pure; *out is complete only on success.
@@ -165,7 +165,7 @@ ufs_inode_check(const ufs_geometry_t *g, const ufs_features_t *f,
 	    ufs_snapshot_listed(f, number);
 	if (snapshot && out->kind != FSIMG_ENTRY_FILE) {
 		*what = "snapshot that is not a regular file";
-		return (FSIMG_EUNSUPPORTED);
+		return (FSIMG_ECORRUPT);
 	}
 	switch (out->kind) {
 	case FSIMG_ENTRY_FILE:

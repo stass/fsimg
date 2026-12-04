@@ -501,8 +501,9 @@ inode_scan(ufs_verifier_t *v, ufs_ino_t number, const unsigned char *raw,
 	if (ino.mode == 0)
 		return (unallocated_check(g, &ino, raw, listed, error));
 	/*
-	 * Before the inode rules, which refuse a snapshot of another kind as
-	 * unsupported: a listed one that is not a snapshot is a finding.
+	 * Before the inode rules, which accept a listed regular file without
+	 * the flag as a snapshot: a listed inode must be a flagged regular
+	 * file, and any other is a snapshot list finding.
 	 */
 	if (listed && ((ino.mode & UFS_IFMT) != UFS_IFREG ||
 	    (ino.flags & UFS_FLAG_SNAPSHOT) == 0))

@@ -111,7 +111,7 @@ module FsimgSpec
         rule("inode.root", anchor: "addressing", predicate: ->(m, _) { m.inodes.key?(2) && m.inodes.fetch(2).directory? }),
         inode_rule("inode.kind", anchor: "kinds-and-fields") { |i, _| Model::KINDS.key?(i.type_bits) },
         inode_rule("inode.links", anchor: "kinds-and-fields") { |i, _| i.fields.nlink.positive? },
-        inode_rule("inode.snapshot_kind", anchor: "file-flags-and-snapshots", status: "FSIMG_EUNSUPPORTED", category: "profile") { |i, m|
+        inode_rule("inode.snapshot_kind", anchor: "file-flags-and-snapshots") { |i, m|
           !m.snapshot?(i) || i.type_bits == FILE_KIND
         },
         rule("data.snapshot", anchor: "file-flags-and-snapshots", scope: "files", status: "FSIMG_EUNSUPPORTED", category: "profile",

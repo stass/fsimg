@@ -964,6 +964,16 @@ test_limits_cancellation_and_io_failures(void)
 static void
 test_snapshots_and_their_list(void)
 {
+	{
+		ufs_gen_image_t image;
+
+		build_tree(&image, 2);
+		put(inode(&image, 2, 5) + 88, 0x200000, 4);
+		inode_rehash(&image, 2, 5);
+		check_image("unlisted directory with snapshot flag", &image,
+		    FSIMG_ECORRUPT, "snapshot that is not a regular file in inode 5");
+		ufs_gen_free(&image);
+	}
 	for (unsigned version = 1; version <= 2; version++) {
 		unsigned flags = version == 2 ? 88 : 100;
 

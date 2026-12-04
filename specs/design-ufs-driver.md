@@ -706,7 +706,7 @@ programs below. The pairs this design adds prove each construction ran:
 | Lazy bound precedes decoding | An entry in the last initialized inode | An entry naming the first uninitialized inode, whose bytes hold a well-formed inode with a correct hash: `FSIMG_ECORRUPT`, with no read of its block |
 | Windows keyed by address | A read across every indirect boundary, with one read per indirect block | A short read of an indirect block, then the same request again: the error again, never bytes |
 | A walk reports by path | A clean volume verifies | Two inodes sharing one indirect block, the first read before verification: the overlap is reported |
-| Snapshot refusal in the descent | A snapshot lists; verification is incomplete | Its content read, and a directory with the snapshot flag: `FSIMG_EUNSUPPORTED` |
+| Snapshot refusal in the descent | A snapshot lists; verification is incomplete | Its content read: `FSIMG_EUNSUPPORTED`; a directory with the snapshot flag: `FSIMG_ECORRUPT` |
 | A snapshot's allocation is not derived | A volume with a snapshot that holds blocks, under payload verification: incomplete naming the snapshot, with no read of a block its pointers name | On that volume, an ordinary file's block count off by one in pass 1, two ordinary inodes claiming one fragment at pass 2's drain, and the snapshot's link count off by one in pass 4: each `FSIMG_ECORRUPT` |
 | Payload once per inode | A file with three names adds its size once to the bytes read | The same file with a wrong link count: `FSIMG_ECORRUPT` with no content read |
 | Ownership before content | A clean volume under payload verification | A hundred inodes claiming one extent: refused before pass 3 with no content read |
