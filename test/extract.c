@@ -22,7 +22,9 @@
 
 #include "extract.h"
 #include "fat.h"
+#include "format.h"
 #include "selection.h"
+#include "probe.h"
 #include "test.h"
 #include "entry-log.h"
 
@@ -42,6 +44,7 @@ typedef struct extract_fixture {
 
 typedef struct failing_content_io {
 	uint64_t	 content_offset;
+	test_probe_t	 probe;
 	uint64_t	 size;
 	int		 fd;
 } failing_content_io_t;
@@ -1212,10 +1215,14 @@ failing_content_read(void *argument, uint64_t offset, void *buffer,
     size_t length, size_t *count, fsimg_error_t *error)
 {
 	failing_content_io_t *input = argument;
+	test_probe_t probe = input->probe;
 	ssize_t result;
+	bool probing;
 
-	/* Fail reads touching the first content byte, leaving metadata readable. */
-	if (offset <= input->content_offset &&
+	probing = test_probe_prefix_take(&probe, offset, length);
+
+	/* Extraction must fail even when content lies within the probe. */
+	if (!probing && offset <= input->content_offset &&
 	    input->content_offset - offset < length) {
 		*count = 0;
 		return (fsimg_error_set(error, FSIMG_EIO, EIO, FSIMG_OP_IO,
@@ -1223,6 +1230,7 @@ failing_content_read(void *argument, uint64_t offset, void *buffer,
 	}
 	result = pread(input->fd, buffer, length, (off_t)offset);
 	*count = result < 0 ? 0 : (size_t)result;
+	test_probe_prefix_take(&input->probe, offset, probing ? *count : 0);
 	if (result < 0)
 		return (fsimg_error_set(error, FSIMG_EIO, errno, FSIMG_OP_IO,
 		    "fixture image read failed"));
@@ -1262,6 +1270,7 @@ test_content_read_failure_names_the_entry(void)
 	} while (strcmp(entry->path, "/A/nested/file") != 0);
 	CHECK(entry->size == FILE_BYTES);
 	fat = fsimg_fat_state(fixture.reader);
+	test_probe_reset(&input.probe);
 	input.fd = openat(fixture.parent, "image", O_RDONLY | O_NOFOLLOW);
 	CHECK(input.fd != -1);
 	CHECK(fstat(input.fd, &st) == 0);

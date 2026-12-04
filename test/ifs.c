@@ -22,6 +22,7 @@
 #include "extract.h"
 #include "format.h"
 #include "fsimg.h"
+#include "probe.h"
 #include "scale.h"
 #include "test.h"
 
@@ -1097,10 +1098,8 @@ typedef enum region_kind {
 	REGION_KINDS
 } region_kind_t;
 
-/* What one operation read: image calls and bytes in all, and bytes by
- * region. The first read is the format registry's probe of the image
- * prefix every registered probe may inspect; it is counted apart, as no
- * pass over ImageFS metadata.
+/* What one operation read: calls and bytes in all, detection bytes, and
+ * ordinary reads by region.
  */
 typedef struct read_account {
 	uint64_t	 table_start;	/* dir_offset */
@@ -1110,6 +1109,7 @@ typedef struct read_account {
 	uint64_t	 bytes;
 	uint64_t	 probe_bytes;
 	uint64_t	 region_bytes[REGION_KINDS];
+	test_probe_t	 probe;
 } read_account_t;
 
 typedef struct scale_image scale_image_t;
@@ -1186,7 +1186,7 @@ typedef struct listing {
 	bool		 opened;
 } listing_t;
 
-/* Count one read: the first apart, as the probe's, the rest by region. */
+/* Count detection separately from reads of ImageFS regions. */
 static void
 account_read(read_account_t *a, uint64_t offset, size_t length)
 {
@@ -1197,9 +1197,8 @@ account_read(read_account_t *a, uint64_t offset, size_t length)
 
 	a->calls++;
 	a->bytes += length;
-	if (a->calls == 1) {
-		CHECK(offset == 0);
-		a->probe_bytes = length;
+	if (test_probe_prefix_take(&a->probe, offset, length)) {
+		a->probe_bytes += length;
 		return;
 	}
 	for (unsigned r = 0; r < REGION_KINDS; r++) {

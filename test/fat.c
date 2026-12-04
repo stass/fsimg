@@ -21,6 +21,7 @@
 #include "fat.h"
 #include "format.h"
 #include "fsimg-endian.h"
+#include "probe.h"
 #include "test.h"
 
 #define BPB_TOTAL_SECTORS16 19
@@ -44,7 +45,7 @@ typedef struct fixture {
 	uint64_t	 data_offset;
 	uint64_t	 calls;
 	uint64_t	 payload_calls;
-	uint64_t	 probe_read;
+	test_probe_t	 probe;
 	uint64_t	 fail_call;
 	uint64_t	 short_bytes;
 	uint64_t	 cancel_after_call;
@@ -258,19 +259,14 @@ image_read(void *argument, uint64_t offset, void *buffer, size_t length,
     size_t *transferred, fsimg_error_t *error)
 {
 	fixture_t *f = argument;
-	size_t probe_bytes;
+	test_probe_t probe = f->probe;
 	ssize_t count;
 	bool fail, probing;
 
 	CHECK(offset <= f->bytes && length <= f->bytes - offset);
 	f->calls++;
-	/* Detection can reach the data area and span multiple I/O batches.
-	 * Exempt only the initial contiguous prefix read, so later file reads
-	 * within that prefix still count, including during reader open.
-	 */
-	probe_bytes = fsimg_format_probe_bytes(NULL);
-	probing = offset == f->probe_read && offset < probe_bytes &&
-	    length <= probe_bytes - offset;
+	/* Detection may reach the data area; count later payload reads. */
+	probing = test_probe_prefix_take(&probe, offset, length);
 	if (!probing && offset >= f->data_offset && offset != f->root_offset &&
 	    offset != cluster_offset(f, 7))
 		f->payload_calls++;
@@ -288,9 +284,9 @@ image_read(void *argument, uint64_t offset, void *buffer, size_t length,
 		count = (ssize_t)length;
 	} else
 		count = pread(f->fd, buffer, length, (off_t)offset);
-	f->probe_read = probing && count > 0 ? offset + (size_t)count :
-	    probe_bytes;
 	*transferred = count > 0 ? (size_t)count : 0;
+	test_probe_prefix_take(&f->probe, offset,
+	    probing ? *transferred : 0);
 	if (fail || count < 0)
 		return (fsimg_error_set(error, FSIMG_EIO, EIO,
 		    FSIMG_OP_IO, "injected image read failure"));

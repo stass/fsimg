@@ -837,7 +837,8 @@ test_terminal_prepare_and_replay_errors_preserve_status_and_detail(void)
 
 				expect_failure(&f, statuses[i], operation,
 				    f.fake.allocate ? "allocation failed" :
-				    "injected driver failure", "", no_error != 0);
+				    "injected driver failure", replay ? "/bad" : "",
+				    no_error != 0);
 				fixture_close(&f);
 			}
 		}
@@ -908,6 +909,7 @@ static void
 test_strict_prepare_root_and_replay_errors_remain_terminal(void)
 {
 	fixture_t f;
+	const char *path;
 
 	for (unsigned scenario = 0; scenario < 4; scenario++) {
 		fake_open(&f);
@@ -921,11 +923,15 @@ test_strict_prepare_root_and_replay_errors_remain_terminal(void)
 			if (!f.fake.replay_failure)
 				expect_entry(&f, "/bad");
 		}
+		path = "";
+		if (f.fake.collision)
+			path = "/bad/inside";
+		else if (f.fake.replay_failure)
+			path = "/bad";
 		expect_failure(&f, FSIMG_ECORRUPT, FSIMG_OP_READER,
 		    f.fake.collision ?
 		    "duplicate test name: collides with entry 1 of its directory" :
-		    "injected driver failure", f.fake.collision ? "/bad/inside" : "",
-		    false);
+		    "injected driver failure", path, false);
 		fixture_close(&f);
 	}
 }
@@ -1041,7 +1047,8 @@ check_format_extraction(const format_case_t *row, bool root, bool salvage)
 		CHECK(error.status == FSIMG_ECORRUPT);
 		CHECK(error.operation == FSIMG_OP_READER);
 		CHECK(strcmp(error.message, row->message) == 0);
-		CHECK(strcmp(error.path, "out") == 0);
+		CHECK(strcmp(error.path, row->replay_loss ?
+		    (root ? "/bad" : "/bad/child") : "out") == 0);
 		CHECK(f.reader->state == FSIMG_READER_FAILED);
 		expect_losses(&f, 0, 0, NULL, 0);
 	} else {

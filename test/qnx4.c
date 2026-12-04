@@ -25,6 +25,7 @@
 #include "format.h"
 #include "fsimg.h"
 #include "qnx4.h"
+#include "probe.h"
 #include "reader.h"
 #include "scale.h"
 #include "selection.h"
@@ -977,7 +978,7 @@ typedef struct region {
 typedef struct read_counts {
 	uint64_t	 calls;
 	uint64_t	 bytes;
-	uint64_t	 probe_bytes;	/* the first read's, see account_read */
+	uint64_t	 probe_bytes;	/* the initial detection prefix */
 	uint64_t	 kind_bytes[REGION_KINDS];
 } read_counts_t;
 
@@ -988,6 +989,7 @@ typedef struct read_account {
 	const region_t	*regions;
 	size_t		 region_count;
 	read_counts_t	 counts;
+	test_probe_t	 probe;
 } read_account_t;
 
 typedef struct fixture {
@@ -1109,12 +1111,7 @@ compare_region(const void *key, const void *element)
 	return (block >= (uint64_t)r->first + r->blocks);
 }
 
-/* Count one read: its bytes in each block, by the block's region. The
- * first read of an operation is the format registry's probe of the image
- * prefix that every registered probe may inspect, which can cover the
- * first blocks of the root directory; it is counted apart, as no pass over
- * QNX4 metadata.
- */
+/* Count detection separately from reads of QNX4 metadata regions. */
 static void
 account_read(read_account_t *a, uint64_t offset, size_t length)
 {
@@ -1123,9 +1120,8 @@ account_read(read_account_t *a, uint64_t offset, size_t length)
 
 	a->counts.calls++;
 	a->counts.bytes += length;
-	if (a->counts.calls == 1) {
-		CHECK(offset == 0);
-		a->counts.probe_bytes = length;
+	if (test_probe_prefix_take(&a->probe, offset, length)) {
+		a->counts.probe_bytes += length;
 		return;
 	}
 	end = offset + length;

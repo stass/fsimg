@@ -18,6 +18,7 @@
 
 #include <zlib.h>
 
+#include "format.h"
 #include "fsimg.h"
 #include "host.h"
 #include "io.h"
@@ -2607,7 +2608,9 @@ test_container_zero_runs(void)
 		work[i] = f.work;
 		fixture_free(&f);
 	}
-	CHECK(read[0] <= 2 * MIB + 64 * KIB && work[0] < MIB);
+	/* Composition detects the filesystem through the container again. */
+	CHECK(read[0] <= 2 * MIB + 64 * KIB +
+	    fsimg_format_probe_bytes(NULL) && work[0] < MIB);
 	CHECK(work[1] >= 16 * MIB);
 	CHECK(lengths[0] == lengths[1] &&
 	    bcmp(composed[0], composed[1], (size_t)lengths[0]) == 0);

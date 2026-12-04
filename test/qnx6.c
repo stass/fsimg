@@ -20,7 +20,9 @@
 #include <unistd.h>
 
 #include "extract.h"
+#include "format.h"
 #include "fsimg.h"
+#include "probe.h"
 #include "qnx6.h"
 #include "reader.h"
 #include "scale.h"
@@ -887,6 +889,7 @@ typedef struct fixture {
 	uint64_t	 memory;	/* charged before any I/O object */
 	uint64_t	 calls;
 	uint64_t	 read_bytes;
+	test_probe_t	 probe;
 	uint64_t	 forbid_first;	/* reads may not touch [first, end) */
 	uint64_t	 forbid_end;
 	uint64_t	 fail_first;	/* reads touching [first, end) fail */
@@ -950,21 +953,27 @@ account_read(account_t *a, uint64_t offset, size_t length)
 }
 
 /* The read callback applies the fixture's policies in a fixed order:
- * every read must lie in the slice and outside the forbidden range; a read
- * touching the failure range fails without progress; a read reaching the
- * no-progress range is cut at its start, and one starting inside it makes
- * no progress, which the bounded I/O layer reports as EOF; short_max then
- * caps what remains. Only the bytes finally delivered are accounted.
+ * every read must lie in the slice; only the initial detection prefix may
+ * touch the forbidden range. A read touching the failure range fails
+ * without progress; a read reaching the no-progress range is cut at its
+ * start, and one starting inside it makes no progress, which the bounded
+ * I/O layer reports as EOF; short_max then caps what remains. Only the
+ * bytes finally delivered are accounted.
  */
 static fsimg_status_t
 image_read(void *argument, uint64_t offset, void *buffer, size_t length,
     size_t *transferred, fsimg_error_t *error)
 {
 	fixture_t *f = argument;
+	test_probe_t probe = f->probe;
+	bool probing;
 
 	f->calls++;
 	CHECK(offset <= f->length && length <= f->length - offset);
-	CHECK(offset + length <= f->forbid_first || offset >= f->forbid_end);
+	probing = test_probe_prefix_take(&probe, offset, length);
+
+	CHECK(probing || offset + length <= f->forbid_first ||
+	    offset >= f->forbid_end);
 	*transferred = 0;
 	if (offset < f->fail_end && offset + length > f->fail_first)
 		return (fsimg_error_set(error, FSIMG_EIO, EIO, FSIMG_OP_IO,
@@ -982,6 +991,8 @@ image_read(void *argument, uint64_t offset, void *buffer, size_t length,
 		    (ssize_t)length);
 	else
 		bcopy(f->image + offset, buffer, length);
+	test_probe_prefix_take(&f->probe, offset,
+	    probing ? length : 0);
 	f->read_bytes += length;
 	*transferred = length;
 	return (FSIMG_OK);
@@ -1004,6 +1015,7 @@ fixture_resize(fixture_t *f, uint64_t length)
 
 	fsimg_io_free(f->io);
 	f->length = length;
+	test_probe_reset(&f->probe);
 	fsimg_io_ops_init(&ops);
 	ops.read_at = image_read;
 	ops.get_size = image_size;
@@ -3517,14 +3529,17 @@ test_failures(void)
 		CHECK(n < 10000);
 	}
 
-	/* A read failure inside file content fails the read, not the
-	 * listing before it.
+	/* Open may read file content only as part of detection. After open,
+	 * fail reads there to exercise content I/O failure during the walk.
 	 */
 	fixture_gen(&f, &g, 0);
-	f.fail_first = GEN_DATA + (uint64_t)g.objects[s.indirect].blocks[3] *
+	f.forbid_first = GEN_DATA + (uint64_t)g.objects[s.indirect].blocks[3] *
 	    g.block_size;
-	f.fail_end = f.fail_first + g.block_size;
+	f.forbid_end = f.forbid_first + g.block_size;
 	CHECK(fsimg_reader_open(f.ctx, f.io, NULL, &f.reader, NULL) == FSIMG_OK);
+	f.fail_first = f.forbid_first;
+	f.fail_end = f.forbid_end;
+	f.forbid_first = f.forbid_end = 0;
 	CHECK(walk_all(&f, &entries, NULL) == FSIMG_EIO);
 	fixture_free(&f);
 
@@ -4444,6 +4459,13 @@ cancel_run(qnx6_gen_t *g, unsigned operation, uint32_t pages, uint64_t after,
 			options.flags |= FSIMG_EXTRACT_SKIP_UNSUPPORTED;
 			status = fsimg_extract_at(f.reader, f.scratch, "out",
 			    &options, error);
+			/* Replay cancellation names the current record; other
+			 * cancellation sites can name the extraction destination.
+			 */
+			if (status == FSIMG_ECANCELLED)
+				CHECK(strcmp(error->path, "out") == 0 ||
+				    (error->path[0] == '/' &&
+				    strcmp(error->path, f.reader->path) == 0));
 			remove_tree(f.scratch, "out");
 			break;
 		}
@@ -4513,8 +4535,7 @@ test_cancellation(void)
 				    polls >= after);
 				if (op == CANCEL_EXTRACT && opened)
 					CHECK(error.output_state ==
-					    FSIMG_OUTPUT_INCOMPLETE &&
-					    strcmp(error.path, "out") == 0);
+					    FSIMG_OUTPUT_INCOMPLETE);
 			}
 		}
 	}

@@ -359,7 +359,7 @@ test_erofs_scale_SOURCES = test/erofs-scale.c test/test.h test/scale.h
 test_erofs_scale_LDADD = libfsimg-core.la
 test_erofs_write_SOURCES = test/erofs-write.c test/test.h
 test_erofs_write_LDADD = libfsimg-core.la
-test_qnx6_SOURCES = test/qnx6.c test/test.h test/scale.h
+test_qnx6_SOURCES = test/qnx6.c test/test.h test/probe.h test/scale.h
 test_qnx6_LDADD = libfsimg-core.la
 # Include verify.c and bitmap.c to exercise their static scratch decoders.
 test_qnx6_seam_SOURCES = test/qnx6-seam.c test/test.h test/meta-frame.h
@@ -367,7 +367,7 @@ test_qnx6_seam_LDADD = libfsimg-core.la
 test_qnx6_write_SOURCES = test/qnx6-write.c test/test.h \
 	test/digest.c test/digest.h
 test_qnx6_write_LDADD = libfsimg-core.la
-test_qnx4_SOURCES = test/qnx4.c test/test.h test/scale.h
+test_qnx4_SOURCES = test/qnx4.c test/test.h test/probe.h test/scale.h
 test_qnx4_LDADD = libfsimg-core.la
 test_qnx4_write_SOURCES = test/qnx4-write.c test/test.h test/scale.h
 test_qnx4_write_LDADD = libfsimg-core.la
@@ -456,7 +456,7 @@ test_apfs_scale_SOURCES = test/apfs-scale.c test/apfs-gen.c test/apfs-gen.h \
 test_apfs_scale_LDADD = libfsimg-core.la $(ZLIB_LIBS)
 test_iso9660_write_scale_SOURCES = test/iso9660-write-scale.c test/test.h test/scale.h
 test_iso9660_write_scale_LDADD = libfsimg.la
-test_ifs_SOURCES = test/ifs.c test/test.h test/scale.h
+test_ifs_SOURCES = test/ifs.c test/test.h test/probe.h test/scale.h
 test_ifs_LDADD = libfsimg-core.la
 test_ifs_write_SOURCES = test/ifs-write.c test/test.h
 test_ifs_write_LDADD = libfsimg-core.la
@@ -472,7 +472,7 @@ test_mtree_LDADD = libfsimg-core.la
 test_manifest_SOURCES = test/manifest.c test/test.h test/digest.c \
 	test/digest.h test/socket.c test/socket.h
 test_manifest_LDADD = libfsimg-core.la
-test_fat_SOURCES = test/fat.c test/test.h test/force-short.h \
+test_fat_SOURCES = test/fat.c test/test.h test/probe.h test/force-short.h \
 	test/baseline.c test/baseline.h test/digest.c test/digest.h
 test_fat_LDADD = libfsimg-core.la
 test_fat_write_SOURCES = test/fat-write.c test/test.h \
@@ -496,7 +496,7 @@ test_emit_SOURCES = test/emit.c test/test.h
 test_emit_LDADD = libfsimg-core.la
 test_metadata_loss_SOURCES = test/metadata-loss.c test/test.h
 test_metadata_loss_LDADD = libfsimg-core.la
-test_extract_SOURCES = test/extract.c test/test.h test/entry-log.h
+test_extract_SOURCES = test/extract.c test/test.h test/probe.h test/entry-log.h
 test_extract_LDADD = libfsimg-core.la
 test_protocol_SOURCES = test/protocol.c test/test.h \
 	cmd/fsimg/protocol.c cmd/fsimg/protocol.h cmd/fsimg/job.c cmd/fsimg/worker.h
