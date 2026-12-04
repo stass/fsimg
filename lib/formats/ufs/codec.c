@@ -1,0 +1,269 @@
+/* SPDX-License-Identifier: BSD-2-Clause
+ * Copyright (c) 2026 Stanislav Sedov <stas@deglitch.com>
+ */
+
+/*
+ * Pure codecs between stored UFS bytes and decoded structures. Every
+ * integer is little-endian at a fixed offset; the imported structures are
+ * containers of named fields and are never laid over the bytes. The caller
+ * proves the span before decoding: UFS_SUPER_BYTES for a superblock and
+ * UFS_CG_HEADER_BYTES for a group header.
+ */
+
+#include "config.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <strings.h>
+
+#include "crc32c.h"
+#include "freebsd/fs.h"
+#include "fsimg-endian.h"
+#include "ufs.h"
+
+static int16_t	load_s16(const unsigned char *);
+static int32_t	load_s32(const unsigned char *);
+static int64_t	load_s64(const unsigned char *);
+static bool	hash_without(const unsigned char *, size_t, size_t, uint32_t *);
+
+const size_t ufs_super_struct_bytes = sizeof(struct fs);
+
+/* ufs.h restates facts of the imported fs.h for the files that lack it. */
+_Static_assert(UFS_SUPER_BYTES == UFS_SBLOCK_BYTES &&
+    UFS_SUPER_AREA_BYTES == SBLOCKSIZE &&
+    UFS_SUPER_AT_UFS2 == SBLOCK_UFS2 && UFS_SUPER_AT_UFS1 == SBLOCK_UFS1 &&
+    UFS_SUPER_AT_FLOPPY == SBLOCK_FLOPPY,
+    "ufs.h superblock constants agree with fs.h");
+_Static_assert(UFS_CG_HEADER_BYTES == UFS_CG_BYTES &&
+    UFS2_INODE_BYTES == UFS2_DINODE_BYTES,
+    "ufs.h structure sizes agree with fs.h");
+_Static_assert(UFS_SNAPSHOTS_MAX == FSMAXSNAP,
+    "ufs.h snapshot count agrees with fs.h");
+
+/*
+ * The signed loads reinterpret the stored two's-complement bits. The
+ * conversion of a value above the signed maximum is implementation-defined
+ * in C11 and is the identity on every host fsimg supports.
+ */
+static int16_t
+load_s16(const unsigned char *p)
+{
+	return ((int16_t)fsimg_load_le16(p));
+}
+
+static int32_t
+load_s32(const unsigned char *p)
+{
+	return ((int32_t)fsimg_load_le32(p));
+}
+
+static int64_t
+load_s64(const unsigned char *p)
+{
+	return ((int64_t)fsimg_load_le64(p));
+}
+
+/*
+ * Decode the 1376 bytes of a superblock into sb, every field from its
+ * stored offset. The 128 bytes of in-core pointers are copied as bytes and
+ * never interpreted.
+ */
+void
+ufs_super_decode(const unsigned char *raw, struct fs *sb)
+{
+	bzero(sb, sizeof(*sb));
+	sb->fs_firstfield = load_s32(raw + 0);
+	sb->fs_unused_1 = load_s32(raw + 4);
+	sb->fs_sblkno = load_s32(raw + 8);
+	sb->fs_cblkno = load_s32(raw + 12);
+	sb->fs_iblkno = load_s32(raw + 16);
+	sb->fs_dblkno = load_s32(raw + 20);
+	sb->fs_old_cgoffset = load_s32(raw + 24);
+	sb->fs_old_cgmask = load_s32(raw + 28);
+	sb->fs_old_time = load_s32(raw + 32);
+	sb->fs_old_size = load_s32(raw + 36);
+	sb->fs_old_dsize = load_s32(raw + 40);
+	sb->fs_ncg = fsimg_load_le32(raw + 44);
+	sb->fs_bsize = load_s32(raw + 48);
+	sb->fs_fsize = load_s32(raw + 52);
+	sb->fs_frag = load_s32(raw + 56);
+	sb->fs_minfree = load_s32(raw + 60);
+	sb->fs_old_rotdelay = load_s32(raw + 64);
+	sb->fs_old_rps = load_s32(raw + 68);
+	sb->fs_bmask = load_s32(raw + 72);
+	sb->fs_fmask = load_s32(raw + 76);
+	sb->fs_bshift = load_s32(raw + 80);
+	sb->fs_fshift = load_s32(raw + 84);
+	sb->fs_maxcontig = load_s32(raw + 88);
+	sb->fs_maxbpg = load_s32(raw + 92);
+	sb->fs_fragshift = load_s32(raw + 96);
+	sb->fs_fsbtodb = load_s32(raw + 100);
+	sb->fs_sbsize = load_s32(raw + 104);
+	sb->fs_spare1[0] = load_s32(raw + 108);
+	sb->fs_spare1[1] = load_s32(raw + 112);
+	sb->fs_nindir = load_s32(raw + 116);
+	sb->fs_inopb = fsimg_load_le32(raw + 120);
+	sb->fs_old_nspf = load_s32(raw + 124);
+	sb->fs_optim = load_s32(raw + 128);
+	sb->fs_old_npsect = load_s32(raw + 132);
+	sb->fs_old_interleave = load_s32(raw + 136);
+	sb->fs_old_trackskew = load_s32(raw + 140);
+	sb->fs_id[0] = load_s32(raw + 144);
+	sb->fs_id[1] = load_s32(raw + 148);
+	sb->fs_old_csaddr = load_s32(raw + 152);
+	sb->fs_cssize = load_s32(raw + 156);
+	sb->fs_cgsize = load_s32(raw + 160);
+	sb->fs_spare2 = load_s32(raw + 164);
+	sb->fs_old_nsect = load_s32(raw + 168);
+	sb->fs_old_spc = load_s32(raw + 172);
+	sb->fs_old_ncyl = load_s32(raw + 176);
+	sb->fs_old_cpg = load_s32(raw + 180);
+	sb->fs_ipg = fsimg_load_le32(raw + 184);
+	sb->fs_fpg = load_s32(raw + 188);
+	sb->fs_old_cstotal.cs_ndir = load_s32(raw + 192);
+	sb->fs_old_cstotal.cs_nbfree = load_s32(raw + 196);
+	sb->fs_old_cstotal.cs_nifree = load_s32(raw + 200);
+	sb->fs_old_cstotal.cs_nffree = load_s32(raw + 204);
+	sb->fs_fmod = (int8_t)raw[208];
+	sb->fs_clean = (int8_t)raw[209];
+	sb->fs_ronly = (int8_t)raw[210];
+	sb->fs_old_flags = raw[211];
+	bcopy(raw + 212, sb->fs_fsmnt, MAXMNTLEN);
+	bcopy(raw + 680, sb->fs_volname, MAXVOLLEN);
+	sb->fs_swuid = fsimg_load_le64(raw + 712);
+	sb->fs_pad = load_s32(raw + 720);
+	sb->fs_cgrotor = load_s32(raw + 724);
+	bcopy(raw + 728, sb->fs_incore, FS_INCORE_BYTES);
+	sb->fs_old_cpc = load_s32(raw + 856);
+	sb->fs_maxbsize = load_s32(raw + 860);
+	sb->fs_unrefs = load_s64(raw + 864);
+	sb->fs_providersize = load_s64(raw + 872);
+	sb->fs_metaspace = load_s64(raw + 880);
+	sb->fs_save_maxfilesize = fsimg_load_le64(raw + 888);
+	for (size_t i = 0; i < 12; i++)
+		sb->fs_sparecon64[i] = load_s64(raw + 896 + 8 * i);
+	sb->fs_sblockactualloc = load_s64(raw + 992);
+	sb->fs_sblockloc = load_s64(raw + 1000);
+	sb->fs_cstotal.cs_ndir = load_s64(raw + 1008);
+	sb->fs_cstotal.cs_nbfree = load_s64(raw + 1016);
+	sb->fs_cstotal.cs_nifree = load_s64(raw + 1024);
+	sb->fs_cstotal.cs_nffree = load_s64(raw + 1032);
+	sb->fs_cstotal.cs_numclusters = load_s64(raw + 1040);
+	for (size_t i = 0; i < 3; i++)
+		sb->fs_cstotal.cs_spare[i] = load_s64(raw + 1048 + 8 * i);
+	sb->fs_time = load_s64(raw + 1072);
+	sb->fs_size = load_s64(raw + 1080);
+	sb->fs_dsize = load_s64(raw + 1088);
+	sb->fs_csaddr = load_s64(raw + 1096);
+	sb->fs_pendingblocks = load_s64(raw + 1104);
+	sb->fs_pendinginodes = fsimg_load_le32(raw + 1112);
+	for (size_t i = 0; i < FSMAXSNAP; i++)
+		sb->fs_snapinum[i] = fsimg_load_le32(raw + 1116 + 4 * i);
+	sb->fs_avgfilesize = fsimg_load_le32(raw + 1196);
+	sb->fs_avgfpdir = fsimg_load_le32(raw + 1200);
+	sb->fs_available_spare = fsimg_load_le32(raw + 1204);
+	sb->fs_mtime = load_s64(raw + 1208);
+	sb->fs_sujfree = load_s32(raw + 1216);
+	for (size_t i = 0; i < 21; i++)
+		sb->fs_sparecon32[i] = load_s32(raw + 1220 + 4 * i);
+	sb->fs_ckhash = fsimg_load_le32(raw + 1304);
+	sb->fs_metackhash = fsimg_load_le32(raw + 1308);
+	sb->fs_flags = load_s32(raw + 1312);
+	sb->fs_contigsumsize = load_s32(raw + 1316);
+	sb->fs_maxsymlinklen = load_s32(raw + 1320);
+	sb->fs_old_inodefmt = load_s32(raw + 1324);
+	sb->fs_maxfilesize = fsimg_load_le64(raw + 1328);
+	sb->fs_qbmask = load_s64(raw + 1336);
+	sb->fs_qfmask = load_s64(raw + 1344);
+	sb->fs_state = load_s32(raw + 1352);
+	sb->fs_old_postblformat = load_s32(raw + 1356);
+	sb->fs_old_nrpos = load_s32(raw + 1360);
+	sb->fs_spare5[0] = load_s32(raw + 1364);
+	sb->fs_spare5[1] = load_s32(raw + 1368);
+	sb->fs_magic = load_s32(raw + 1372);
+}
+
+/* Decode the 168-byte header of a cylinder group block into cg. */
+void
+ufs_cg_decode(const unsigned char *raw, struct cg *cg)
+{
+	bzero(cg, sizeof(*cg));
+	cg->cg_firstfield = load_s32(raw + 0);
+	cg->cg_magic = load_s32(raw + 4);
+	cg->cg_old_time = load_s32(raw + 8);
+	cg->cg_cgx = fsimg_load_le32(raw + 12);
+	cg->cg_old_ncyl = load_s16(raw + 16);
+	cg->cg_old_niblk = load_s16(raw + 18);
+	cg->cg_ndblk = fsimg_load_le32(raw + 20);
+	cg->cg_cs.cs_ndir = load_s32(raw + 24);
+	cg->cg_cs.cs_nbfree = load_s32(raw + 28);
+	cg->cg_cs.cs_nifree = load_s32(raw + 32);
+	cg->cg_cs.cs_nffree = load_s32(raw + 36);
+	cg->cg_rotor = fsimg_load_le32(raw + 40);
+	cg->cg_frotor = fsimg_load_le32(raw + 44);
+	cg->cg_irotor = fsimg_load_le32(raw + 48);
+	for (size_t i = 0; i < MAXFRAG; i++)
+		cg->cg_frsum[i] = fsimg_load_le32(raw + 52 + 4 * i);
+	cg->cg_old_btotoff = load_s32(raw + 84);
+	cg->cg_old_boff = load_s32(raw + 88);
+	cg->cg_iusedoff = fsimg_load_le32(raw + 92);
+	cg->cg_freeoff = fsimg_load_le32(raw + 96);
+	cg->cg_nextfreeoff = fsimg_load_le32(raw + 100);
+	cg->cg_clustersumoff = fsimg_load_le32(raw + 104);
+	cg->cg_clusteroff = fsimg_load_le32(raw + 108);
+	cg->cg_nclusterblks = fsimg_load_le32(raw + 112);
+	cg->cg_niblk = fsimg_load_le32(raw + 116);
+	cg->cg_initediblk = fsimg_load_le32(raw + 120);
+	cg->cg_unrefs = fsimg_load_le32(raw + 124);
+	cg->cg_sparecon32[0] = load_s32(raw + 128);
+	cg->cg_ckhash = fsimg_load_le32(raw + 132);
+	cg->cg_time = load_s64(raw + 136);
+	for (size_t i = 0; i < 3; i++)
+		cg->cg_sparecon64[i] = load_s64(raw + 144 + 8 * i);
+}
+
+/*
+ * The CRC-32C every UFS check hash is: the register seeded with all ones
+ * over the first length bytes, the four bytes of the stored hash at
+ * field taken as zero, and no final complement. False when length does
+ * not cover the field, so no caller can hash a span shorter than its
+ * structure.
+ */
+static bool
+hash_without(const unsigned char *bytes, size_t length, size_t field,
+    uint32_t *out)
+{
+	static const unsigned char zero[4];
+	uint32_t crc;
+
+	if (length < field + sizeof(zero))
+		return (false);
+	crc = fsimg_crc32c_update(FSIMG_CRC32C_SEED, bytes, field);
+	crc = fsimg_crc32c_update(crc, zero, sizeof(zero));
+	*out = fsimg_crc32c_update(crc, bytes + field + sizeof(zero),
+	    length - field - sizeof(zero));
+	return (true);
+}
+
+/* The superblock hash over its first sbsize bytes. */
+bool
+ufs_super_hash(const unsigned char *bytes, size_t sbsize, uint32_t *out)
+{
+	return (hash_without(bytes, sbsize, UFS_SUPER_CKHASH_OFFSET, out));
+}
+
+/* The group header hash over its first cgsize bytes. */
+bool
+ufs_cg_hash(const unsigned char *bytes, size_t cgsize, uint32_t *out)
+{
+	return (hash_without(bytes, cgsize, UFS_CG_CKHASH_OFFSET, out));
+}
+
+/* The hash of one UFS2 inode, the first UFS2_INODE_BYTES of bytes. */
+bool
+ufs_inode_hash(const unsigned char *bytes, uint32_t *out)
+{
+	return (hash_without(bytes, UFS2_INODE_BYTES, UFS2_INODE_CKHASH_OFFSET,
+	    out));
+}

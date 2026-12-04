@@ -11,7 +11,7 @@ AM_CPPFLAGS = -I$(top_srcdir)/include -I$(top_srcdir)/lib/core \
 	-I$(top_srcdir)/lib/layers \
 	-I$(top_srcdir)/lib/formats/fat -I$(top_srcdir)/lib/formats/exfat \
 	-I$(top_srcdir)/lib/formats/qnx6 -I$(top_srcdir)/lib/formats/qnx4 \
-	-I$(top_srcdir)/lib/formats/erofs \
+	-I$(top_srcdir)/lib/formats/erofs -I$(top_srcdir)/lib/formats/ufs \
 	-I$(top_srcdir)/lib/formats/iso9660 -I$(top_srcdir)/lib/formats/hfsplus \
 	-I$(top_srcdir)/lib/formats/apfs \
 	$(ZLIB_CFLAGS) $(ZSTD_CFLAGS) $(LZMA_CFLAGS) \
@@ -36,7 +36,8 @@ pkgconfigdir = $(libdir)/pkgconfig
 pkgconfig_DATA = libfsimg.pc
 dist_man_MANS = docs/fsimg.1 docs/libfsimg.3
 dist_doc_DATA = LICENSE README.md docs/examples.md docs/references.md third-party/Unicode-LICENSE.txt \
-	third-party/FreeBSD-sha256-LICENSE.txt third-party/lzfse-LICENSE.txt
+	third-party/FreeBSD-sha256-LICENSE.txt third-party/FreeBSD-ufs-LICENSE.txt \
+	third-party/lzfse-LICENSE.txt
 examplesdir = $(datadir)/fsimg/examples
 dist_examples_DATA = examples/example.h examples/create-tree.c examples/provider.c \
 	examples/read-slice.c examples/extract.c
@@ -128,6 +129,12 @@ libfsimg_core_la_SOURCES = lib/core/context.c lib/core/internal.h \
 	lib/formats/erofs/write-erofs.h lib/formats/erofs/write-plan.c \
 	lib/formats/erofs/write-dir.c lib/formats/erofs/write-emit.c \
 	lib/formats/erofs/write-lz4.c \
+	lib/formats/ufs/ufs.h lib/formats/ufs/codec.c \
+	lib/formats/ufs/super.c lib/formats/ufs/geometry.c \
+	lib/formats/ufs/group.c \
+	lib/formats/ufs/freebsd/fs.h lib/formats/ufs/freebsd/import.h \
+	lib/formats/ufs/freebsd/ffs_subr.c lib/formats/ufs/freebsd/ffs_tables.c \
+	lib/formats/ufs/freebsd/mkfs.c lib/formats/ufs/freebsd/fsck_inode.c \
 	lib/formats/qnx4/qnx4.h lib/formats/qnx4/descriptor.c \
 	lib/formats/qnx4/codec.c lib/formats/qnx4/volume.c \
 	lib/formats/qnx4/extent.c lib/formats/qnx4/bitmap.c \

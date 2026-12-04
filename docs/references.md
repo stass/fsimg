@@ -127,6 +127,30 @@ arm64 instruction dispatch and the libmd glue are removed, the names take the
 update's byte count is widened before it is converted to bits, an empty
 update returns before `memcpy`, and `bzero` replaces `explicit_bzero`.
 
+`lib/formats/ufs/freebsd/` holds the UFS code imported from FreeBSD under
+BSD-3-Clause notices of the Regents of the University of California and, for
+`mkfs.c`, Networks Associates Technology, taken from the FreeBSD src
+repository at commit `975e3605ebb15cbaf5a25c1c9d1f51aed41291d0`:
+
+| File | SHA-256 of the upstream file |
+| --- | --- |
+| `sys/ufs/ffs/fs.h` | `977d6f15bac9eeccb6512a31d479af91a588bf331ca2f718d1e1c8cfdc70aea1` |
+| `sys/ufs/ffs/ffs_subr.c` | `fbceb3cc74699e99c7704635aa0fe786ef9bb361b78c6cc49ff2d3276c85c6b2` |
+| `sys/ufs/ffs/ffs_tables.c` | `772de2993cbf0df17b2ac948723382620da02a8bface6ec3ccce23b8cbb560a1` |
+| `sbin/newfs/mkfs.c` | `6ffc0cc669c0ecfa024cefb72684c371b0934a8f3241a6931b59c1a7c91d2801` |
+| `sbin/fsck_ffs/inode.c` | `4ff61242945281c3394d3f7edea689eb7b8629f60632b84fe5abf42f3e38c7c3` |
+
+`fs.h` is the superblock, cylinder group and summary declarations and the
+address macros of `sys/ufs/ffs/fs.h`; `ffs_subr.c` holds `validate_sblock()`,
+`ffs_oldfscompat_read()`, `ffs_fragacct()` and the block tests of
+`sys/ufs/ffs/ffs_subr.c`; `ffs_tables.c` the fragment tables; `mkfs.c` the
+group header offsets and cluster-summary scan of `initcg()` in
+`sbin/newfs/mkfs.c`; and `fsck_inode.c` `chkrange()` of
+`sbin/fsck_ffs/inode.c`. Each file retains its notice, which
+`third-party/FreeBSD-ufs-LICENSE.txt` repeats for binary distributions, and
+lists its adaptations in a comment after it. `makefs`'s `ffs.c`, under a
+BSD-4-Clause notice, is read for facts only and never imported.
+
 `test/fat.c` owns BSD-2-Clause synthetic fixture generation. The fixed layouts,
 geometry matrix, corruption mutations, and content patterns are encoded
 independently of production decoders. `test/fat-integration.sh.in` creates
