@@ -2603,6 +2603,80 @@ test_reader_empty_chunks_and_long_names(void)
 	}
 }
 
+/* UFS_MAP_REACH is private to map.c; keep its contractual bound independent. */
+#define MAP_REACH_BLOCKS 64u
+
+static void
+test_contiguous_map_bound_and_sequential_work(void)
+{
+	ufs_gen_entry_t entries[] = {
+		{ .path = "/", .mode = 0040755 },
+		{ .path = "/contiguous", .mode = 0100644 }
+	};
+
+	for (unsigned version = 1; version <= 2; version++) {
+		/* Fill a single-indirect array; two groups leave room for metadata. */
+		unsigned blocks = 12 + (version == 2 ? 512 : 1024);
+		ufs_gen_image_t image;
+		generated_reader_t r;
+		ufs_inode_t inode;
+		ufs_extent_t extent;
+		const fsimg_entry_t *entry;
+		unsigned char bytes[4096], expected[4096];
+		uint64_t pointer_work = 0, half_work = 0, max_extent = 0;
+		size_t transferred;
+
+		entries[1].size = (uint64_t)blocks * sizeof(bytes);
+		ufs_gen_build(&image, version, 2, entries, ARRAY_SIZE(entries),
+		    generated_byte, entries);
+		CHECK(generated_open(&r, &image, NULL) == FSIMG_OK);
+		CHECK(fsimg_reader_next(r.reader, &entry, NULL) == FSIMG_OK);
+		CHECK(strcmp(entry->path, "/contiguous") == 0);
+		CHECK(ufs_inode_load(r.reader, 3, &inode, NULL) == FSIMG_OK);
+		CHECK(ufs_map(r.reader, &inode, 12, &extent, NULL) == FSIMG_OK);
+		EXPECT(!extent.hole && extent.blocks == MAP_REACH_BLOCKS,
+		    "UFS%u contiguous indirect run is capped at %u blocks, got %llu",
+		    version, MAP_REACH_BLOCKS, (unsigned long long)extent.blocks);
+
+		/*
+		 * One map per one-block batch, as common delivery resolves it.
+		 * Each covered block requires inspecting its data pointer, so
+		 * the sum measures successful coalescing inspections, even when
+		 * an indirect block is cached. Scanning every remaining suffix
+		 * would make this sum quadratic. Count both halves to verify
+		 * the bound as the sequential read grows.
+		 */
+		for (unsigned block = 0; block < blocks; block++) {
+			uint64_t offset = (uint64_t)block * sizeof(bytes);
+
+			CHECK(ufs_map(r.reader, &inode, block, &extent, NULL) == FSIMG_OK);
+			CHECK(!extent.hole && extent.blocks > 0);
+			pointer_work += extent.blocks;
+			if (extent.blocks > max_extent)
+				max_extent = extent.blocks;
+			if (block + 1 == blocks / 2)
+				half_work = pointer_work;
+			CHECK(fsimg_reader_read_at(r.reader, offset, bytes,
+			    sizeof(bytes), &transferred, NULL) == FSIMG_OK);
+			for (size_t i = 0; i < sizeof(expected); i++)
+				expected[i] = generated_byte(entries, 1, offset + i);
+			EXPECT(transferred == sizeof(bytes) &&
+			    bcmp(bytes, expected, sizeof(bytes)) == 0,
+			    "UFS%u sequential block %u content", version, block);
+		}
+		EXPECT(max_extent <= MAP_REACH_BLOCKS,
+		    "UFS%u every mapped extent is at most %u blocks, largest=%llu",
+		    version, MAP_REACH_BLOCKS, (unsigned long long)max_extent);
+		EXPECT(half_work <= (uint64_t)MAP_REACH_BLOCKS * (blocks / 2) &&
+		    pointer_work <= (uint64_t)MAP_REACH_BLOCKS * blocks,
+		    "UFS%u sequential pointer work is linear: half=%llu full=%llu, "
+		    "at most %u per batch", version, (unsigned long long)half_work,
+		    (unsigned long long)pointer_work, MAP_REACH_BLOCKS);
+		generated_close(&r);
+		ufs_gen_free(&image);
+	}
+}
+
 /* An all-hole file reaches an absent double-indirect root as well as its
  * direct and single roots. It is readable but deliberately not an fsck
  * fixture: verification additionally requires an allocated final block. */
@@ -2724,6 +2798,7 @@ main(void)
 		test_imported_fragment_and_block_helpers,
 		test_cluster_summaries,
 		test_generated_fixtures,
+		test_contiguous_map_bound_and_sequential_work,
 		test_reader_empty_chunks_and_long_names,
 		test_reader_absent_indirect_roots,
 		test_generator_sparse_accounting,

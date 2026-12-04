@@ -23,6 +23,7 @@
 #include "internal.h"
 #include "layer.h"
 #include "test.h"
+#include "ufs-gen.h"
 
 /*
  * The GPT and MBR write side: the layer settings, the disk plan, the
@@ -42,6 +43,7 @@
 #define BASIC_GUID	"EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"
 #define ESP_GUID	"C12A7328-F81F-11D2-BA4B-00A0C93EC93B"
 #define LINUX_GUID	"0FC63DAF-8483-4772-8E79-3D69D8477DE4"
+#define UFS_GUID	"516E7CB6-6ECF-11D6-8FF8-00022D09712B"
 #define QNX6_GUID	"CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1"
 #define DISK_GUID	"11111111-2222-4333-8444-555555555555"
 #define PART_GUID	"66666666-7777-4888-8999-aaaaaaaaaaaa"
@@ -124,6 +126,10 @@ static bool name_is(const unsigned char *, const char *);
 static fsimg_status_t open_disk(fixture_t *, memory_t *, uint32_t,
     fsimg_io_t **, fsimg_image_t **, fsimg_error_t *);
 static unsigned leftover_staging(const fixture_t *);
+static unsigned ufs_failures;
+static void ufs_expect(bool, const char *);
+static void test_ufs_partition_types(void);
+static void test_ufs_compose_and_wrap(void);
 static void test_settings(void);
 static void test_wrap_settings(void);
 static void test_wrap_checks_settings_before_reading(void);
@@ -3366,6 +3372,149 @@ test_sink_raw_requirement_matches_writer(void)
 	fixture_free(&f);
 }
 
+/* Accumulate these table cases so every rejected type is exercised. */
+static void
+ufs_expect(bool condition, const char *scenario)
+{
+	if (condition)
+		return;
+	fprintf(stderr, "UFS partition regression: %s\n", scenario);
+	ufs_failures++;
+}
+
+static void
+test_ufs_partition_types(void)
+{
+	static const char *const aliases[] = { "freebsd-ufs", "ufs1", "ufs2" };
+	fsimg_partition_record_t record;
+	fsimg_type_selector_t selector;
+	unsigned char guid[16];
+	const char *name;
+	fsimg_status_t status;
+
+	guid_text(UFS_GUID, guid);
+	for (size_t i = 0; i < sizeof(aliases) / sizeof(aliases[0]); i++) {
+		status = fsimg_partition_type_parse(aliases[i], &selector, NULL);
+		ufs_expect(status == FSIMG_OK, aliases[i]);
+		if (status != FSIMG_OK)
+			continue;
+		bzero(&record, sizeof(record));
+		CHECK(fsimg_partition_type_gpt(&selector, &record, &name, NULL) == FSIMG_OK);
+		ufs_expect(bcmp(record.type_guid, guid, sizeof(guid)) == 0,
+		    "alias resolves to FreeBSD UFS GPT GUID");
+		CHECK(fsimg_partition_type_mbr(&selector, &record, NULL) == FSIMG_OK);
+		ufs_expect(record.mbr_type == 0xa5, "alias resolves to MBR 0xa5");
+	}
+	bzero(&record, sizeof(record));
+	bcopy(guid, record.type_guid, sizeof(guid));
+	name = fsimg_partition_type_name(FSIMG_SCHEME_GPT, &record);
+	ufs_expect(name != NULL && strcmp(name, "freebsd-ufs") == 0,
+	    "UFS GPT GUID reports as freebsd-ufs");
+	record.mbr_type = 0xa5;
+	name = fsimg_partition_type_name(FSIMG_SCHEME_MBR, &record);
+	ufs_expect(name != NULL && strcmp(name, "freebsd-ufs") == 0,
+	    "MBR 0xa5 reports as freebsd-ufs");
+}
+
+static void
+test_ufs_compose_and_wrap(void)
+{
+	static const ufs_gen_entry_t entries[] = {
+		{ .path = "/", .mode = 0040755 }
+	};
+	static const char *const types[] = { NULL, "0xa5", "0x83", "basic" };
+	fsimg_layer_options_t layers;
+	fsimg_write_options_t options;
+	fsimg_part_t part;
+	fsimg_sink_t sink;
+	fsimg_error_t error;
+	ufs_gen_image_t generated;
+	fsimg_io_t *input, *output;
+	memory_t volume, disk;
+	unsigned char guid[16];
+	fsimg_status_t status;
+	fixture_t f;
+	char scenario[128];
+
+	fixture_init(&f);
+	guid_mixed(UFS_GUID, guid);
+	for (unsigned version = 1; version <= 2; version++) {
+		ufs_gen_build(&generated, version, 1, entries,
+		    sizeof(entries) / sizeof(entries[0]), NULL, NULL);
+		volume = (memory_t){ .bytes = generated.bytes,
+		    .length = generated.length };
+		input = memory_io(&f, &volume);
+		part = (fsimg_part_t){ .volume = input };
+		disk = (memory_t){0};
+		output = memory_io(&f, &disk);
+		fsimg_sink_init(&sink, FSIMG_SINK_IO);
+		sink.io = output;
+		write_options(&options, FSIMG_WRITE_REPRODUCIBLE, EPOCH, NULL);
+		status = fsimg_image_compose(f.ctx, "gpt", &part, 1,
+		    &options, &sink, &error);
+		snprintf(scenario, sizeof(scenario), "UFS%u untyped GPT compose", version);
+		ufs_expect(status == FSIMG_OK, scenario);
+		if (status == FSIMG_OK) {
+			const unsigned char *entry;
+
+			CHECK(gpt_check(&disk, 512) == NULL);
+			entry = gpt_entry(&disk, 512, 1);
+			ufs_expect(bcmp(entry, guid, sizeof(guid)) == 0,
+			    "untyped UFS compose writes the FreeBSD UFS GUID");
+			ufs_expect(name_is(entry, "FreeBSD UFS"),
+			    "untyped UFS compose writes the FreeBSD UFS name");
+		}
+		fsimg_io_free(output);
+		memory_free(&disk);
+
+		for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); i++) {
+			disk = (memory_t){0};
+			output = memory_io(&f, &disk);
+			sink.io = output;
+			part.type = types[i];
+			status = fsimg_image_compose(f.ctx, "mbr", &part, 1,
+			    &options, &sink, &error);
+			snprintf(scenario, sizeof(scenario),
+			    "UFS%u MBR compose type %s returns EUNSUPPORTED (got %d)",
+			    version, types[i] != NULL ? types[i] : "untyped", status);
+			ufs_expect(status == FSIMG_EUNSUPPORTED, scenario);
+			if (status == FSIMG_EUNSUPPORTED) {
+				CHECK(error.output_state == FSIMG_OUTPUT_ABSENT);
+				CHECK(disk.length == 0 && disk.writes == 0);
+			}
+			fsimg_io_free(output);
+			memory_free(&disk);
+		}
+		/* Wrap must refuse UFS2 with either the default or an explicit type. */
+		if (version == 2) {
+			for (unsigned typed = 0; typed < 2; typed++) {
+				disk = (memory_t){0};
+				output = memory_io(&f, &disk);
+				sink.io = output;
+				fsimg_layer_options_init(&layers);
+				if (typed != 0)
+					strcpy(layers.mbr_type, "0xa5");
+				options.layers = &layers;
+				status = fsimg_image_wrap(f.ctx, input, "ufs2/mbr",
+				    &options, &sink, &error);
+				snprintf(scenario, sizeof(scenario),
+				    "ufs2/mbr wrap %s mbr:type returns EUNSUPPORTED (got %d)",
+				    typed != 0 ? "with" : "without", status);
+				ufs_expect(status == FSIMG_EUNSUPPORTED, scenario);
+				if (status == FSIMG_EUNSUPPORTED) {
+					CHECK(error.output_state == FSIMG_OUTPUT_ABSENT);
+					CHECK(disk.length == 0 && disk.writes == 0);
+				}
+				fsimg_io_free(output);
+				memory_free(&disk);
+			}
+		}
+		fsimg_io_free(input);
+		ufs_gen_free(&generated);
+	}
+	fixture_free(&f);
+}
+
 int
 main(void)
 {
@@ -3385,6 +3534,8 @@ main(void)
 	test_encoded_output_grows_only_to_final_length("fat12/dmg", "");
 	test_encoded_output_grows_only_to_final_length("fat12/vhd", "");
 
+	test_ufs_partition_types();
+	test_ufs_compose_and_wrap();
 	test_settings();
 	test_derived_defaults();
 	test_container_plan_facts();
@@ -3412,6 +3563,6 @@ main(void)
 	test_callback_input_zero_ranges();
 	test_cancellation();
 	test_allocation_failures();
-	printf("layer write tests passed\n");
-	return (0);
+	printf("layer write tests: %u UFS failures\n", ufs_failures);
+	return (ufs_failures == 0 ? 0 : 1);
 }
