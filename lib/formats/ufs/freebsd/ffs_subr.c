@@ -56,10 +56,11 @@
  * - fsimg is not built with wrapping signed arithmetic, so the sums and
  *   products that can overflow use 64-bit operands: fs_fsize * fs_frag,
  *   fs_old_cgoffset * ~fs_old_cgmask, CGSIZE() and the summary area's
- *   extent. CGSIZE() is the function cgsize(), which treats a negative
- *   fs_old_cpg, a count the original's unsigned sum wraps, as a size no
- *   block holds. The summary area's end is compared as fs_csaddr against
- *   fs_size less the area's length, since fs_csaddr is not yet bounded;
+ *   extent. CGSIZE() is the function fsimg_ufs_cgsize(), shared with
+ *   mkfs.c, which treats a negative fs_old_cpg, a count the original's
+ *   unsigned sum wraps, as a size no block holds. The summary area's end
+ *   is compared as fs_csaddr against fs_size less the area's length, since
+ *   fs_csaddr is not yet bounded;
  * - sizeof() of the on-disk structures is their format size from fs.h,
  *   sectorsize is the int32_t UFS_DEV_BSIZE, MAXBSIZE is UFS_MAXBSIZE and
  *   maxphys is UFS_MAXPHYS. The sizeof() divisors are cast to int32_t and
@@ -96,7 +97,6 @@
 #define	MAX(a, b)	(((a) > (b)) ? (a) : (b))
 #define	MIN(a, b)	(((a) < (b)) ? (a) : (b))
 
-static uint64_t	cgsize(const struct fs *);
 static int	ilog2(uint64_t);
 
 /*
@@ -109,7 +109,7 @@ static int	ilog2(uint64_t);
  * with a nonnegative fs_old_cpg no term or sum can reach 2^63. A negative
  * fs_old_cpg yields UINT64_MAX, a size no block holds.
  */
-#define	CGSIZE(fs)	(cgsize(fs))
+#define	CGSIZE(fs)	(fsimg_ufs_cgsize(fs))
 
 /*
  * Sanity checks for loading old filesystem superblocks.
@@ -353,8 +353,8 @@ fsimg_ufs_validate_sblock(struct fs *fs, ufs_super_mode_t mode,
 	return (FSIMG_OK);
 }
 
-static uint64_t
-cgsize(const struct fs *fs)
+uint64_t
+fsimg_ufs_cgsize(const struct fs *fs)
 {
 	uint64_t contig;
 

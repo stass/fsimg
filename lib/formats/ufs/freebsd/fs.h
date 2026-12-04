@@ -48,7 +48,8 @@
  *   UFS_NIADDR
  *   and the two inode sizes are taken, and the on-disk sizes UFS_SBLOCK_BYTES,
  *   UFS_CG_BYTES and UFS_CSUM_BYTES replace sizeof() of the structures;
- * - CGSIZE() is the function cgsize() in ffs_subr.c, in 64-bit arithmetic;
+ * - CGSIZE() is the function fsimg_ufs_cgsize() in ffs_subr.c, in 64-bit
+ *   arithmetic, which ffs_subr.c and mkfs.c both use;
  * - fs_old_flags is uint8_t, not int8_t, so setting FS_FLAGS_UPDATED in it
  *   is not a conversion of an out-of-range value;
  * - ino_t casts in the inode macros are uint64_t, and the off_t and daddr_t
@@ -61,11 +62,11 @@
  *   replaces, cg_chkmagic() and the cg_ map accessors, which lay a pointer
  *   over the header bytes;
  * - what no imported or project code uses is removed: cgdata(), cgmeta(),
- *   MINFREE, DEFAULTOPT, FS_OPTTIME, FS_OPTSPACE, MINCYLGRPS, BLK_NOCOPY,
- *   BLK_SNAP, SUJ_MIN, SUJ_FILE, PRINT_UFS_BUF_XFLAGS and the names of the
- *   reserved flags from FS_INDEXDIRS to FS_COOLOPT6, which fsimg refuses as
- *   any unknown flag; the explanatory comments of the removed parts and of
- *   the members of struct fs are shortened or removed.
+ *   DEFAULTOPT, FS_OPTSPACE, BLK_NOCOPY, BLK_SNAP, SUJ_MIN, SUJ_FILE,
+ *   PRINT_UFS_BUF_XFLAGS and the names of the reserved flags from
+ *   FS_INDEXDIRS to FS_COOLOPT6, which fsimg refuses as any unknown flag;
+ *   the explanatory comments of the removed parts and of the members of
+ *   struct fs are shortened or removed.
  */
 
 #ifndef FSIMG_UFS_FREEBSD_FS_H
@@ -164,6 +165,16 @@ typedef int64_t	ufs_time_t;
  */
 #define	AVFILESIZ	16384	/* expected average file size */
 #define	AFPDIR		64	/* expected number of files per directory */
+
+/*
+ * MINFREE gives the minimum acceptable percentage of file system
+ * blocks which may be free. FS_OPTTIME is the optimization preference
+ * newfs selects by default, and MINCYLGRPS the fewest cylinder groups its
+ * packing aims for.
+ */
+#define	MINFREE		8
+#define	FS_OPTTIME	0	/* minimize allocation time */
+#define	MINCYLGRPS	4
 
 /*
  * The maximum number of snapshot nodes that can be associated

@@ -64,6 +64,7 @@ bool		fsimg_ufs_isfreeblock(const struct fs *, const uint8_t *,
 		    uint32_t);
 void		fsimg_ufs_clrblock(const struct fs *, uint8_t *, uint32_t);
 void		fsimg_ufs_setblock(const struct fs *, uint8_t *, uint32_t);
+uint64_t	fsimg_ufs_cgsize(const struct fs *);
 
 /* ffs_tables.c, used by fsimg_ufs_fragacct() alone. */
 extern const int	 fsimg_ufs_around[9];
@@ -75,6 +76,8 @@ fsimg_status_t	fsimg_ufs_cg_offsets(const struct fs *, struct cg *,
 		    const char **);
 void		fsimg_ufs_cg_clusters(const struct fs *, const uint8_t *,
 		    uint32_t, int32_t *);
+fsimg_status_t	fsimg_ufs_mkfs_geometry(struct fs *, int64_t, int32_t,
+		    int32_t, int32_t *, int64_t *, const char **);
 
 /* fsck_inode.c */
 int		fsimg_ufs_chkrange(const struct fs *, int64_t, int);
