@@ -220,7 +220,7 @@ test_programs = test-core test-endian test-endian-unsigned-char \
 	test-sandbox test-sandbox-setup test-extract test-protocol test-worker test-staged-verify \
 	test-salvage-terminal test-exfat \
 	test-exfat-scale test-qnx6 test-qnx6-seam test-qnx6-write test-qnx4 test-qnx4-write \
-	test-erofs test-erofs-verify test-erofs-faults test-erofs-fixtures \
+	test-ufs test-erofs test-erofs-verify test-erofs-faults test-erofs-fixtures \
 	test-erofs-write \
 	test-lzfse test-decmpfs test-hfsplus-codec test-hfsplus \
 	test-apfs-codec test-apfs test-apfs-list test-apfs-content \
@@ -339,6 +339,8 @@ test_codec_LDADD = libfsimg-core.la
 test_exfat_SOURCES = test/exfat.c test/test.h \
 	test/baseline.c test/baseline.h test/digest.c test/digest.h
 test_exfat_LDADD = libfsimg-core.la
+test_ufs_SOURCES = test/ufs.c test/test.h
+test_ufs_LDADD = libfsimg-core.la
 test_erofs_SOURCES = test/erofs.c test/test.h test/erofs-gen.c \
 	test/erofs-gen.h
 test_erofs_LDADD = libfsimg-core.la $(ZLIB_LIBS) $(ZSTD_LIBS) $(LZMA_LIBS)
