@@ -89,10 +89,12 @@ oracles: none is linked into, copied into or required by fsimg.
 creates a sparse file of a given size) into a fresh run directory made with
 `mktemp -d` under `$TMPDIR`, attaches that copy with `sudo mdconfig -a -t
 vnode -f` at a unit number it picks first, and runs step lines read from a
-file or its standard input: `newfs`, `tunefs` and `growfs` on its unit,
+file or its standard input: `newfs`, `tunefs` and `growfs` on its unit (with
+`-p INDEX`, on partition INDEX of the unit, which GEOM finds in the image's
+partition table, and the mount steps use that partition too),
 `resize`, `mount ro|rw` with a fixed list of UFS mount options (`acls`,
 `nfsv4acls`, `userquota`, `groupquota`, `noatime`, `async`, `sync`,
-`noexec`, `nosuid`; `mount(8)` would run a program that `mountprog=`
+`noexec`, `nosuid`, `nosymfollow`; `mount(8)` would run a program that `mountprog=`
 names), `umount`, `root COMMAND` (a root shell in the mount point, for `mknod`,
 `chown`, `chflags`, `setfacl`, `setextattr`, `mksnap_ffs` and kernel file
 operations), `record FILE` (the mounted tree's `find`, `stat`, SHA-256,
@@ -163,6 +165,34 @@ copy
 The kernel mounts such a copy (soft updates with journaling and a
 snapshot) read-only for the manifest; what `fsck_ffs -n -f` reports on
 copies like it is E7's evidence.
+
+`tools/ufs/qualify.rb [-p INDEX] NAME IMAGE TREE` qualifies one image that
+fsimg wrote from TREE (a GPT disk with `-p`) and writes its record to
+`$FSIMG_UFS_QUALIFY/NAME`, holding no image. Its checks run in order and
+the first failure ends the run: `fsck_ffs -n -f` on the volume, which must
+print nothing beyond its headings and summary line (for a GPT disk, both
+GPT copies must pass their CRCs and agree on the partition, so fsck checks
+the range GEOM mounts); a read-only `md.sh` mount, whose manifest must
+equal TREE's (kind, permissions, owner, size, modification time to the
+nanosecond, link count, SHA-256, link target) apart from the root
+directory, which fsimg makes itself, and directory sizes and link counts,
+which are checked against the subdirectories instead, with every file flag
+0; then, and only then, a read-write `nosymfollow` mount whose root step
+removes the largest file, appends to another, and creates, appends to and
+removes files under `./qualify`, and whose manifest must hold exactly the
+expected contents; `fsck_ffs -n -f` again on the result; and fsimg `W` and
+`t` on it, `t` listing exactly the read-write manifest's paths. Gating the
+read-write mount on the read-only comparison means the root step's paths
+are plain files beneath plain directories of the image. Its header comment
+lists the record's files.
+
+`tools/ufs/qualify-linux.sh [-p INDEX] IMAGE`, run on macOS, prints the same
+manifest lines from a read-only mount through the Linux `ufs` driver in the
+colima VM below, so a record's `ro.txt` and its output compare with `diff`.
+It attaches the image with `losetup -r` (`-P` for a partition), mounts it
+with `-t ufs -o ro,ufstype=ufs2`, and runs the mount, the listing and the
+cleanup under the VM user's passwordless `sudo -n`. That VM is the
+disposable Linux check VM; on the FreeBSD host only `md.sh` runs `sudo`.
 
 ## Other oracles
 

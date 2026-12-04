@@ -6,7 +6,7 @@
 # image (docs/ufs-research.md). This is the only fsimg tool that runs sudo,
 # and it acts only on the md unit backed by its own copy. FreeBSD only.
 #
-# Usage: md.sh [-o OUT] (-i IMAGE | -s SIZE) [STEPS]
+# Usage: md.sh [-o OUT] [-p INDEX] (-i IMAGE | -s SIZE) [STEPS]
 #
 # md.sh makes a fresh run directory with mktemp -d under $TMPDIR (default
 # /tmp), puts the image there (a copy of IMAGE, or a new sparse file of SIZE
@@ -14,13 +14,14 @@
 # "sudo mdconfig -a -t vnode -f COPY -u UNIT". It then runs the steps read
 # from the file STEPS, or from standard input, one per line; empty lines and
 # lines starting with # are skipped. Arguments are split at blanks with no
-# quoting or globbing.
+# quoting or globbing. The steps act on DEV: /dev/UNIT, or with -p the
+# partition /dev/UNITpINDEX that GEOM finds in the image's partition table.
 #
-#   newfs ARG...      newfs ARG... /dev/UNIT
-#   tunefs ARG...     tunefs ARG... /dev/UNIT
-#   growfs ARG...     growfs -y ARG... /dev/UNIT
+#   newfs ARG...      newfs ARG... DEV
+#   tunefs ARG...     tunefs ARG... DEV
+#   growfs ARG...     growfs -y ARG... DEV
 #   resize SIZE       extend the copy and the unit to SIZE bytes; never shrinks
-#   mount ro|rw [OPT] mount the unit on the run's mount point; OPT is a
+#   mount ro|rw [OPT] mount DEV on the run's mount point; OPT is a
 #                     comma-separated list of the UFS options that
 #                     check_mount_options below accepts, and nothing else:
 #                     mount(8) runs a program that another option names,
@@ -43,9 +44,10 @@
 # /dev/UNIT, then checks with "mdconfig -lv" that UNIT is backed by the
 # copy, and runs the command while it still holds the unit open. An open md
 # unit cannot be detached without force, so the unit checked is the unit
-# acted on. (b) The detach (DETACH below) makes the same check before each
-# attempt but holds nothing, so it is a plain detach, which the kernel
-# refuses while a mount, swap or GEOM consumer uses the unit.
+# acted on, and so are its partitions. (b) The detach (DETACH below) makes
+# the same check before each attempt but holds nothing, so it is a plain
+# detach, which the kernel refuses while a mount, swap or GEOM consumer
+# uses the unit.
 # md.sh picks UNIT before attaching (the first unused number from 100 + PID
 # mod 900 up, clear of the low numbers mdconfig hands out and usually of
 # other md.sh runs), so it knows its unit even when an interrupt ends the
@@ -56,8 +58,9 @@
 # checks and the detach that follows it, the same reuse would detach that
 # other, idle unit.
 #
-# Reach. No option or step takes a device name. Tool-step arguments may not
-# contain "/", and newfs, tunefs and growfs each take exactly one operand,
+# Reach. No option or step takes a device name; -p takes a partition
+# number of md.sh's own unit. Tool-step arguments may not contain "/", and
+# newfs, tunefs and growfs each take exactly one operand,
 # so an extra bare name such as md0 is a usage error rather than another
 # device. ON_UNIT runs in /; root and record steps run in the mount point.
 # Every privileged command is echoed to standard error as "md.sh: +
@@ -197,9 +200,11 @@ unit=		# the unit md.sh attaches, such as md103, set before the
 		# attach and cleared once release has detached it
 partial=	# a file being written for the caller, removed if md.sh dies
 mounted=	# non-empty while a mount step has the unit mounted
+part=		# the -p partition index, or empty for the whole unit
+dev=		# the device the steps act on, set by the attach
 
 usage() {
-	echo "usage: $PROG [-o OUT] (-i IMAGE | -s SIZE) [STEPS]" >&2
+	echo "usage: $PROG [-o OUT] [-p INDEX] (-i IMAGE | -s SIZE) [STEPS]" >&2
 	exit 2
 }
 
@@ -320,6 +325,17 @@ attach() {
 	sudo -n /sbin/mdconfig -a -t vnode -f "$copy" -u "$unit" ||
 	    die "mdconfig -a failed"
 	warn "attached $unit"
+	dev=/dev/$unit${part:+p$part}
+}
+
+# GEOM tastes a new unit for a partition table after the attach returns, so
+# a partition's device can appear a moment later.
+wait_for_dev() {
+	for _try in 1 2 3 4 5 6 7 8 9 10; do
+		[ ! -c "$dev" ] || return 0
+		sleep 1
+	done
+	die "$dev did not appear"
 }
 
 detach() {
@@ -358,7 +374,8 @@ copy_image() {
 
 # The mount options a mount step accepts, each comma-separated one checked
 # alone so that an empty one is refused too: ACLs, quotas, the write
-# behaviours the live-state recipes vary, noexec and nosuid.
+# behaviours the live-state recipes vary, noexec, nosuid and nosymfollow
+# (for a root step that writes into an image under test).
 check_mount_options() {
 	_rest=${1:+$1,}
 	while [ -n "$_rest" ]; do
@@ -366,7 +383,7 @@ check_mount_options() {
 		_rest=${_rest#*,}
 		case $_opt in
 		acls|nfsv4acls|userquota|groupquota) ;;
-		noatime|async|sync|noexec|nosuid) ;;
+		noatime|async|sync|noexec|nosuid|nosymfollow) ;;
 		*) die "mount option not allowed: \"$_opt\"" ;;
 		esac
 	done
@@ -381,16 +398,17 @@ step_mount() {
 	esac
 	check_mount_options "$_opts"
 	[ -z "$mounted" ] || die "already mounted"
-	priv /sbin/mount -t ufs -o "$_mode${_opts:+,$_opts}" "/dev/$unit" \
-	    "$mnt" || die "mount failed"
+	wait_for_dev
+	priv /sbin/mount -t ufs -o "$_mode${_opts:+,$_opts}" "$dev" "$mnt" ||
+	    die "mount failed"
 	mounted=1
 }
 
 step_umount() {
 	need_mount umount
-	mount -p | awk -v d="/dev/$unit" -v m="$mnt" '
+	mount -p | awk -v d="$dev" -v m="$mnt" '
 	    $1 == d && $2 == m { found = 1 } END { exit !found }' ||
-	    die "/dev/$unit is not mounted on $mnt"
+	    die "$dev is not mounted on $mnt"
 	priv /sbin/umount "$mnt" || die "umount failed"
 	mounted=
 }
@@ -438,9 +456,11 @@ run_step() {
 	set +f
 	check_args "$@"
 	case $_verb in
-	newfs) priv /sbin/newfs "$@" "/dev/$unit" || die "newfs failed" ;;
-	tunefs) priv /sbin/tunefs "$@" "/dev/$unit" || die "tunefs failed" ;;
-	growfs) priv /sbin/growfs -y "$@" "/dev/$unit" || die "growfs failed" ;;
+	newfs) wait_for_dev; priv /sbin/newfs "$@" "$dev" || die "newfs failed" ;;
+	tunefs) wait_for_dev; priv /sbin/tunefs "$@" "$dev" ||
+	    die "tunefs failed" ;;
+	growfs) wait_for_dev; priv /sbin/growfs -y "$@" "$dev" ||
+	    die "growfs failed" ;;
 	resize) [ $# -eq 1 ] || die "resize takes one size"; step_resize "$1" ;;
 	mount) [ $# -ge 1 ] && [ $# -le 2 ] || die "mount takes ro|rw [OPT]"
 	    step_mount "$@" ;;
@@ -482,7 +502,7 @@ release_best_effort() {
 		return
 	fi
 	printf '%s\n' "$_units" | grep -qx "$unit" || return
-	if mount -p | awk -v d="/dev/$unit" -v m="$mnt" '
+	if mount -p | awk -v d="$dev" -v m="$mnt" '
 	    $1 == d && $2 == m { found = 1 } END { exit !found }'
 	then
 		priv /sbin/umount "$mnt" || priv /sbin/umount -f "$mnt" ||
@@ -521,10 +541,11 @@ cleanup() {
 out=
 image=
 size=
-while getopts i:o:s: opt; do
+while getopts i:o:p:s: opt; do
 	case $opt in
 	i) image=$OPTARG ;;
 	o) out=$OPTARG ;;
+	p) part=$OPTARG ;;
 	s) size=$OPTARG ;;
 	*) usage ;;
 	esac
@@ -537,6 +558,8 @@ then
 fi
 [ -z "$image" ] || [ -f "$image" ] || die "$image is not a regular file"
 [ -z "$size" ] || check_size "$size"
+[ -z "$part" ] || expr "$part" : '[1-9][0-9]\{0,2\}$' >/dev/null ||
+    die "bad partition index: $part"
 [ -z "$out" ] || check_new_file "$out"
 if [ $# -eq 1 ]; then
 	exec 3<"$1" || die "cannot read $1"

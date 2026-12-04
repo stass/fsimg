@@ -339,7 +339,7 @@ module UfsCapture
   # md.sh's unit, which it names in its "attached" line, as $MD.
   def abstract_unit(text)
     unit = text[/^md\.sh: attached (md\d+)$/, 1]
-    unit ? text.gsub(/\b#{unit}\b/, "$MD") : text
+    unit ? text.gsub(/\b#{unit}(?!\d)/, "$MD") : text
   end
 
   # Host paths replaced by placeholders, so two runs of a recipe compare.
@@ -466,8 +466,9 @@ module UfsCapture
     130
   end
 
-  # Only main is the tool's interface; the helpers stay private.
-  private_class_method(*(singleton_methods(false) - [:main]))
+  # main is the tool's interface; qualify.rb shares md, parse_record,
+  # transcript, versions_text, abstract and discard. The rest stay private.
+  private_class_method(*(singleton_methods(false) - %i[main md parse_record transcript versions_text abstract discard]))
 end
 
 exit UfsCapture.main(ARGV) if $PROGRAM_NAME == __FILE__

@@ -372,12 +372,12 @@ fixtures, their command records and the oracle output:
 
 ### 7. Writer qualification and registration
 
-* `tools/ufs/qualify.sh`, run on the FreeBSD host: `fsck_ffs -n -f` with no
+* `tools/ufs/qualify.rb`, run on the FreeBSD host: `fsck_ffs -n -f` with no
   message beyond the summary line; a read-only `md` mount with `find`, `stat`
   and SHA-256 compared with the source; a read-write mount that creates,
   appends to and deletes files, then `fsck_ffs -n -f` clean again; fsimg `W`
   and `t`. The same read-only comparison through the Linux `ufs` driver in
-  the Linux check VM.
+  the Linux check VM (`tools/ufs/qualify-linux.sh`).
 * Outputs: empty, small, deep, wide (multi-block directories), sparse-source,
   large-file and every-kind trees; each block and fragment size pair the
   writer accepts; a volume filling all but a fragment; wrapped as
