@@ -3,6 +3,8 @@
  */
 #include "config.h"
 
+#include <inttypes.h>
+#include <stdio.h>
 #include <string.h>
 #include <strings.h>
 #include <time.h>
@@ -146,7 +148,7 @@ ufs_write_validate(fsimg_write_options_t *options, unsigned variant,
 	uint32_t bsize, fsize;
 	bool reproducible;
 
-	if (variant != UFS_WRITE_VARIANT_UFS2)
+	if (variant != UFS_VERSION_2)
 		return (writer_error(FSIMG_EUNSUPPORTED,
 		    "UFS1 volumes are read only", error));
 	reproducible = (options->flags & FSIMG_WRITE_REPRODUCIBLE) != 0;
@@ -713,6 +715,7 @@ ufs_plan_geometry(ufs_plan_t *plan, uint64_t volume_bytes, int32_t density,
 	uint32_t findings = 0;
 	int64_t need = 0;
 	const char *what = NULL;
+	char message[160];
 	fsimg_status_t status;
 
 	status = fsimg_session_charge(&writer->session, 0, 0, 1, error);
@@ -727,8 +730,13 @@ ufs_plan_geometry(ufs_plan_t *plan, uint64_t volume_bytes, int32_t density,
 		    floor;
 		return (FSIMG_OK);
 	}
-	if (status == FSIMG_ERANGE)
-		return (writer_error(FSIMG_ERANGE, what, error));
+	if (status == FSIMG_ERANGE) {
+		snprintf(message, sizeof(message), "UFS volume of %" PRIu64
+		    " bytes cannot be laid out with %" PRIu32 "-byte blocks "
+		    "and %" PRIu32 "-byte fragments: %s", volume_bytes,
+		    sizes->bsize, sizes->fsize, what);
+		return (writer_error(FSIMG_ERANGE, message, error));
+	}
 	if (status != FSIMG_OK)
 		return (writer_error(FSIMG_ESTATE, what, error));
 	if ((uint64_t)sb->fs_size < floor) {
@@ -861,6 +869,7 @@ size_volume(ufs_plan_t *plan, uint64_t *volume_bytes, fsimg_error_t *error)
 	bool exact = options->volume_bytes != 0;
 	bool minimize = (options->flags & FSIMG_WRITE_MINIMIZE) != 0;
 	ufs_derived_t derived;
+	char message[96];
 	fsimg_status_t status;
 
 	if (!fsimg_add_u64(plan->final_position, plan->reserve_frags,
@@ -892,9 +901,12 @@ size_volume(ufs_plan_t *plan, uint64_t *volume_bytes, fsimg_error_t *error)
 				    "UFS volume exceeds 2^64 bytes", error));
 			continue;
 		}
-		if (explicit != 0 && derived.density != explicit)
-			return (writer_error(FSIMG_EINVAL, "UFS bytes per "
-			    "inode is one the derivation changes", error));
+		if (explicit != 0 && derived.density != explicit) {
+			snprintf(message, sizeof(message), "UFS bytes per "
+			    "inode %" PRId32 " is one the derivation changes, "
+			    "to %" PRId32, explicit, derived.density);
+			return (writer_error(FSIMG_EINVAL, message, error));
+		}
 		/* Both lacks are below 2^63 bytes: no product wraps. */
 		raise = 0;
 		if (derived.inodes < plan->entries + 2)

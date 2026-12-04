@@ -134,8 +134,6 @@ static const fsimg_format_variant_t ufs_write_variants[] = {
 		.id = UFS_VERSION_2
 	}
 };
-_Static_assert(UFS_WRITE_VARIANT_UFS2 == 1,
-    "validate() names ufs2 by its index in ufs_write_variants");
 
 const fsimg_format_t fsimg_ufs_write_format = {
 	.variants = ufs_write_variants,

@@ -71,8 +71,8 @@ typedef struct inode_record {
  * first, is being coalesced and not yet appended; claimed counts every
  * fragment claimed, the pending ones included; place and place_number name
  * what is claiming, for a finding. snapshot is the first snapshot inode
- * the scan met, 0 for none. run is the claim cursor's current item, valid
- * while has_run, in pass 2; record is the record cursor's, valid while
+ * the scan met, 0 for none. cursor reads the sealed claims in pass 2;
+ * record is the record cursor's current item, valid while
  * has_record, in pass 2 and again, rewound, in pass 4. chunk is the 64 KiB
  * piece of the summary area the buffer holds in pass 2, and totals sums
  * the groups' counts.
@@ -92,12 +92,11 @@ typedef struct ufs_verifier {
 	uint64_t		 place_number;
 	ufs_ino_t		 snapshot;
 	uint32_t		 listed;	/* snapshot list entries met */
-	fsimg_owner_run_t	 run;
+	ufs_claim_cursor_t	 cursor;
 	inode_record_t		 record;
 	uint64_t		 record_offset;
 	uint64_t		 chunk;
 	ufs_counts_t		 totals;
-	bool			 has_run;
 	bool			 has_record;
 	bool			 has_chunk;
 } ufs_verifier_t;
@@ -106,19 +105,14 @@ static fsimg_status_t	as_finding(fsimg_error_t *, fsimg_status_t,
 			    const char *, uint64_t);
 static fsimg_status_t	claim(ufs_verifier_t *, ufs_frag_t, uint64_t,
 			    fsimg_error_t *);
-static fsimg_status_t	claim_next(ufs_verifier_t *, fsimg_error_t *);
 static fsimg_status_t	claim_visit(fsimg_reader_t *, void *, const ufs_run_t *,
 			    bool, fsimg_error_t *);
-static fsimg_status_t	claims_drain(ufs_verifier_t *, fsimg_error_t *);
 static fsimg_status_t	claims_flush(ufs_verifier_t *, fsimg_error_t *);
 static fsimg_status_t	copy_check(ufs_verifier_t *, uint32_t, fsimg_error_t *);
 static bool		first_difference(const unsigned char *,
 			    const unsigned char *, size_t, size_t, size_t *);
 static fsimg_status_t	finding(fsimg_error_t *, fsimg_status_t, const char *,
 			    const char *, uint64_t);
-static void		bits_set(unsigned char *, uint64_t, uint64_t);
-static fsimg_status_t	free_mark(ufs_verifier_t *, uint32_t, unsigned char *,
-			    fsimg_error_t *);
 static fsimg_status_t	group_compare(ufs_verifier_t *, uint32_t,
 			    fsimg_error_t *);
 static fsimg_status_t	group_pass(ufs_verifier_t *, fsimg_verify_report_t *,
@@ -692,17 +686,16 @@ group_pass(ufs_verifier_t *v, fsimg_verify_report_t *report,
 	uint64_t free;
 	fsimg_status_t status;
 
-	status = fsimg_owner_runs_seal(v->claims, error);
-	if (status == FSIMG_OK)
-		status = claim_next(v, error);
+	status = ufs_claims_open(&v->cursor, &v->reader->session, v->claims,
+	    error);
 	if (status == FSIMG_OK && v->snapshot != 0)
-		return (claims_drain(v, error));
+		return (ufs_claims_drain(&v->cursor, error));
 	if (status == FSIMG_OK)
 		status = record_next(v, error);
 	for (uint32_t c = 0; status == FSIMG_OK && c < g->ncg; c++)
 		status = group_compare(v, c, error);
 	if (status == FSIMG_OK)
-		status = claims_drain(v, error);
+		status = ufs_claims_drain(&v->cursor, error);
 	if (status != FSIMG_OK)
 		return (status);
 	if (v->has_record)
@@ -748,7 +741,8 @@ group_compare(ufs_verifier_t *v, uint32_t c, fsimg_error_t *error)
 	stored = ufs->group_block.bytes;
 
 	bzero(v->derived, g->cgsize);
-	status = free_mark(v, c, v->derived + g->cg.freeoff, error);
+	status = ufs_group_free_mark(g, c, &v->cursor,
+	    v->derived + g->cg.freeoff, error);
 	if (status == FSIMG_OK)
 		status = inodes_mark(v, c, v->derived + g->cg.iusedoff,
 		    &census, error);
@@ -812,52 +806,6 @@ region_name(const ufs_cg_layout_t *layout, size_t offset)
 }
 
 /*
- * Set in map, group c's fragment map, the bit of every fragment of the
- * group no claim covers. The claim cursor moves forward only and crosses
- * groups, so pass 2 reads each claim once; a claim reaching past the
- * group stays current for the next.
- */
-static fsimg_status_t
-free_mark(ufs_verifier_t *v, uint32_t c, unsigned char *map,
-    fsimg_error_t *error)
-{
-	const ufs_geometry_t *g = &ufs_state(v->reader)->geometry;
-	ufs_frag_t base = ufs_group_base(g, c);
-	ufs_frag_t end = base + ufs_group_frags(g, c), pos = base, stop;
-	fsimg_status_t status;
-
-	while (pos < end) {
-		if (v->has_run && v->run.end <= pos) {
-			status = claim_next(v, error);
-			if (status != FSIMG_OK)
-				return (status);
-		} else if (v->has_run && v->run.first <= pos) {
-			pos = v->run.end < end ? v->run.end : end;
-		} else {
-			stop = v->has_run && v->run.first < end ?
-			    v->run.first : end;
-			bits_set(map, pos - base, stop - base);
-			pos = stop;
-		}
-	}
-	return (FSIMG_OK);
-}
-
-/* Set bits [first, end) of map. */
-static void
-bits_set(unsigned char *map, uint64_t first, uint64_t end)
-{
-	for (; first < end && first % 8 != 0; first++)
-		map[first / 8] |= (unsigned char)(1u << (first % 8));
-	if (end - first >= 8) {
-		memset(map + first / 8, 0xff, (size_t)((end - first) / 8));
-		first += (end - first) / 8 * 8;
-	}
-	for (; first < end; first++)
-		map[first / 8] |= (unsigned char)(1u << (first % 8));
-}
-
-/*
  * Set in map, group c's inode map, the bit of every inode the records
  * hold for the group, counting them and the directories among them in
  * census. record_next() keeps the numbers rising, so the records of each
@@ -882,37 +830,6 @@ inodes_mark(ufs_verifier_t *v, uint32_t c, unsigned char *map,
 			return (status);
 	}
 	return (FSIMG_OK);
-}
-
-/* Advance the claim cursor; at the end has_run is false. One unit of work. */
-static fsimg_status_t
-claim_next(ufs_verifier_t *v, fsimg_error_t *error)
-{
-	fsimg_status_t status;
-
-	v->has_run = false;
-	status = fsimg_session_charge(&v->reader->session, 0, 0, 1, error);
-	if (status == FSIMG_OK)
-		status = fsimg_owner_runs_next(v->claims, &v->run, error);
-	if (status == FSIMG_DONE)
-		return (FSIMG_OK);
-	if (status == FSIMG_OK)
-		v->has_run = true;
-	return (status);
-}
-
-/*
- * Read the claims to their end, so an overlap or a malformed record past
- * the last one a group consumed is still found.
- */
-static fsimg_status_t
-claims_drain(ufs_verifier_t *v, fsimg_error_t *error)
-{
-	fsimg_status_t status = FSIMG_OK;
-
-	while (status == FSIMG_OK && v->has_run)
-		status = claim_next(v, error);
-	return (status);
 }
 
 /* Start the record cursor over: the next record_next() reads the first. */

@@ -10,7 +10,9 @@
  * derivation, so no map index computed from a stored offset can leave the
  * header block. ufs_group_derive() builds the header and maps a group
  * must hold from the fragments and inodes in use, as pass 5 of fsck_ffs
- * does. Pure: no I/O and no allocation.
+ * does, and ufs_group_free_mark() marks a group's free fragments from the
+ * sealed claims, which a claim cursor reads from scratch in address order.
+ * Neither reads the volume or allocates.
  */
 
 #include "config.h"
@@ -18,6 +20,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "freebsd/fs.h"
 #include "freebsd/import.h"
@@ -25,6 +28,7 @@
 #include "ufs.h"
 
 static bool	offsets_match(const ufs_cg_layout_t *, const struct cg *);
+static void	map_set(unsigned char *, uint64_t, uint64_t);
 
 /*
  * Derive the map offsets every group header of sb must carry. sb must have
@@ -244,5 +248,100 @@ ufs_group_derive(const ufs_geometry_t *g, uint32_t c,
 	*counts = (ufs_counts_t){ .ndir = cg.cg_cs.cs_ndir,
 	    .nbfree = cg.cg_cs.cs_nbfree, .nifree = cg.cg_cs.cs_nifree,
 	    .nffree = cg.cg_cs.cs_nffree };
+	return (FSIMG_OK);
+}
+
+/* Set bits [first, end) of map. */
+static void
+map_set(unsigned char *map, uint64_t first, uint64_t end)
+{
+	for (; first < end && first % 8 != 0; first++)
+		map[first / 8] |= (unsigned char)(1u << (first % 8));
+	if (end - first >= 8) {
+		memset(map + first / 8, 0xff, (size_t)((end - first) / 8));
+		first += (end - first) / 8 * 8;
+	}
+	for (; first < end; first++)
+		map[first / 8] |= (unsigned char)(1u << (first % 8));
+}
+
+/*
+ * Seal claims and set cursor at the first: the only way to start a cursor,
+ * so ufs_group_free_mark() never meets one that has not read a claim.
+ */
+fsimg_status_t
+ufs_claims_open(ufs_claim_cursor_t *cursor, fsimg_session_t *session,
+    fsimg_owner_runs_t *claims, fsimg_error_t *error)
+{
+	fsimg_status_t status;
+
+	*cursor = (ufs_claim_cursor_t){ .session = session, .claims = claims };
+	status = fsimg_owner_runs_seal(claims, error);
+	if (status != FSIMG_OK)
+		return (status);
+	return (ufs_claims_next(cursor, error));
+}
+
+/* Advance the claim cursor; at the end has_run is false. One unit of work. */
+fsimg_status_t
+ufs_claims_next(ufs_claim_cursor_t *cursor, fsimg_error_t *error)
+{
+	fsimg_status_t status;
+
+	cursor->has_run = false;
+	status = fsimg_session_charge(cursor->session, 0, 0, 1, error);
+	if (status == FSIMG_OK)
+		status = fsimg_owner_runs_next(cursor->claims, &cursor->run,
+		    error);
+	if (status == FSIMG_DONE)
+		return (FSIMG_OK);
+	if (status == FSIMG_OK)
+		cursor->has_run = true;
+	return (status);
+}
+
+/*
+ * Read the claims to their end, so an overlap or a malformed record past
+ * the last one a group consumed is still found.
+ */
+fsimg_status_t
+ufs_claims_drain(ufs_claim_cursor_t *cursor, fsimg_error_t *error)
+{
+	fsimg_status_t status = FSIMG_OK;
+
+	while (status == FSIMG_OK && cursor->has_run)
+		status = ufs_claims_next(cursor, error);
+	return (status);
+}
+
+/*
+ * Set in map, group c's fragment map, the bit of every fragment of the
+ * group no claim covers. The cursor moves forward only and crosses
+ * groups, so the groups in order read each claim once; a claim reaching
+ * past the group stays current for the next.
+ */
+fsimg_status_t
+ufs_group_free_mark(const ufs_geometry_t *g, uint32_t c,
+    ufs_claim_cursor_t *cursor, unsigned char *map, fsimg_error_t *error)
+{
+	ufs_frag_t base = ufs_group_base(g, c);
+	ufs_frag_t end = base + ufs_group_frags(g, c), pos = base, stop;
+	const fsimg_owner_run_t *run = &cursor->run;
+	fsimg_status_t status;
+
+	while (pos < end) {
+		if (cursor->has_run && run->end <= pos) {
+			status = ufs_claims_next(cursor, error);
+			if (status != FSIMG_OK)
+				return (status);
+		} else if (cursor->has_run && run->first <= pos) {
+			pos = run->end < end ? run->end : end;
+		} else {
+			stop = cursor->has_run && run->first < end ?
+			    run->first : end;
+			map_set(map, pos - base, stop - base);
+			pos = stop;
+		}
+	}
 	return (FSIMG_OK);
 }

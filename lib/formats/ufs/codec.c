@@ -188,6 +188,126 @@ ufs_super_decode(const unsigned char *raw, struct fs *sb)
 	sb->fs_magic = load_s32(raw + 1372);
 }
 
+/*
+ * Encode sb into the 1376 bytes at raw, every byte from a field of sb: the
+ * inverse of ufs_super_decode(), so a superblock that decodes to sb encodes
+ * back to the same bytes.
+ */
+void
+ufs_super_encode(const struct fs *sb, unsigned char *raw)
+{
+	bzero(raw, UFS_SUPER_BYTES);
+	fsimg_store_le32(raw + 0, (uint32_t)sb->fs_firstfield);
+	fsimg_store_le32(raw + 4, (uint32_t)sb->fs_unused_1);
+	fsimg_store_le32(raw + 8, (uint32_t)sb->fs_sblkno);
+	fsimg_store_le32(raw + 12, (uint32_t)sb->fs_cblkno);
+	fsimg_store_le32(raw + 16, (uint32_t)sb->fs_iblkno);
+	fsimg_store_le32(raw + 20, (uint32_t)sb->fs_dblkno);
+	fsimg_store_le32(raw + 24, (uint32_t)sb->fs_old_cgoffset);
+	fsimg_store_le32(raw + 28, (uint32_t)sb->fs_old_cgmask);
+	fsimg_store_le32(raw + 32, (uint32_t)sb->fs_old_time);
+	fsimg_store_le32(raw + 36, (uint32_t)sb->fs_old_size);
+	fsimg_store_le32(raw + 40, (uint32_t)sb->fs_old_dsize);
+	fsimg_store_le32(raw + 44, (uint32_t)sb->fs_ncg);
+	fsimg_store_le32(raw + 48, (uint32_t)sb->fs_bsize);
+	fsimg_store_le32(raw + 52, (uint32_t)sb->fs_fsize);
+	fsimg_store_le32(raw + 56, (uint32_t)sb->fs_frag);
+	fsimg_store_le32(raw + 60, (uint32_t)sb->fs_minfree);
+	fsimg_store_le32(raw + 64, (uint32_t)sb->fs_old_rotdelay);
+	fsimg_store_le32(raw + 68, (uint32_t)sb->fs_old_rps);
+	fsimg_store_le32(raw + 72, (uint32_t)sb->fs_bmask);
+	fsimg_store_le32(raw + 76, (uint32_t)sb->fs_fmask);
+	fsimg_store_le32(raw + 80, (uint32_t)sb->fs_bshift);
+	fsimg_store_le32(raw + 84, (uint32_t)sb->fs_fshift);
+	fsimg_store_le32(raw + 88, (uint32_t)sb->fs_maxcontig);
+	fsimg_store_le32(raw + 92, (uint32_t)sb->fs_maxbpg);
+	fsimg_store_le32(raw + 96, (uint32_t)sb->fs_fragshift);
+	fsimg_store_le32(raw + 100, (uint32_t)sb->fs_fsbtodb);
+	fsimg_store_le32(raw + 104, (uint32_t)sb->fs_sbsize);
+	fsimg_store_le32(raw + 108, (uint32_t)sb->fs_spare1[0]);
+	fsimg_store_le32(raw + 112, (uint32_t)sb->fs_spare1[1]);
+	fsimg_store_le32(raw + 116, (uint32_t)sb->fs_nindir);
+	fsimg_store_le32(raw + 120, (uint32_t)sb->fs_inopb);
+	fsimg_store_le32(raw + 124, (uint32_t)sb->fs_old_nspf);
+	fsimg_store_le32(raw + 128, (uint32_t)sb->fs_optim);
+	fsimg_store_le32(raw + 132, (uint32_t)sb->fs_old_npsect);
+	fsimg_store_le32(raw + 136, (uint32_t)sb->fs_old_interleave);
+	fsimg_store_le32(raw + 140, (uint32_t)sb->fs_old_trackskew);
+	fsimg_store_le32(raw + 144, (uint32_t)sb->fs_id[0]);
+	fsimg_store_le32(raw + 148, (uint32_t)sb->fs_id[1]);
+	fsimg_store_le32(raw + 152, (uint32_t)sb->fs_old_csaddr);
+	fsimg_store_le32(raw + 156, (uint32_t)sb->fs_cssize);
+	fsimg_store_le32(raw + 160, (uint32_t)sb->fs_cgsize);
+	fsimg_store_le32(raw + 164, (uint32_t)sb->fs_spare2);
+	fsimg_store_le32(raw + 168, (uint32_t)sb->fs_old_nsect);
+	fsimg_store_le32(raw + 172, (uint32_t)sb->fs_old_spc);
+	fsimg_store_le32(raw + 176, (uint32_t)sb->fs_old_ncyl);
+	fsimg_store_le32(raw + 180, (uint32_t)sb->fs_old_cpg);
+	fsimg_store_le32(raw + 184, (uint32_t)sb->fs_ipg);
+	fsimg_store_le32(raw + 188, (uint32_t)sb->fs_fpg);
+	fsimg_store_le32(raw + 192, (uint32_t)sb->fs_old_cstotal.cs_ndir);
+	fsimg_store_le32(raw + 196, (uint32_t)sb->fs_old_cstotal.cs_nbfree);
+	fsimg_store_le32(raw + 200, (uint32_t)sb->fs_old_cstotal.cs_nifree);
+	fsimg_store_le32(raw + 204, (uint32_t)sb->fs_old_cstotal.cs_nffree);
+	raw[208] = (unsigned char)sb->fs_fmod;
+	raw[209] = (unsigned char)sb->fs_clean;
+	raw[210] = (unsigned char)sb->fs_ronly;
+	raw[211] = (unsigned char)sb->fs_old_flags;
+	bcopy(sb->fs_fsmnt, raw + 212, MAXMNTLEN);
+	bcopy(sb->fs_volname, raw + 680, MAXVOLLEN);
+	fsimg_store_le64(raw + 712, (uint64_t)sb->fs_swuid);
+	fsimg_store_le32(raw + 720, (uint32_t)sb->fs_pad);
+	fsimg_store_le32(raw + 724, (uint32_t)sb->fs_cgrotor);
+	bcopy(sb->fs_incore, raw + 728, FS_INCORE_BYTES);
+	fsimg_store_le32(raw + 856, (uint32_t)sb->fs_old_cpc);
+	fsimg_store_le32(raw + 860, (uint32_t)sb->fs_maxbsize);
+	fsimg_store_le64(raw + 864, (uint64_t)sb->fs_unrefs);
+	fsimg_store_le64(raw + 872, (uint64_t)sb->fs_providersize);
+	fsimg_store_le64(raw + 880, (uint64_t)sb->fs_metaspace);
+	fsimg_store_le64(raw + 888, (uint64_t)sb->fs_save_maxfilesize);
+	for (size_t i = 0; i < 12; i++)
+		fsimg_store_le64(raw + 896 + 8 * i, (uint64_t)sb->fs_sparecon64[i]);
+	fsimg_store_le64(raw + 992, (uint64_t)sb->fs_sblockactualloc);
+	fsimg_store_le64(raw + 1000, (uint64_t)sb->fs_sblockloc);
+	fsimg_store_le64(raw + 1008, (uint64_t)sb->fs_cstotal.cs_ndir);
+	fsimg_store_le64(raw + 1016, (uint64_t)sb->fs_cstotal.cs_nbfree);
+	fsimg_store_le64(raw + 1024, (uint64_t)sb->fs_cstotal.cs_nifree);
+	fsimg_store_le64(raw + 1032, (uint64_t)sb->fs_cstotal.cs_nffree);
+	fsimg_store_le64(raw + 1040, (uint64_t)sb->fs_cstotal.cs_numclusters);
+	for (size_t i = 0; i < 3; i++)
+		fsimg_store_le64(raw + 1048 + 8 * i, (uint64_t)sb->fs_cstotal.cs_spare[i]);
+	fsimg_store_le64(raw + 1072, (uint64_t)sb->fs_time);
+	fsimg_store_le64(raw + 1080, (uint64_t)sb->fs_size);
+	fsimg_store_le64(raw + 1088, (uint64_t)sb->fs_dsize);
+	fsimg_store_le64(raw + 1096, (uint64_t)sb->fs_csaddr);
+	fsimg_store_le64(raw + 1104, (uint64_t)sb->fs_pendingblocks);
+	fsimg_store_le32(raw + 1112, (uint32_t)sb->fs_pendinginodes);
+	for (size_t i = 0; i < FSMAXSNAP; i++)
+		fsimg_store_le32(raw + 1116 + 4 * i, (uint32_t)sb->fs_snapinum[i]);
+	fsimg_store_le32(raw + 1196, (uint32_t)sb->fs_avgfilesize);
+	fsimg_store_le32(raw + 1200, (uint32_t)sb->fs_avgfpdir);
+	fsimg_store_le32(raw + 1204, (uint32_t)sb->fs_available_spare);
+	fsimg_store_le64(raw + 1208, (uint64_t)sb->fs_mtime);
+	fsimg_store_le32(raw + 1216, (uint32_t)sb->fs_sujfree);
+	for (size_t i = 0; i < 21; i++)
+		fsimg_store_le32(raw + 1220 + 4 * i, (uint32_t)sb->fs_sparecon32[i]);
+	fsimg_store_le32(raw + 1304, (uint32_t)sb->fs_ckhash);
+	fsimg_store_le32(raw + 1308, (uint32_t)sb->fs_metackhash);
+	fsimg_store_le32(raw + 1312, (uint32_t)sb->fs_flags);
+	fsimg_store_le32(raw + 1316, (uint32_t)sb->fs_contigsumsize);
+	fsimg_store_le32(raw + 1320, (uint32_t)sb->fs_maxsymlinklen);
+	fsimg_store_le32(raw + 1324, (uint32_t)sb->fs_old_inodefmt);
+	fsimg_store_le64(raw + 1328, (uint64_t)sb->fs_maxfilesize);
+	fsimg_store_le64(raw + 1336, (uint64_t)sb->fs_qbmask);
+	fsimg_store_le64(raw + 1344, (uint64_t)sb->fs_qfmask);
+	fsimg_store_le32(raw + 1352, (uint32_t)sb->fs_state);
+	fsimg_store_le32(raw + 1356, (uint32_t)sb->fs_old_postblformat);
+	fsimg_store_le32(raw + 1360, (uint32_t)sb->fs_old_nrpos);
+	fsimg_store_le32(raw + 1364, (uint32_t)sb->fs_spare5[0]);
+	fsimg_store_le32(raw + 1368, (uint32_t)sb->fs_spare5[1]);
+	fsimg_store_le32(raw + 1372, (uint32_t)sb->fs_magic);
+}
+
 /* Decode the 168-byte header of a cylinder group block into cg. */
 void
 ufs_cg_decode(const unsigned char *raw, struct cg *cg)

@@ -20,7 +20,6 @@
  * again with the geometry's addresses.
  */
 
-#define	UFS_WRITE_VARIANT_UFS2	1u	/* index of ufs2 in the variants */
 #define	UFS_WRITE_FRAG_DEFAULT	4096u
 #define	UFS_WRITE_BLOCK_DEFAULT	32768u	/* at most; eight fragments */
 #define	UFS_WRITE_BLOCK_MIN	4096u
@@ -31,6 +30,7 @@
 #define	UFS_DIR_CHUNK_BYTES	512u
 #define	UFS_DIR_HEADER_BYTES	8u
 #define	UFS_DIR_DOTS_BYTES	24u	/* "." and "..", 12 bytes each */
+#define	UFS_IFTODT(mode)	(((mode) & UFS_IFMT) >> 12)	/* d_type */
 
 /*
  * The sizes pass 1 fixes, on which every position depends: the block and
@@ -124,6 +124,24 @@ typedef struct ufs_dir_pack {
 	uint32_t	 used;		/* bytes of the last chunk in use */
 } ufs_dir_pack_t;
 
+/*
+ * A directory's bytes as write-dir.c generates them: the open chunk, the
+ * offset of its last record, pack, the packing rule's state that places
+ * each record as planning counted it, and the chunks handed to sink, which
+ * receives each finished chunk in order and places it.
+ */
+typedef fsimg_status_t (*ufs_dir_sink_t)(void *, const unsigned char *,
+    fsimg_error_t *);
+
+typedef struct ufs_dir_writer {
+	unsigned char	 chunk[UFS_DIR_CHUNK_BYTES];
+	ufs_dir_pack_t	 pack;
+	uint32_t	 last;
+	uint64_t	 chunks;
+	ufs_dir_sink_t	 sink;
+	void		*sink_argument;
+} ufs_dir_writer_t;
+
 typedef struct ufs_plan {
 	fsimg_plan_t	 common;
 	fsimg_array_t	*rows;
@@ -168,6 +186,8 @@ void		ufs_dir_pack_add(ufs_dir_pack_t *, size_t);
 uint64_t	ufs_dir_pack_size(const ufs_dir_pack_t *);
 fsimg_status_t	ufs_dir_measure(ufs_plan_t *, uint64_t *, uint64_t,
 		    uint64_t *, fsimg_error_t *);
+fsimg_status_t	ufs_dir_generate(ufs_plan_t *, ufs_dir_writer_t *,
+		    uint64_t *, uint64_t, uint64_t, fsimg_error_t *);
 
 /* write-emit.c */
 fsimg_status_t	ufs_write_emit(fsimg_writer_t *, fsimg_emit_t *,

@@ -240,6 +240,19 @@ typedef struct ufs_counts {
 	int64_t		 nffree;
 } ufs_counts_t;
 
+/*
+ * A forward cursor over sealed fragment claims, which verification's
+ * pass 2 and the writer's group step share: run is the current claim,
+ * valid while has_run. ufs_claims_open() seals the claims and reads the
+ * first; each advance is one unit of the session's work.
+ */
+typedef struct ufs_claim_cursor {
+	fsimg_session_t		*session;
+	fsimg_owner_runs_t	*claims;
+	fsimg_owner_run_t	 run;
+	bool			 has_run;
+} ufs_claim_cursor_t;
+
 /* A proved fragment run: what a block pointer names. */
 typedef struct ufs_run {
 	ufs_frag_t	 addr;
@@ -402,6 +415,7 @@ typedef fsimg_status_t (*ufs_visit_t)(fsimg_reader_t *reader, void *arg,
 /* codec.c */
 extern const size_t ufs_super_struct_bytes;
 void		ufs_super_decode(const unsigned char *, struct fs *);
+void		ufs_super_encode(const struct fs *, unsigned char *);
 void		ufs_cg_decode(const unsigned char *, struct cg *);
 void		ufs_cg_encode(const struct cg *, unsigned char *);
 bool		ufs_super_hash(const unsigned char *, size_t, uint32_t *);
@@ -473,6 +487,12 @@ fsimg_status_t	ufs_group_check(const ufs_geometry_t *, uint32_t,
 fsimg_status_t	ufs_group_derive(const ufs_geometry_t *, uint32_t,
 		    const unsigned char *, unsigned char *,
 		    const ufs_census_t *, ufs_counts_t *, const char **);
+fsimg_status_t	ufs_claims_open(ufs_claim_cursor_t *, fsimg_session_t *,
+		    fsimg_owner_runs_t *, fsimg_error_t *);
+fsimg_status_t	ufs_claims_next(ufs_claim_cursor_t *, fsimg_error_t *);
+fsimg_status_t	ufs_claims_drain(ufs_claim_cursor_t *, fsimg_error_t *);
+fsimg_status_t	ufs_group_free_mark(const ufs_geometry_t *, uint32_t,
+		    ufs_claim_cursor_t *, unsigned char *, fsimg_error_t *);
 
 /* read.c */
 extern const fsimg_reader_ops_t fsimg_ufs_reader_ops;

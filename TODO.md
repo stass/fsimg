@@ -953,14 +953,25 @@ Worth doing first if cheap (not blocking):
 
 ## Planned features
 
-* [High] **UFS2 writer emission** (`lib/formats/ufs/write-emit.c`,
-  `write-dir.c`, [driver design](specs/design-ufs-driver.md#emission)):
-  planning, sizing and the layout iterator and placer are in place and the
-  writer is reachable only through the unregistered `fsimg_ufs_write_format`
-  descriptor; emission refuses with `FSIMG_EUNSUPPORTED`. Remaining for
-  [stage 6](docs/ufs-plan.md): directory chunk bytes, inode encoding, the
-  placed copy per file, indirect blocks, group headers from the claims, the
-  summary area and the superblocks, then `test/ufs-write.c`.
+* [High] **UFS2 writer tests** (`test/ufs-write.c`,
+  [stage 6](docs/ufs-plan.md)): the writer plans and emits complete UFS2
+  images through the unregistered `fsimg_ufs_write_format` descriptor;
+  `test/ufs-write.c` remains: round trips through the reader and verifier,
+  byte identity across source order, budget, scratch and time zone, a
+  poison scan of every unused region, and faults.
+
+* [High] **UFS2 automatic sizing of small trees** (`lib/formats/ufs/write-plan.c`
+  `size_volume()`, `freebsd/mkfs.c`): an empty or tiny tree fails to size
+  at most non-default block and fragment sizes. At `cluster=512,block=4096`
+  (also 1024/4096, 2048/4096, 1024/8192) the derivation refuses the
+  candidate with "summary area larger than group 0's data area", which
+  sizing reports as `FSIMG_ERANGE` (too large for the sizes); at 2048/16384
+  and 4096/4096 the derived superblock fails `validate_sblock()` (summary
+  area crossing a group) and planning reports `FSIMG_ESTATE`. A larger
+  volume derives cleanly, so these candidates are too small, not too
+  large: the derivation needs to report a minimum for them, or the design a
+  rule for raising past them. Reproduce: `fsimg cnf /dev/null -F ufs2 -R
+  -o cluster=512 -o block=4096 -C empty .` with the writer registered.
 
 * [Low] **LZBITMAP decmpfs decoder** (`lib/codec/`,
   `lib/formats/apfs/content.c`, `specs/design-apfs.md` compression table):
