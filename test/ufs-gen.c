@@ -526,6 +526,26 @@ build_inode(ufs_gen_builder_t *b, size_t index)
 				    length);
 		}
 	}
+	/* Attribute fragments use the same allocator and ownership counts as
+	 * content; their records are supplied independently by the test. */
+	CHECK(e->xattr_size <= 2 * BLOCK);
+	CHECK(e->xattr_size == 0 || (b->version == 2 && e->xattrs != NULL));
+	for (unsigned offset = 0; offset < e->xattr_size; offset += BLOCK) {
+		unsigned length = e->xattr_size - offset;
+		unsigned fragments;
+		uint32_t address;
+
+		if (length > BLOCK)
+			length = BLOCK;
+		fragments = (length + FRAGMENT - 1) / FRAGMENT;
+		address = allocate(b, fragments);
+		held += fragments;
+		put(inode + 96 + offset / BLOCK * 8, address, 8);
+		bcopy((const unsigned char *)e->xattrs + offset,
+		    b->image->bytes + (size_t)address * FRAGMENT, length);
+	}
+	if (b->version == 2)
+		put(inode + 92, e->xattr_size, 4);
 	put(inode + (b->version == 2 ? DI2_BLOCKS : DI1_BLOCKS), held,
 	    b->version == 2 ? 8 : 4);
 	if (b->version == 2)

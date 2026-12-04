@@ -214,8 +214,9 @@ AC_CONFIG_FILES([Makefile libfsimg.pc test/fat-integration.sh test/exfat-integra
     test/containers-integration.sh test/compression-integration.sh
     test/cli.sh test/baseline.sh test/spec.sh test/codec-integration.sh
     test/iso9660-corpus-check.sh test/iso9660-integration.sh test/iso9660-boot.sh test/iso9660-writer.sh
-    test/ifs-integration.sh test/erofs-integration.sh test/apfs-integration.sh],
-    [test ! -f test/fat-integration.sh || chmod +x test/fat-integration.sh
+    test/ufs-integration.sh test/ifs-integration.sh test/erofs-integration.sh test/apfs-integration.sh],
+    [test ! -f test/ufs-integration.sh || chmod +x test/ufs-integration.sh
+     test ! -f test/fat-integration.sh || chmod +x test/fat-integration.sh
      test ! -f test/iso9660-corpus-check.sh || chmod +x test/iso9660-corpus-check.sh
      test ! -f test/iso9660-integration.sh || chmod +x test/iso9660-integration.sh
      test ! -f test/iso9660-boot.sh || chmod +x test/iso9660-boot.sh

@@ -337,6 +337,52 @@ indirection; UFS2 keeps superblock, group and inode CRC-32C check hashes.
 five phases (8 files, 21 used fragments); it offers the optional update to
 track directory depth, which is declined. These checks never mount an image.
 
+`test-ufs-faults` sweeps UFS1/UFS2 allocations, source and scratch I/O, and cancellation, plus
+six truncation structures per version. `test/ufs-integration.sh` compares
+`FSIMG_UFS_FIXTURES`'s `name/image.ufs` with `name/manifest.txt`: no images
+exits 77; missing manifests skip comparison and extraction; more than 3 GiB
+of file content limits comparison to listing. Optional `capture-seconds.txt`
+lists independently observed capture seconds, one per line, exempting UFS1
+mtimes at those seconds because FreeBSD clamps future inode times to its
+capture clock; without that evidence mtime comparison remains strict.
+
+The macOS Darwin 25.6.0 x86_64 run uses fsimg 0.1.0, Ruby 4.0.7,
+Ruby Digest::SHA256, Apple clang 21.0.0, Autoconf 2.73 and Automake 1.19.
+The captured producer is FreeBSD 16.0-CURRENT, source `975e3605ebb1`;
+output includes available `versions.txt` tool hashes and names missing evidence.
+`autoreconf -fi` and out-of-tree `configure --enable-werror` in
+`/Volumes/Optaine/fsimg-ufs-t5/build` succeed; `make -j32 test-ufs-faults`
+and `./test-ufs-faults` pass 7572 attempts (7444 injected faults) and 12
+truncations with no accounting leaks. The one-page cache forces scratch
+spills in listing, content and verification. Direct integration runs give:
+
+| `FSIMG_UFS_FIXTURES` under `/Volumes/Optaine/` | Fixtures | Comparisons passed | Expected refusals | No manifest | Listed entries | Files hashed | Link targets | Exit |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `fsimg-ufs-fixtures` | 22 | 11 | 4 | 7 | 6075 | 5970 | 15 | 0 |
+| `fsimg-ufs-s0c/fixtures` | 3 | 3 | 0 | 0 | 5793 | 5745 | 12 | 0 |
+| `fsimg-ufs-s3b/fixtures` | 6 | 0 | 0 | 6 | 19 | 0 | 0 | 77 |
+| `fsimg-ufs-s4b/fixtures` | 8 | 2 | 1 | 5 | 134 | 3 | 1 | 0 |
+
+All 11 missing s3b/s4b manifests have capture SHA-256 records in
+`fsimg-ufs-fixtures` matching those images. Disposable regular-file copies
+paired with that evidence under the build's `paired-fixtures/` give:
+
+| Paired inputs | Comparisons passed | Failed | Listed entries | Files hashed | Exit |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `fsimg-ufs-s3b` | 5 | 1 | 19 | 7 | 1 |
+| `fsimg-ufs-s4b` | 4 | 1 | 121 | 108 | 1 |
+
+The two failures are `e7-snap` and `e7-snap-clean`: `x -O /.snap/s1`
+returns `FSIMG_EUNSUPPORTED` and no payload but omits the entry path from
+its diagnostic, contrary to the UFS content contract. Whole-tree JSON
+extraction refuses with the correct class and path; ordinary snapshot-volume
+files and metadata agree. The named-refusal assertion remains strict, and
+the library issue is in `TODO.md`. Native ACL and attribute-marker checks
+pass. Refusals cover two invalid volumes, two big-endian volumes and a
+whiteout. Five foreign-producer comparisons and two release specimens lack
+manifests. The 3 GiB cap and UFS1 capture-clock exemption are not exercised.
+Linux, FreeBSD and sanitizers are not run in these targeted macOS checks.
+
 The tests' base images are cached in `test/spec-cache/` under the build
 directory, keyed by the base recipe and the versions of the tools that build
 it; `make clean` removes the cache. Measured on macOS (Intel, APFS) with

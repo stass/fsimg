@@ -23,10 +23,12 @@ typedef struct ufs_gen_time {
 typedef struct ufs_gen_entry {
 	const char	*path;		/* absolute; parents precede children */
 	const void	*data;		/* size bytes, NULL means zero bytes */
+	const void	*xattrs;	/* UFS2 framed attribute bytes */
 	const char	*link_to;	/* earlier non-directory path: hard link */
 	uint64_t	 size;		/* ignored for directories and hard links */
 	bool		 zero_blocks_are_holes;
 	uint64_t	 device;		/* raw FreeBSD device number */
+	uint32_t	 xattr_size;	/* at most two blocks; zero on UFS1 */
 	uint32_t	 uid;
 	uint32_t	 gid;
 	uint16_t	 mode;		/* on-disk type and permission bits */
@@ -53,6 +55,9 @@ typedef struct ufs_gen_image {
  * zero_blocks_are_holes leaves wholly zero regular-file blocks unallocated,
  * including their unused indirect paths. The final block stays allocated,
  * as UFS requires; without the flag all zero blocks are allocated.
+ *
+ * UFS2 xattrs supplies xattr_size framed bytes, at most two blocks; the
+ * generator allocates its fragments and includes them in di_blocks.
  *
  * version is 1 or 2. Each group is 4 MiB with 128 inodes, 4096-byte blocks
  * and 512-byte fragments. Increase groups for more content or inodes.

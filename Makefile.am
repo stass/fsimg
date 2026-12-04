@@ -225,7 +225,8 @@ test_programs = test-core test-endian test-endian-unsigned-char \
 	test-sandbox test-sandbox-setup test-extract test-protocol test-worker test-staged-verify \
 	test-salvage-terminal test-exfat \
 	test-exfat-scale test-qnx6 test-qnx6-seam test-qnx6-write test-qnx4 test-qnx4-write \
-	test-ufs test-ufs-verify test-erofs test-erofs-verify test-erofs-faults test-erofs-fixtures \
+	test-ufs test-ufs-verify test-ufs-faults test-erofs test-erofs-verify \
+	test-erofs-faults test-erofs-fixtures \
 	test-erofs-write test-ufs-write \
 	test-lzfse test-decmpfs test-hfsplus-codec test-hfsplus \
 	test-apfs-codec test-apfs test-apfs-list test-apfs-content \
@@ -246,7 +247,8 @@ test_programs = test-core test-endian test-endian-unsigned-char \
 check_PROGRAMS = $(test_programs) layers-compose hfsplus-marks hfsplus-write-gen \
 	test-iso9660-scale test-hfsplus-scale test-apfs-scale test-iso9660-write-scale \
 	test-erofs-scale
-QUICK_TESTS = $(test_programs) test/hfsplus-integration.sh test/erofsdump.sh test/erofs-integration.sh \
+QUICK_TESTS = $(test_programs) test/ufs-integration.sh test/hfsplus-integration.sh \
+	test/erofsdump.sh test/erofs-integration.sh \
 	test/ufsinspect.sh \
 	test/apfsdump.sh test/apfs-tools.sh test/apfs-integration.sh \
 	test/fat-integration.sh test/exfat-integration.sh \
@@ -257,7 +259,7 @@ QUICK_TESTS = $(test_programs) test/hfsplus-integration.sh test/erofsdump.sh tes
 	test/iso9660-corpus-check.sh test/iso9660-integration.sh \
 	test/iso9660-boot.sh test/iso9660-writer.sh
 TESTS = $(QUICK_TESTS) test/spec.sh
-nodist_check_SCRIPTS = test/erofs-integration.sh test/apfs-integration.sh test/fat-integration.sh test/exfat-integration.sh \
+nodist_check_SCRIPTS = test/ufs-integration.sh test/erofs-integration.sh test/apfs-integration.sh test/fat-integration.sh test/exfat-integration.sh \
 	test/qnx6-integration.sh test/qnx4-integration.sh \
 	test/ifs-integration.sh \
 	test/layers-integration.sh test/containers-integration.sh \
@@ -348,6 +350,8 @@ test_ufs_SOURCES = test/ufs.c test/ufs-gen.c test/ufs-gen.h test/test.h
 test_ufs_LDADD = libfsimg-core.la
 test_ufs_verify_SOURCES = test/ufs-verify.c test/ufs-gen.c test/ufs-gen.h test/test.h
 test_ufs_verify_LDADD = libfsimg-core.la
+test_ufs_faults_SOURCES = test/ufs-faults.c test/ufs-gen.c test/ufs-gen.h test/test.h
+test_ufs_faults_LDADD = libfsimg-core.la
 test_erofs_SOURCES = test/erofs.c test/test.h test/erofs-gen.c \
 	test/erofs-gen.h
 test_erofs_LDADD = libfsimg-core.la $(ZLIB_LIBS) $(ZSTD_LIBS) $(LZMA_LIBS)
@@ -1010,3 +1014,5 @@ EXTRA_DIST += test/hfsplus-integration-test.rb
 EXTRA_DIST += test/apfsdump-test.rb test/apfsdump.sh
 EXTRA_DIST += test/ufsinspect-test.rb test/ufscapture-test.rb test/ufsinspect.sh
 EXTRA_DIST += test/fixtures/apfs/name-hashes.txt
+
+EXTRA_DIST += test/ufs-integration.sh.in test/ufs-integration.rb
