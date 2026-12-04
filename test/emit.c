@@ -59,6 +59,7 @@ typedef struct emit_fixture {
 	char		 directory[64];
 	int		 parent;
 	/* Provider observations. */
+	uint64_t	 validations;
 	uint64_t	 zero_range_reads;
 	bool		 read_seen[FILE_COUNT + 1];
 	/* Faults: 0 disables each. */
@@ -147,6 +148,7 @@ provider_validate(void *argument, uint64_t id, fsimg_error_t *error)
 {
 	emit_fixture_t *fixture = argument;
 
+	fixture->validations++;
 	if (id != fixture->changed_id)
 		return (FSIMG_OK);
 	if (fixture->changed_after_read && !fixture->read_seen[id])
@@ -750,6 +752,9 @@ static struct {
 	fsimg_emit_region_t regions[COPY_REGIONS_MAX];
 	fsimg_emit_payload_t payload;
 	uint64_t	 writes;
+	bool		 probe_allocations;
+	uint64_t	 allocation_attempts;
+	uint64_t	 memory_peak;
 	bool		 source_active;
 	fsimg_writer_state_t writer_state;
 } copy_run;
@@ -775,14 +780,27 @@ place_regions(const uint64_t *capacities, size_t count, uint64_t volume_bytes,
 static fsimg_status_t
 copy_case_emit(fsimg_writer_t *writer, fsimg_emit_t *emit, fsimg_error_t *error)
 {
-	uint64_t writes_before;
+	uint64_t writes_before, attempts_before, memory_before, peak_before;
 	fsimg_status_t status;
 
 	writes_before = copy_run.sink->writes;
 	if (copy_run.test->fail_write != 0)
 		copy_run.sink->fail_write = writes_before + copy_run.test->fail_write;
+	attempts_before = writer->ctx->allocation_attempts;
+	memory_before = writer->ctx->stats.memory_bytes;
+	peak_before = writer->ctx->stats.memory_peak;
+	if (copy_run.probe_allocations)
+		writer->ctx->stats.memory_peak = memory_before;
 	status = fsimg_emit_copy(emit, catalog_id(copy_run.fixture,
 	    tree[copy_run.test->file].path), &copy_run.payload, error);
+	if (copy_run.probe_allocations) {
+		copy_run.allocation_attempts =
+		    writer->ctx->allocation_attempts - attempts_before;
+		copy_run.memory_peak = writer->ctx->stats.memory_peak -
+		    memory_before;
+		if (writer->ctx->stats.memory_peak < peak_before)
+			writer->ctx->stats.memory_peak = peak_before;
+	}
 	/* Observed before fsimg_writer_emit() fails the writer, so a closed
 	 * source here was closed by the copy itself.
 	 */
@@ -987,6 +1005,414 @@ test_direct_copies(void)
 	}
 }
 
+/* A sequential placer records both runs without retaining a call log. Each
+ * restart must begin at zero; every subsequent index must be its successor.
+ * The optional second placement models a driver violating replay purity.
+ */
+typedef struct placement {
+	const fsimg_emit_region_t *regions;
+	const fsimg_emit_region_t *second_regions;
+	uint64_t count;
+	uint64_t second_count;
+	uint64_t runs;
+	uint64_t next;
+	uint64_t calls[2];
+	bool generated;
+	bool change_second;
+} placement_t;
+
+static bool
+replay_placement(void *argument, uint64_t index, fsimg_emit_region_t *region)
+{
+	placement_t *placement = argument;
+	const fsimg_emit_region_t *regions = placement->regions;
+	uint64_t count = placement->count;
+
+	if (index == 0) {
+		placement->runs++;
+		placement->next = 0;
+	}
+	CHECK(placement->runs >= 1 && placement->runs <= 2);
+	CHECK(index == placement->next);
+	placement->next++;
+	placement->calls[placement->runs - 1]++;
+	if (placement->runs == 2 && placement->change_second) {
+		regions = placement->second_regions;
+		count = placement->second_count;
+	}
+	if (index >= count)
+		return (false);
+	if (placement->generated) {
+		region->image_offset = COPY_BASE + index;
+		region->capacity = 1;
+	} else
+		*region = regions[index];
+	return (true);
+}
+
+/* Prepare the existing copy harness with a driver that emits only this
+ * payload. Faults and validation observations are scoped to that copy.
+ */
+static void
+prepare_placed_copy(emit_fixture_t *fixture, memory_sink_t *sink,
+    fsimg_format_t *format, fsimg_writer_ops_t *ops, const copy_case_t *test,
+    placement_t *placement, const char *format_name)
+{
+	fixture_open(fixture, format_name);
+	bzero(sink, sizeof(*sink));
+	sink_open(fixture, sink, 0xa5);
+	*format = *fixture->writer->format;
+	*ops = *format->writer;
+	ops->emit = copy_case_emit;
+	format->writer = ops;
+	fixture->writer->format = format;
+	fixture->validations = 0;
+	bzero(&copy_run, sizeof(copy_run));
+	copy_run.test = test;
+	copy_run.fixture = fixture;
+	copy_run.sink = sink;
+	copy_run.payload = (fsimg_emit_payload_t){
+		.place = replay_placement,
+		.placer_argument = placement,
+		.length = test->length,
+		.initialized = test->initialized
+	};
+}
+
+static void
+test_placer_replays_array_in_order(void)
+{
+	const copy_case_t test = { .name = "placer replays array in order",
+	    .file = FILE_MIXED, .length = 200000, .initialized = 190001 };
+	const uint64_t capacities[] = { 0, 70001, 0, 80000, 60000 };
+	fsimg_emit_region_t regions[5];
+	fsimg_emit_payload_t array;
+	unsigned char *array_bytes = NULL;
+
+	for (unsigned int use_placer = 0; use_placer < 2; use_placer++) {
+		emit_fixture_t fixture;
+		memory_sink_t sink;
+		fsimg_format_t format;
+		fsimg_writer_ops_t ops;
+		placement_t placement;
+
+		prepare_placed_copy(&fixture, &sink, &format, &ops, &test,
+		    NULL, "fat12");
+		place_regions(capacities, 5, sink.length, regions);
+		array = copy_run.payload;
+		array.place = NULL;
+		array.placer_argument = NULL;
+		array.regions = regions;
+		array.region_count = 5;
+		if (use_placer) {
+			placement = (placement_t){ .regions = regions, .count = 5 };
+			copy_run.payload.placer_argument = &placement;
+		} else
+			copy_run.payload = array;
+
+		CHECK(emit_to(&fixture, &sink, NULL) == FSIMG_OK);
+		CHECK(!copy_run.source_active);
+		check_placed(&sink, test.file, &array);
+		if (!use_placer) {
+			array_bytes = malloc((size_t)sink.length);
+			CHECK(array_bytes != NULL);
+			bcopy(sink.bytes, array_bytes, (size_t)sink.length);
+		} else {
+			CHECK(placement.runs == 2);
+			CHECK(placement.calls[0] == 6);
+			CHECK(placement.calls[1] == 5);
+			CHECK(bcmp(array_bytes, sink.bytes,
+			    (size_t)sink.length) == 0);
+		}
+		fixture_close(&fixture);
+		free(sink.bytes);
+	}
+	free(array_bytes);
+}
+
+static void
+test_placer_rejects_invalid_placement_before_open(void)
+{
+	typedef enum placement_fault {
+		REGION_PAST_VOLUME,
+		REGION_END_OVERFLOW,
+		CAPACITY_BELOW_LENGTH,
+		INITIALIZED_EXCEEDS_LENGTH,
+		BOTH_FORMS,
+		ARRAY_POINTER_WITH_PLACER,
+		ARRAY_COUNT_WITH_PLACER,
+		NO_REGIONS_FOR_CONTENT
+	} placement_fault_t;
+	static const struct {
+		const char	*name;
+		placement_fault_t fault;
+	} cases[] = {
+		{ .name = "placer region past volume",
+		    .fault = REGION_PAST_VOLUME },
+		{ .name = "placer offset plus capacity overflow",
+		    .fault = REGION_END_OVERFLOW },
+		{ .name = "placer capacity below length",
+		    .fault = CAPACITY_BELOW_LENGTH },
+		{ .name = "placer initialized exceeds length",
+		    .fault = INITIALIZED_EXCEEDS_LENGTH },
+		{ .name = "placer and array both supplied", .fault = BOTH_FORMS },
+		{ .name = "placer and array pointer supplied",
+		    .fault = ARRAY_POINTER_WITH_PLACER },
+		{ .name = "placer and array count supplied",
+		    .fault = ARRAY_COUNT_WITH_PLACER },
+		{ .name = "empty placer with nonempty file",
+		    .fault = NO_REGIONS_FOR_CONTENT }
+	};
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		copy_case_t test = { .name = cases[i].name, .file = FILE_MIXED,
+		    .length = 200000, .initialized = 200000 };
+		fsimg_emit_region_t region = { .image_offset = COPY_BASE,
+		    .capacity = 200000 };
+		placement_t placement = { .regions = &region, .count = 1 };
+		emit_fixture_t fixture;
+		memory_sink_t sink;
+		fsimg_format_t format;
+		fsimg_writer_ops_t ops;
+		fsimg_error_t error;
+		fsimg_status_t status;
+
+		prepare_placed_copy(&fixture, &sink, &format, &ops, &test,
+		    &placement, "fat12");
+		switch (cases[i].fault) {
+		case REGION_PAST_VOLUME:
+			region.image_offset = sink.length - 1;
+			break;
+		case REGION_END_OVERFLOW:
+			region.image_offset = UINT64_MAX - 10;
+			break;
+		case CAPACITY_BELOW_LENGTH:
+			region.capacity = test.length - 1;
+			break;
+		case INITIALIZED_EXCEEDS_LENGTH:
+			copy_run.payload.initialized = test.length + 1;
+			break;
+		case BOTH_FORMS:
+		case ARRAY_POINTER_WITH_PLACER:
+			copy_run.payload.regions = &region;
+			copy_run.payload.region_count =
+			    cases[i].fault == BOTH_FORMS ? 1 : 0;
+			break;
+		case ARRAY_COUNT_WITH_PLACER:
+			copy_run.payload.region_count = 1;
+			break;
+		case NO_REGIONS_FOR_CONTENT:
+			placement.count = 0;
+			break;
+		}
+
+		status = emit_to(&fixture, &sink, &error);
+		check_failed(&fixture, &sink, status, FSIMG_ECORRUPT,
+		    &error, test.name);
+		CHECK(fixture.validations == 0);
+		CHECK(!copy_run.source_active && copy_run.writes == 0);
+		fixture_close(&fixture);
+		free(sink.bytes);
+	}
+}
+
+static void
+test_placer_rejects_changed_second_run(void)
+{
+	for (unsigned int outside = 0; outside < 2; outside++) {
+		const copy_case_t test = { .name = outside ?
+		    "second placement leaves volume" : "second placement ends early",
+		    .file = FILE_LARGE, .length = 300000, .initialized = 300000 };
+		const fsimg_emit_region_t regions[] = {
+			{ .image_offset = COPY_BASE, .capacity = 100000 },
+			{ .image_offset = COPY_BASE + 100000, .capacity = 200000 }
+		};
+		fsimg_emit_region_t second[2];
+		placement_t placement = { .regions = regions, .count = 2,
+		    .second_regions = second, .second_count = outside ? 2 : 1,
+		    .change_second = true };
+		emit_fixture_t fixture;
+		memory_sink_t sink;
+		fsimg_format_t format;
+		fsimg_writer_ops_t ops;
+		fsimg_error_t error;
+		fsimg_status_t status;
+
+		prepare_placed_copy(&fixture, &sink, &format, &ops, &test,
+		    &placement, "fat12");
+		bcopy(regions, second, sizeof(second));
+		second[1].image_offset = sink.length - 1;
+		status = emit_to(&fixture, &sink, &error);
+		check_failed(&fixture, &sink, status, FSIMG_ECORRUPT,
+		    &error, test.name);
+		if (outside)
+			CHECK(strcmp(error.message,
+			    "planned region exceeds the volume") == 0);
+		CHECK(placement.runs == 2 && placement.calls[0] == 3);
+		CHECK(placement.calls[1] == 2);
+		CHECK(fixture.validations != 0);
+		CHECK(!copy_run.source_active && copy_run.writes != 0);
+		for (uint64_t k = 0; k < sink.length; k++)
+			CHECK(sink.bytes[k] == (k >= COPY_BASE &&
+			    k < COPY_BASE + 100000 ?
+			    file_byte(test.file, k - COPY_BASE) : 0));
+		fixture_close(&fixture);
+		free(sink.bytes);
+	}
+}
+
+static void
+test_placer_validates_empty_source(void)
+{
+	for (unsigned int changed = 0; changed < 2; changed++) {
+		const copy_case_t test = { .name = changed ?
+		    "empty placer rejects changed source" :
+		    "empty placer validates unchanged source",
+		    .file = FILE_EMPTY };
+		placement_t placement = { 0 };
+		emit_fixture_t fixture;
+		memory_sink_t sink;
+		fsimg_format_t format;
+		fsimg_writer_ops_t ops;
+		fsimg_error_t error;
+		fsimg_status_t status;
+
+		prepare_placed_copy(&fixture, &sink, &format, &ops, &test,
+		    &placement, "fat12");
+		fixture.changed_id = changed ? FILE_EMPTY : 0;
+		status = emit_to(&fixture, &sink, &error);
+		if (changed)
+			check_failed(&fixture, &sink, status,
+			    FSIMG_ESOURCE_CHANGED, &error, test.name);
+		else {
+			CHECK(status == FSIMG_OK);
+			CHECK(fixture.validations == 2);
+		}
+		CHECK(placement.runs == 1 && placement.calls[0] == 1);
+		CHECK(!copy_run.source_active && copy_run.writes == 0);
+		for (uint64_t k = 0; k < sink.length; k++)
+			CHECK(sink.bytes[k] == 0);
+		fixture_close(&fixture);
+		free(sink.bytes);
+	}
+}
+
+/* One million computed regions fit in the small test volume. Comparing the number
+ * of allocation attempts with a one-region copy catches even temporary
+ * region staging, which an end-of-copy memory balance would miss.
+ */
+static void
+test_placer_walks_million_regions_without_allocating(void)
+{
+	uint64_t allocation_attempts = 0, memory_peak = 0;
+
+	for (unsigned int fragmented = 0; fragmented < 2; fragmented++) {
+		const copy_case_t test = { .name = "million computed regions",
+		    .file = FILE_MIXED, .length = 200000, .initialized = 200000 };
+		const fsimg_emit_region_t region = { .image_offset = COPY_BASE,
+		    .capacity = 1000000 };
+		placement_t placement = { .regions = &region,
+		    .count = fragmented ? 1000000 : 1, .generated = fragmented };
+		emit_fixture_t fixture;
+		memory_sink_t sink;
+		fsimg_format_t format;
+		fsimg_writer_ops_t ops;
+
+		prepare_placed_copy(&fixture, &sink, &format, &ops, &test,
+		    &placement, "exfat");
+		copy_run.probe_allocations = true;
+		CHECK(COPY_BASE + 1000000 <= sink.length);
+		CHECK(emit_to(&fixture, &sink, NULL) == FSIMG_OK);
+		if (!fragmented) {
+			allocation_attempts = copy_run.allocation_attempts;
+			memory_peak = copy_run.memory_peak;
+		} else {
+			CHECK(copy_run.allocation_attempts == allocation_attempts);
+			CHECK(copy_run.memory_peak == memory_peak);
+			CHECK(placement.calls[0] == 1000001);
+			CHECK(placement.calls[1] == test.initialized);
+		}
+		CHECK(!copy_run.source_active && fixture.zero_range_reads == 0);
+		for (uint64_t k = 0; k < sink.length; k++)
+			CHECK(sink.bytes[k] == (k >= COPY_BASE &&
+			    k < COPY_BASE + test.initialized ?
+			    file_byte(test.file, k - COPY_BASE) : 0));
+		fixture_close(&fixture);
+		free(sink.bytes);
+	}
+}
+
+/* After clearing the small real sink, advertise a synthetic volume large
+ * enough that individually valid regions can overflow their capacity sum.
+ * With a volume below 2^63, two regions that each fit cannot overflow a
+ * uint64_t capacity sum.
+ * This relies on fsimg_emit_image reading volume_bytes after zeroing.
+ * Only preflight uses that size; any attempted payload write fails the test.
+ */
+static fsimg_status_t
+prepare_capacity_overflow_volume(void *argument, uint64_t offset,
+    uint64_t length, fsimg_error_t *error FSIMG_UNUSED)
+{
+	memory_sink_t *sink = argument;
+
+	CHECK(fsimg_range_fits(offset, length, sink->length));
+	bzero(sink->bytes + offset, (size_t)length);
+	if (offset + length == sink->length)
+		copy_run.fixture->writer->plan->info.volume_bytes = UINT64_MAX;
+	return (FSIMG_OK);
+}
+
+static fsimg_status_t
+reject_preflight_write(void *argument FSIMG_UNUSED,
+    uint64_t offset FSIMG_UNUSED, const void *bytes FSIMG_UNUSED,
+    size_t length FSIMG_UNUSED, size_t *transferred FSIMG_UNUSED,
+    fsimg_error_t *error FSIMG_UNUSED)
+{
+	CHECK(false);
+	return (FSIMG_EIO);
+}
+
+static void
+test_placer_rejects_capacity_sum_overflow(void)
+{
+	const copy_case_t test = { .name = "placer capacity sum overflows",
+	    .file = FILE_EMPTY };
+	const fsimg_emit_region_t regions[] = {
+		{ .image_offset = 0, .capacity = UINT64_MAX },
+		{ .image_offset = 0, .capacity = 1 }
+	};
+	placement_t placement = { .regions = regions, .count = 2 };
+	emit_fixture_t fixture;
+	memory_sink_t sink;
+	fsimg_format_t format;
+	fsimg_writer_ops_t ops;
+	fsimg_io_ops_t io_ops;
+	fsimg_io_t *output;
+	fsimg_error_t error;
+	uint64_t volume_bytes;
+
+	prepare_placed_copy(&fixture, &sink, &format, &ops, &test, &placement,
+	    "fat12");
+	volume_bytes = sink.length;
+	fsimg_io_ops_init(&io_ops);
+	io_ops.get_size = sink_size;
+	io_ops.write_at = reject_preflight_write;
+	io_ops.zero_range = prepare_capacity_overflow_volume;
+	CHECK(fsimg_io_from_callbacks(fixture.ctx, &io_ops, &sink, &output,
+	    NULL) == FSIMG_OK);
+	/* Enter emission directly: outer disk layout and publication have no
+	 * meaningful representation for this synthetic volume size.
+	 */
+	CHECK(fsimg_emit_image(fixture.writer, output, &error) == FSIMG_ECORRUPT);
+	CHECK(fixture.validations == 0);
+	CHECK(!copy_run.source_active && copy_run.writes == 0);
+	CHECK(placement.calls[0] == 2 && placement.runs == 1);
+	fsimg_io_free(output);
+	fixture.writer->plan->info.volume_bytes = volume_bytes;
+	fixture_close(&fixture);
+	free(sink.bytes);
+}
+
 /* Measured reads and encoded copies. A test emit callback first measures the
  * file, checking that the read delivers every logical byte once, in order and
  * in bounded batches, ZERO ranges as zeros, then a single end call; then it
@@ -999,7 +1425,7 @@ test_direct_copies(void)
 typedef struct encode_case {
 	const char	*name;
 	uint64_t	 file;
-	uint64_t	 capacities[2];
+	uint64_t	 capacities[COPY_REGIONS_MAX];
 	size_t		 region_count;
 	uint64_t	 length;
 	uint64_t	 stored;
@@ -1026,7 +1452,7 @@ typedef struct content_run {
 static struct {
 	const encode_case_t *test;
 	emit_fixture_t	*fixture;
-	fsimg_emit_region_t regions[2];
+	fsimg_emit_region_t regions[COPY_REGIONS_MAX];
 	fsimg_emit_encoding_t encoding;
 	bool		 source_active;
 } encode_run;
@@ -1122,6 +1548,7 @@ encode_case_emit(fsimg_writer_t *writer, fsimg_emit_t *emit,
 	encoded.fail_at = test->fail_at;
 	encode_run.encoding.encoder_argument = &encoded;
 	encode_run.fixture->changed_id = test->changed_id;
+	encode_run.fixture->validations = 0;
 	status = fsimg_emit_encoded_copy(emit, id, &encode_run.encoding,
 	    error);
 	encode_run.source_active = writer->source.active;
@@ -1136,6 +1563,11 @@ test_encoded_copies(void)
 	static const encode_case_t cases[] = {
 		{ .name = "mixed source in two regions", .file = FILE_MIXED,
 		    .capacities = { 150500, 60000 }, .region_count = 2,
+		    .length = 200000, .stored = 200000,
+		    .expected = FSIMG_OK },
+		{ .name = "encoded put crosses empty and partial regions",
+		    .file = FILE_MIXED,
+		    .capacities = { 0, 501, 0, 199499, 0 }, .region_count = 5,
 		    .length = 200000, .stored = 200000,
 		    .expected = FSIMG_OK },
 		{ .name = "source of one ZERO range", .file = FILE_SPARSE,
@@ -1228,8 +1660,14 @@ test_encoded_copies(void)
 		if (test->expected != FSIMG_OK) {
 			check_failed(&fixture, &sink, status, test->expected,
 			    &error, test->name);
-			if (test->expected == FSIMG_ECORRUPT)
+			if (test->expected == FSIMG_ECORRUPT) {
 				CHECK(observed.total == 0);
+				/* A wrong length is caught only after the source opens,
+				 * so that case runs source validation.
+				 */
+				if (test->length == tree[test->file].size)
+					CHECK(fixture.validations == 0);
+			}
 		} else {
 			if (status != FSIMG_OK)
 				fprintf(stderr, "%s: %d %s\n", test->name, status,
@@ -1274,6 +1712,12 @@ main(void)
 		test_corrupt_plans(formats[i]);
 	}
 	test_direct_copies();
+	test_placer_replays_array_in_order();
+	test_placer_rejects_invalid_placement_before_open();
+	test_placer_rejects_changed_second_run();
+	test_placer_validates_empty_source();
+	test_placer_walks_million_regions_without_allocating();
+	test_placer_rejects_capacity_sum_overflow();
 	test_encoded_copies();
 	return (0);
 }
