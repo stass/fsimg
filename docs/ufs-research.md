@@ -1141,6 +1141,28 @@ All on the FreeBSD host. ui timings are with `/usr/bin/time -l`.
 * The capture tool hashes a whole sparse image in Ruby, about five minutes
   per 64 GiB.
 
+### fsimg on the scale fixtures
+
+fsimg lists and verifies the E11 fixtures on the FreeBSD host at the CLI's
+smallest budget (`-m 16M`), every run exiting 0. Times are wall clock with
+`/usr/bin/time -l`:
+
+| Fixture | `t` | `W` | `W -d` |
+| --- | --- | --- | --- |
+| e11-dir100k | 3.8 s, 10.3 MB RSS, 100002 entries | 1.06 s, 11.3 MB | 1.24 s, 11.3 MB |
+| e11-big5g | 0.00 s, 5.5 MB | 0.01 s, 6.6 MB | 0.01 s, 6.6 MB; reads the 69632 stored bytes, not the holes |
+| e11-groups | 0.00 s | 0.07 s, 6.6 MB | 0.07 s |
+| e11-groups4k | 0.00 s | 0.7 s, 6.8 MB | 0.67 s |
+
+At the default budget peak RSS stays under 25 MB. Memory does not grow
+with volume size, file size or directory width: the 64 GB volume of 7082
+groups verifies in 6.8 MB, and the 100000-entry directory adds about 5 MB.
+Time grows with the number of groups. `truss -c` counts 6859 `pread` calls
+for `W` on e11-dir100k and 35438 on e11-groups4k. Extracting e11-dir100k
+takes 64 s wall for about 4 s of CPU, the rest being host file creation.
+The CLI reports no scratch counter, so peak scratch is not measured here,
+and no fixture has blocks above 32 KiB.
+
 ## fsimg reader comparison
 
 fsimg lists and extracts every E1 to E6 and E8 fixture on the FreeBSD host
