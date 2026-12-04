@@ -201,6 +201,16 @@ The adaptations, each listed in the file it applies to:
   the original prints and exits. For a volume
   [too small](#geometry) for its own metadata it also returns the next
   size to try, which the [size search](#settings-and-sizing) uses.
+* **Derivations that validate.** Where the original `newfs` derivation
+  loops without end or yields a superblock `validate_sblock()` refuses,
+  the import stops instead. Lowering the bytes per inode returns
+  `FSIMG_ERANGE` once one fragment per inode still leaves the group
+  header larger than a block; shrinking the groups so the last holds its
+  metadata returns `FSIMG_ERANGE` before a group becomes smaller than
+  that metadata; and growing the groups, when the step that leaves fewer
+  than four groups also pushes the header past its block, steps back to
+  the previous size, as at the header's limit. Every other volume gets
+  `newfs`'s geometry.
 * **Validation order.** The original `validate_sblock()` records a failed
   fatal check and goes on to the next; the import returns at the first.
   It checks `fs_bsize`, `fs_fsize` and `fs_frag`, then the four shifts

@@ -552,6 +552,14 @@ Worth doing first if cheap (not blocking):
   but do not distinguish the actual `fs_csaddr` claim from its original
   location on a grown volume.
 
+* [Low] **UFS density search steps one fragment at a time**
+  (`lib/formats/ufs/freebsd/mkfs.c`, `fsimg_ufs_mkfs_geometry()`): the
+  first loop lowers the density by one fragment until a group's inodes
+  fit, so an explicit bytes-per-inode setting near 2^31 costs millions of
+  iterations per sizing probe (about 0.3 s each under the sanitizers).
+  Compute the starting fragments per inode directly; `fuzz/ufs.c` keeps
+  its density below 2^24 until then.
+
 * [Low] **UFS zero-link findings name no inode**
   (`lib/formats/ufs/inode.c`, `lib/formats/ufs/verify.c`):
   `ufs_inode_load()` rejects a zero link count during the namespace walk

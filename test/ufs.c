@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 
 #include <dirent.h>
+#include <inttypes.h>
 #include <limits.h>
 #include <stdarg.h>
 #include <stdbool.h>
@@ -38,6 +39,8 @@
 static unsigned checks, failures, fixtures, reader_cases;
 
 static uint64_t generated_word(const unsigned char *, unsigned);
+static unsigned char seed_byte(void *, size_t, uint64_t);
+static void emit_seeds(const char *);
 
 static void
 expect(bool ok, const char *function, int line, const char *expression,
@@ -1836,7 +1839,8 @@ test_generated_fixtures(void)
 		CHECK(snprintf(name, sizeof(name), "generated-ufs%u", version) > 0);
 		file = tmpfile();
 		CHECK(file != NULL);
-		CHECK(fwrite(image.bytes, 1, image.length, file) == image.length);
+		CHECK(fwrite(image.bytes, 1, image.length, file) ==
+		    image.length);
 		rewind(file);
 		check_fixture(file, name, FSIMG_OK);
 		CHECK(fclose(file) == 0);
@@ -1846,7 +1850,8 @@ test_generated_fixtures(void)
 			CHECK(n > 0 && (size_t)n < sizeof(path));
 			file = fopen(path, "wb");
 			CHECK(file != NULL);
-			CHECK(fwrite(image.bytes, 1, image.length, file) == image.length);
+			CHECK(fwrite(image.bytes, 1, image.length, file) ==
+		    image.length);
 			CHECK(fclose(file) == 0);
 		}
 		ufs_gen_free(&image);
@@ -2840,6 +2845,84 @@ test_small_volume_derivation(void)
 	}
 }
 
+/* Growth stopping at MINCYLGRPS groups on the step where the inode map
+ * pushes the group header past its block keeps the previous group size,
+ * so the derivation validates as FreeBSD's validate_sblock() requires.
+ */
+static void
+test_derivation_header_fits_at_group_floor(void)
+{
+	static const struct {
+		uint64_t	volume;
+		int32_t		bsize;
+		int32_t		fsize;
+		int32_t		fpg;	/* after the last-group shrink */
+	} cases[] = {
+		{ 34225750016, 65536, 32768, 260864 },
+		{ 54761029632, 65536, 65536, 208793 }
+	};
+	struct fs sb;
+	char name[64];
+	const char *what;
+	int64_t need;
+	int32_t density;
+	uint32_t findings;
+	fsimg_status_t status;
+
+	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+		snprintf(name, sizeof(name), "%" PRIu64 " bytes b=%d f=%d",
+		    cases[i].volume, cases[i].bsize, cases[i].fsize);
+		density = 0;
+		what = NULL;
+		status = fsimg_ufs_mkfs_geometry(&sb,
+		    (int64_t)(cases[i].volume / 512), cases[i].bsize,
+		    cases[i].fsize, &density, &need, &what);
+		STATUS(status, FSIMG_OK, what, NULL, name);
+		if (status != FSIMG_OK)
+			continue;
+		findings = 0;
+		status = fsimg_ufs_validate_sblock(&sb, UFS_SUPER_PRIMARY,
+		    &findings, &what);
+		STATUS(status, FSIMG_OK, what, NULL, name);
+		EXPECT(findings == 0, "%s: validation findings %#x", name,
+		    findings);
+		EXPECT(sb.fs_fpg == cases[i].fpg, "%s: %d fragments per group",
+		    name, sb.fs_fpg);
+	}
+}
+
+/* newfs's size checks run before its power-of-two test, which would
+ * otherwise compute INT32_MIN - 1 for the most negative size.
+ */
+static void
+test_derivation_refuses_negative_sizes(void)
+{
+	static const struct {
+		int32_t	bsize;
+		int32_t	fsize;
+	} cases[] = {
+		{ INT32_MIN, 4096 },
+		{ 4096, INT32_MIN },
+		{ INT32_MIN, INT32_MIN },
+		{ -4096, 4096 }
+	};
+	struct fs sb;
+	const char *what;
+	int64_t need;
+	fsimg_status_t status;
+	int32_t density;
+
+	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+		density = 0;
+		what = NULL;
+		/* A statement of its own: what is read only after the call. */
+		status = fsimg_ufs_mkfs_geometry(&sb, 1 << 20, cases[i].bsize,
+		    cases[i].fsize, &density, &need, &what);
+		STATUS(status, FSIMG_EINVAL, what, "newfs would change",
+		    "negative size");
+	}
+}
+
 static void
 test_real_fixtures(void)
 {
@@ -2854,8 +2937,86 @@ test_real_fixtures(void)
 	EXPECT(fixtures > initial_fixtures, "fixture directory contains images");
 }
 
+/* The seed file's bytes: nonzero only in the blocks that start each mapping
+ * level, so every other block is all zero and becomes a hole. With 4 KiB
+ * blocks NINDIR is 1024 for UFS1 and 512 for UFS2. Block 12 starts single
+ * indirection in both versions; block 12 + 512 starts UFS2's double
+ * indirection and lies in UFS1's single block; block 12 + 1024 starts
+ * UFS1's double indirection and lies in UFS2's double tree. Both versions
+ * so map data through both indirect levels.
+ */
+static unsigned char
+seed_byte(void *argument FSIMG_UNUSED, size_t index FSIMG_UNUSED,
+    uint64_t offset)
+{
+	uint64_t block = offset / 4096;
+
+	return (block == 0 || block == 12 || block == 12 + 512 ||
+	    block == 12 + 1024 ? (unsigned char)(offset % 251 + 1) : 0);
+}
+
+/* Write ufs1.seed and ufs2.seed into directory for the fuzz target: compact
+ * volumes with a directory, a sparse file through both indirect levels, a
+ * hard link, an inline and a block-mapped symbolic link and, on UFS2, an
+ * extended attribute. Each must pass complete payload verification first,
+ * so the corpus starts from volumes the reader accepts whole.
+ */
+static void
+emit_seeds(const char *directory)
+{
+	static const unsigned char xattr[16] = {
+		16, 0, 0, 0, 1, 0, 1, 'a', 'v', 'a', 'l', 'u', 'e', 0, 0, 0
+	};
+	static const char long_link[] =
+	    "dir/././././././././././././././././././././././././././././././"
+	    "././././././././././././././././././././././././././././././file";
+	enum { XATTR_ENTRY = 2 };
+	ufs_gen_entry_t entries[] = {
+		{ .path = "/", .mode = 0040755 },
+		{ .path = "/dir", .mode = 0040755 },
+		[XATTR_ENTRY] = { .path = "/dir/file", .mode = 0100644,
+		  .size = (12 + 1024) * 4096 + 17,
+		  .zero_blocks_are_holes = true },
+		{ .path = "/short-link", .mode = 0120777,
+		  .data = "dir/file", .size = 8 },
+		{ .path = "/long-link", .mode = 0120777,
+		  .data = long_link, .size = sizeof(long_link) - 1 },
+		{ .path = "/alias", .mode = 0100644, .link_to = "/dir/file" }
+	};
+	ufs_gen_entry_t ufs2_entries[ARRAY_SIZE(entries)];
+	const ufs_gen_entry_t *const variants[] = { entries, ufs2_entries };
+	ufs_gen_image_t image;
+	generated_reader_t reader;
+	fsimg_verify_report_t report;
+	char path[4096];
+	FILE *file;
+	int length;
+
+	bcopy(entries, ufs2_entries, sizeof(entries));
+	ufs2_entries[XATTR_ENTRY].xattrs = xattr;
+	ufs2_entries[XATTR_ENTRY].xattr_size = sizeof(xattr);
+	for (unsigned version = 1; version <= 2; version++) {
+		ufs_gen_build_compact(&image, version, variants[version - 1],
+		    ARRAY_SIZE(entries), seed_byte, NULL);
+		CHECK(generated_open(&reader, &image, NULL) == FSIMG_OK);
+		CHECK(fsimg_verify(reader.reader, FSIMG_VERIFY_PAYLOAD, &report,
+		    NULL) == FSIMG_OK);
+		CHECK(report.complete);
+		generated_close(&reader);
+		length = snprintf(path, sizeof(path), "%s/ufs%u.seed",
+		    directory, version);
+		CHECK(length > 0 && (size_t)length < sizeof(path));
+		file = fopen(path, "wb");
+		CHECK(file != NULL);
+		CHECK(fwrite(image.bytes, 1, image.length, file) ==
+		    image.length);
+		CHECK(fclose(file) == 0);
+		ufs_gen_free(&image);
+	}
+}
+
 int
-main(void)
+main(int argc, char **argv)
 {
 	static void (*const groups[])(void) = {
 		test_candidates,
@@ -2892,9 +3053,19 @@ main(void)
 		test_reader_symlinks,
 		test_reader_attribute_areas,
 		test_reader_open_mutations,
+		test_derivation_refuses_negative_sizes,
+		test_derivation_header_fits_at_group_floor,
 		test_real_fixtures
 	};
 
+	if (argc == 3 && strcmp(argv[1], "--seed") == 0) {
+		emit_seeds(argv[2]);
+		return (0);
+	}
+	if (argc != 1) {
+		fprintf(stderr, "usage: test-ufs [--seed DIRECTORY]\n");
+		return (2);
+	}
 	for (size_t i = 0; i < ARRAY_SIZE(groups); i++)
 		groups[i]();
 	printf("test-ufs: %zu test groups, %u checks, %u fixtures, %u reader cases, %u failures\n",

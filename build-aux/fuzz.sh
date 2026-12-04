@@ -6,7 +6,7 @@
 #
 # Run from the top of a configured build directory holding test-fat,
 # test-exfat, test-qnx6, test-erofs, test-qnx4, test-hfsplus, test-apfs, test-ifs,
-# test-iso9660,
+# test-iso9660, test-ufs,
 # test-codec, test-lzfse, test-protocol, test-layers, test-containers, test-compression,
 # test-hbcifs, test-mtree, test-ifsboot and test/spec.sh, which write the
 # seeds, with MAKE naming
@@ -141,6 +141,22 @@ if test ! -f "$erofs_corpus/tree-512.seed"; then
     ./test-erofs --seed "$erofs_corpus"
 fi
 run_fuzzer "$work_dir/fuzz-erofs" "$erofs_corpus" 1048576 10
+
+# UFS seeds contain sparse indirect files, directories, symlinks and UFS2
+# attributes in compact, independently encoded volumes of both versions.
+compile_fuzzer -std=c11 -O1 -g -fno-omit-frame-pointer \
+    -fsanitize=fuzzer,address,undefined -fsanitize-address-use-after-scope \
+    -I"$source_dir/include" -I"$source_dir/compat" \
+    -I"$source_dir/lib/core" -I"$source_dir/lib/meta" -I"$source_dir/lib/io" \
+    -I"$source_dir/lib/read" -I"$source_dir/lib/formats" \
+    -I"$source_dir/lib/formats/ufs" \
+    "$source_dir/fuzz/ufs.c" "$fuzz_library" $codec_libs -o "$work_dir/fuzz-ufs"
+ufs_corpus=ufs-fuzz-corpus
+mkdir -p "$ufs_corpus"
+if test ! -f "$ufs_corpus/ufs1.seed" || test ! -f "$ufs_corpus/ufs2.seed"; then
+    ./test-ufs --seed "$ufs_corpus"
+fi
+run_fuzzer "$work_dir/fuzz-ufs" "$ufs_corpus" 1048576 10
 
 # HFS Plus uses exact input volumes and both advertised variants. Private
 # headers expose the name codecs and component lookup used by selection.

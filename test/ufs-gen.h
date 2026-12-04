@@ -66,6 +66,9 @@ typedef struct ufs_gen_image {
  */
 void ufs_gen_build(ufs_gen_image_t *, unsigned, unsigned,
     const ufs_gen_entry_t *, size_t, ufs_gen_byte_t, void *);
+/* One 256 KiB group for small fuzz seeds; the same inode and block layout. */
+void ufs_gen_build_compact(ufs_gen_image_t *, unsigned,
+    const ufs_gen_entry_t *, size_t, ufs_gen_byte_t, void *);
 void ufs_gen_free(ufs_gen_image_t *);
 
 #endif

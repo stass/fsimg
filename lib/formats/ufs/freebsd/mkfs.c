@@ -68,6 +68,10 @@
  * - the loop lowering the bytes per inode, which the original runs
  *   without end once a fragment per inode still leaves the group header
  *   too large for a block, returns FSIMG_ERANGE there;
+ * - the loop growing the groups steps back one block when the step that
+ *   leaves fewer than MINCYLGRPS groups also grows the header past its
+ *   block, where the original stops with a header FreeBSD's
+ *   validate_sblock() refuses;
  * - the loop shrinking the groups so the last one holds its metadata
  *   stops where a group would become smaller than that metadata, which
  *   the original passes on small volumes at small block sizes, writing
@@ -261,10 +265,11 @@ fsimg_ufs_mkfs_geometry(struct fs *fs, int64_t fssize, int32_t bsize,
 	int i;
 
 	*needp = 0;
-	if (fssize <= 0 || !powerof2(bsize) || !powerof2(fsize) ||
-	    fsize < UFS_DEV_BSIZE || bsize < MINBSIZE ||
-	    bsize > UFS_MAXBSIZE || bsize < fsize ||
-	    (int64_t)fsize * MAXFRAG < bsize || *densityp < 0) {
+	/* The ranges come first: powerof2() overflows on INT32_MIN. */
+	if (fssize <= 0 || fsize < UFS_DEV_BSIZE || bsize < MINBSIZE ||
+	    bsize > UFS_MAXBSIZE || !powerof2(bsize) || !powerof2(fsize) ||
+	    bsize < fsize || (int64_t)fsize * MAXFRAG < bsize ||
+	    *densityp < 0) {
 		*what = "block, fragment or volume size newfs would change";
 		return (FSIMG_EINVAL);
 	}
@@ -384,7 +389,13 @@ fsimg_ufs_mkfs_geometry(struct fs *fs, int64_t fssize, int32_t bsize,
 	for ( ; fs->fs_fpg < MAXBLKSPERCG; fs->fs_fpg += fs->fs_frag) {
 		fs->fs_ipg = roundup(howmany(fs->fs_fpg, fragsperinode),
 		    INOPB(fs));
-		if (fs->fs_size / fs->fs_fpg < MINCYLGRPS) {
+		/*
+		 * Fewer than MINCYLGRPS groups ends the growth, unless this
+		 * step also grew the header past its block; then the step-back
+		 * branch below returns to the previous size, whose header fits.
+		 */
+		if (fs->fs_size / fs->fs_fpg < MINCYLGRPS &&
+		    CGSIZE(fs) <= (uint64_t)fs->fs_bsize) {
 			groupsfew = true;
 			break;
 		}

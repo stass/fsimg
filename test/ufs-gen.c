@@ -17,6 +17,7 @@ enum {
 	FRAGMENT = 512,
 	FRAGS = BLOCK / FRAGMENT,
 	FPG = 8192,
+	COMPACT_FPG = 512,	/* one 256 KiB group for fuzz seeds */
 	IPG = 128,
 	CG_BYTES = 1536,
 	SB_BYTES = 1536
@@ -172,6 +173,7 @@ typedef struct ufs_gen_builder {
 	size_t		 count;
 	uint32_t	 cursor;
 	uint32_t	 groups;
+	uint32_t	 fpg;
 	uint32_t	 sblk;
 	uint32_t	 cblk;
 	uint32_t	 iblk;
@@ -184,6 +186,8 @@ typedef struct ufs_gen_builder {
 	void		*argument;
 } ufs_gen_builder_t;
 
+static void build_image(ufs_gen_image_t *, unsigned, unsigned, unsigned,
+    const ufs_gen_entry_t *, size_t, ufs_gen_byte_t, void *);
 static void put(unsigned char *, uint64_t, unsigned);
 static uint32_t crc32c(const unsigned char *, size_t);
 static void hash(unsigned char *, size_t, size_t);
@@ -359,7 +363,7 @@ allocate(ufs_gen_builder_t *b, unsigned fragments)
 		start = b->cursor;
 		if (start % FRAGS + fragments > FRAGS)
 			start = (start + FRAGS - 1) / FRAGS * FRAGS;
-		CHECK(start <= b->groups * FPG - fragments);
+		CHECK(start <= b->groups * b->fpg - fragments);
 		available = true;
 		for (unsigned i = 0; i < fragments; i++) {
 			if (b->used[start + i] != 0)
@@ -440,7 +444,7 @@ build_inode(ufs_gen_builder_t *b, size_t index)
 	uint32_t single = 0, doubly = 0;
 	unsigned type = e->mode & MODE_MASK, direct = b->version == 2 ? DI2_DB : DI1_DB;
 	unsigned char *inode = b->image->bytes +
-	    (size_t)(node->ino / IPG * FPG + b->iblk) * FRAGMENT +
+	    (size_t)(node->ino / IPG * b->fpg + b->iblk) * FRAGMENT +
 	    node->ino % IPG * b->inode_bytes;
 	bool inline_link = type == MODE_LINK && node->size < 15 * b->pointer_bytes;
 
@@ -564,7 +568,7 @@ build_groups(ufs_gen_builder_t *b, uint64_t totals[4])
 {
 	for (unsigned group = 0; group < b->groups; group++) {
 		unsigned char *cg = b->image->bytes +
-		    (size_t)(group * FPG + b->cblk) * FRAGMENT;
+		    (size_t)(group * b->fpg + b->cblk) * FRAGMENT;
 		unsigned iused = b->version == 2 ? CG_HEADER_BYTES : CG_UFS1_MAP;
 		unsigned freeoff = iused + IPG / 8;
 		unsigned high_inode = group == 0 ? 2 : 0;
@@ -572,10 +576,10 @@ build_groups(ufs_gen_builder_t *b, uint64_t totals[4])
 
 		put(cg + CG_MAGIC, 0x090255, 4);
 		put(cg + CG_CGX, group, 4);
-		put(cg + CG_NDBLK, FPG, 4);
+		put(cg + CG_NDBLK, b->fpg, 4);
 		put(cg + CG_IUSEDOFF, iused, 4);
 		put(cg + CG_FREEOFF, freeoff, 4);
-		put(cg + CG_NEXTFREEOFF, freeoff + FPG / 8, 4);
+		put(cg + CG_NEXTFREEOFF, freeoff + b->fpg / 8, 4);
 		if (b->version == 1) {
 			put(cg + CG_OLD_NCYL, 1, 2);
 			put(cg + CG_OLD_NIBLK, IPG, 2);
@@ -599,11 +603,11 @@ build_groups(ufs_gen_builder_t *b, uint64_t totals[4])
 			if ((b->entries[i].mode & MODE_MASK) == MODE_DIR)
 				counts[COUNT_DIRS]++;
 		}
-		for (unsigned block = 0; block < FPG; block += FRAGS) {
+		for (unsigned block = 0; block < b->fpg; block += FRAGS) {
 			unsigned free_count = 0, run = 0;
 
 			for (unsigned j = 0; j < FRAGS; j++) {
-				if (b->used[group * FPG + block + j] == 0) {
+				if (b->used[group * b->fpg + block + j] == 0) {
 					set_bit(cg + freeoff, block + j);
 					free_count++;
 					run++;
@@ -645,7 +649,7 @@ static void
 build_super(ufs_gen_builder_t *b, const uint64_t totals[4])
 {
 	unsigned char sb[8192] = { 0 };
-	uint64_t size = (uint64_t)b->groups * FPG;
+	uint64_t size = (uint64_t)b->groups * b->fpg;
 	uint64_t dsize = size - b->sblk -
 	    (uint64_t)b->groups * (b->dblk - b->sblk) - b->summary_frags;
 	uint64_t maxfile = 12 * (uint64_t)BLOCK - 1, span = BLOCK;
@@ -682,14 +686,14 @@ build_super(ufs_gen_builder_t *b, const uint64_t totals[4])
 	put(sb + SB_CSSIZE, b->summary_frags * FRAGMENT, 4);
 	put(sb + SB_CGSIZE, CG_BYTES, 4);
 	if (b->version == 1) {
-		put(sb + SB_OLD_NPSECT, FPG, 4);
-		put(sb + SB_OLD_NSECT, FPG, 4);
-		put(sb + SB_OLD_SPC, FPG, 4);
+		put(sb + SB_OLD_NPSECT, b->fpg, 4);
+		put(sb + SB_OLD_NSECT, b->fpg, 4);
+		put(sb + SB_OLD_SPC, b->fpg, 4);
 		put(sb + SB_OLD_NCYL, b->groups, 4);
 		put(sb + SB_OLD_CPG, 1, 4);
 	}
 	put(sb + SB_IPG, IPG, 4);
-	put(sb + SB_FPG, FPG, 4);
+	put(sb + SB_FPG, b->fpg, 4);
 	for (unsigned i = 0; i < 4; i++) {
 		put(sb + SB_OLD_CSTOTAL + 4 * i, totals[i], 4);
 		put(sb + SB_CSTOTAL + 8 * i, totals[i], 8);
@@ -722,7 +726,8 @@ build_super(ufs_gen_builder_t *b, const uint64_t totals[4])
 	put(sb + SB_OLD_NRPOS, 1, 4);
 	put(sb + SB_MAGIC, b->version == 2 ? 0x19540119 : 0x011954, 4);
 	for (unsigned group = 0; group < b->groups; group++) {
-		uint64_t location = (uint64_t)(group * FPG + b->sblk) * FRAGMENT;
+		uint64_t location =
+		    (uint64_t)(group * b->fpg + b->sblk) * FRAGMENT;
 
 		put(sb + SB_SBLOCKACTUALLOC, location, 8);
 		if (b->version == 2)
@@ -735,19 +740,19 @@ build_super(ufs_gen_builder_t *b, const uint64_t totals[4])
 	bcopy(sb, b->image->bytes + home, sizeof(sb));
 }
 
-void
-ufs_gen_build(ufs_gen_image_t *image, unsigned version, unsigned groups,
-    const ufs_gen_entry_t *entries, size_t count, ufs_gen_byte_t byte,
-    void *argument)
+static void
+build_image(ufs_gen_image_t *image, unsigned version, unsigned groups,
+    unsigned fpg, const ufs_gen_entry_t *entries, size_t count,
+    ufs_gen_byte_t byte, void *argument)
 {
 	ufs_gen_builder_t b = { .image = image, .entries = entries,
-	    .count = count, .groups = groups, .version = version,
+	    .count = count, .groups = groups, .fpg = fpg, .version = version,
 	    .byte = byte, .argument = argument };
 	uint64_t totals[4] = { 0 };
 
 	CHECK(version == 1 || version == 2);
-	CHECK(groups > 0 && groups <= UINT32_MAX / FPG);
-	CHECK((uint64_t)groups * FPG * FRAGMENT <= SIZE_MAX);
+	CHECK(groups > 0 && groups <= UINT32_MAX / b.fpg);
+	CHECK((uint64_t)groups * b.fpg * FRAGMENT <= SIZE_MAX);
 	CHECK(entries != NULL && count < (uint64_t)groups * IPG);
 	b.inode_bytes = version == 2 ? 256 : 128;
 	b.pointer_bytes = version == 2 ? 8 : 4;
@@ -756,17 +761,17 @@ ufs_gen_build(ufs_gen_image_t *image, unsigned version, unsigned groups,
 	b.iblk = b.cblk + FRAGS;
 	b.dblk = b.iblk + IPG * b.inode_bytes / FRAGMENT;
 	b.summary_frags = (groups * 16 + FRAGMENT - 1) / FRAGMENT;
-	CHECK(b.dblk + b.summary_frags < FPG);
-	image->length = (size_t)groups * FPG * FRAGMENT;
+	CHECK(b.dblk + b.summary_frags < b.fpg);
+	image->length = (size_t)groups * b.fpg * FRAGMENT;
 	image->bytes = calloc(1, image->length);
-	b.used = calloc((size_t)groups * FPG, 1);
+	b.used = calloc((size_t)groups * b.fpg, 1);
 	b.nodes = calloc(count, sizeof(*b.nodes));
 	CHECK(image->bytes != NULL && b.used != NULL && b.nodes != NULL);
 	for (unsigned group = 0; group < groups; group++) {
 		unsigned start = group == 0 ? 0 : b.sblk;
 
 		for (unsigned j = start; j < b.dblk; j++)
-			b.used[group * FPG + j] = 1;
+			b.used[group * b.fpg + j] = 1;
 	}
 	for (unsigned i = 0; i < b.summary_frags; i++)
 		b.used[b.dblk + i] = 1;
@@ -784,6 +789,23 @@ ufs_gen_build(ufs_gen_image_t *image, unsigned version, unsigned groups,
 		free(b.nodes[i].directory);
 	free(b.nodes);
 	free(b.used);
+}
+
+void
+ufs_gen_build(ufs_gen_image_t *image, unsigned version, unsigned groups,
+    const ufs_gen_entry_t *entries, size_t count, ufs_gen_byte_t byte,
+    void *argument)
+{
+	build_image(image, version, groups, FPG, entries, count, byte, argument);
+}
+
+void
+ufs_gen_build_compact(ufs_gen_image_t *image, unsigned version,
+    const ufs_gen_entry_t *entries, size_t count, ufs_gen_byte_t byte,
+    void *argument)
+{
+	build_image(image, version, 1, COMPACT_FPG, entries, count, byte,
+	    argument);
 }
 
 void

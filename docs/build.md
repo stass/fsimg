@@ -654,6 +654,30 @@ with a writer-generated compressed-table image (`test-exfat --emit FILE`); it
 runs 1000 mutations with a 1 MiB input ceiling and a ten-second per-input
 timeout.
 
+`fuzz/erofs.c` forces the EROFS reader, lists the tree, reads the first and
+last bytes of each file and symbolic link and runs payload verification; each
+input runs again with its superblock checksum recomputed.
+
+`fuzz/ufs.c` reads each input through the automatic probe, forced as UFS1
+and as UFS2, and forced with an assumed identity for each version: it lists
+the tree, reads every file and symbolic link sequentially in 4 KiB steps
+within a 16 MiB budget per open, and runs payload verification, under the
+FAT target's resource limits plus a 16 MiB metadata store budget, with its
+cleanup accounting. Each input that needs it runs again with its check
+hashes recomputed as its own superblock fields keep them: every superblock
+home and, under one that passes the imported validation, each group's
+backup superblock, group header and, on UFS2, nonzero inodes, so mutations
+reach the fields the hashes cover. The input's first 21 bytes also drive
+the imported geometry derivation with a 64-bit volume size, a density
+below 2^24 and either arbitrary or writer-legal block and fragment sizes; a
+derivation the writer would keep must pass the imported validation without
+findings and yield cylinder-group offsets. It runs with a 1 MiB input
+ceiling and a ten-second per-input timeout. `test-ufs --seed DIRECTORY`
+writes `ufs1.seed` and `ufs2.seed`, 256 KiB volumes with a sparse file
+reaching single and double indirection, a hard link, inline and
+block-mapped symbolic links and, for UFS2, an extended attribute; each
+passes complete payload verification first.
+
 `fuzz/hfsplus.c` exercises automatic probing and forced HFS Plus and HFSX
 opens, directory traversal, component lookup, bounded file content and the
 name codecs under finite resource limits. `test-hfsplus --seed FILE` and
@@ -771,8 +795,8 @@ FUZZ_CC="$(brew --prefix llvm)/bin/clang" make check-fuzz
 The exact standalone commands from the top of a separate build directory are:
 
 ```sh
-make test-fat test-exfat test-qnx6 test-qnx4 test-hfsplus test-apfs test-ifs \
-    test-codec \
+make test-fat test-exfat test-qnx6 test-erofs test-qnx4 test-hfsplus \
+    test-apfs test-ufs test-ifs test-codec \
     test-protocol test-layers test-containers test-compression test-mtree
 MAKE=make sh ../build-aux/fuzz.sh
 ```
@@ -783,7 +807,8 @@ instrumented library through `build-aux/sanitize.sh fuzz` and compiles the
 harnesses into `sanitizer-fuzz/` from the same read-only source copy.
 
 The target's `fuzz-corpus/`, `exfat-fuzz-corpus/`, `qnx6-fuzz-corpus/`,
-`qnx4-fuzz-corpus/`, `hfsplus-fuzz-corpus/`, `apfs-fuzz-corpus/`,
+`erofs-fuzz-corpus/`, `ufs-fuzz-corpus/`, `qnx4-fuzz-corpus/`,
+`hfsplus-fuzz-corpus/`, `apfs-fuzz-corpus/`,
 `ifs-fuzz-corpus/`,
 `codec-fuzz-corpus/`,
 `protocol-fuzz-corpus/`, `image-fuzz-corpus/`, `container-fuzz-corpus/`,
