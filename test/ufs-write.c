@@ -36,8 +36,6 @@
  *
  * In an out-of-tree build: make -j32 test-ufs-write && ./test-ufs-write.
  * FSIMG_UFS_WRITE_OUTPUT names an existing directory for exported images.
- * All non-default geometries use explicit volume sizes; automatic sizing
- * of small trees at those sizes is outside this suite.
  */
 #define BLOCK_DEFAULT	32768u
 #define EPOCH	INT64_C(1700000000)
@@ -189,6 +187,8 @@ static void test_entry_refusals(void);
 static void test_directory_link_limit(void);
 static void test_recorded_newfs_geometry(void);
 static void test_dry_run_geometry_below_group_minimum(void);
+static void test_small_volume_sizing(void);
+static void test_volume_too_large_for_sizes(void);
 static void run_case(const char *, void (*test)(void));
 
 static void
@@ -1871,6 +1871,144 @@ test_dry_run_geometry_below_group_minimum(void)
 	}
 }
 
+/* Sizes in fragments, for an empty tree and a file occupying one fragment. */
+static void
+test_small_volume_sizing(void)
+{
+	static const struct {
+		uint32_t fragment;
+		uint32_t block;
+		uint32_t automatic_empty;
+		uint32_t automatic_file;
+		uint32_t minimized_empty;
+		uint32_t minimized_file;
+	} cases[] = {
+		{ .fragment = 512, .block = 4096,
+		  .automatic_empty = 952, .automatic_file = 952,
+		  .minimized_empty = 224, .minimized_file = 224 },
+		{ .fragment = 1024, .block = 4096,
+		  .automatic_empty = 412, .automatic_file = 412,
+		  .minimized_empty = 96, .minimized_file = 96 },
+		{ .fragment = 2048, .block = 4096,
+		  .automatic_empty = 190, .automatic_file = 190,
+		  .minimized_empty = 48, .minimized_file = 48 },
+		{ .fragment = 4096, .block = 4096,
+		  .automatic_empty = 24, .automatic_file = 25,
+		  .minimized_empty = 24, .minimized_file = 25 },
+		{ .fragment = 1024, .block = 8192,
+		  .automatic_empty = 440, .automatic_file = 440,
+		  .minimized_empty = 112, .minimized_file = 112 },
+		{ .fragment = 2048, .block = 16384,
+		  .automatic_empty = 80, .automatic_file = 80,
+		  .minimized_empty = 80, .minimized_file = 80 },
+		{ .fragment = 4096, .block = 32768,
+		  .automatic_empty = 64, .automatic_file = 64,
+		  .minimized_empty = 64, .minimized_file = 64 },
+		{ .fragment = 8192, .block = 65536,
+		  .automatic_empty = 64, .automatic_file = 64,
+		  .minimized_empty = 64, .minimized_file = 64 },
+		{ .fragment = 65536, .block = 65536,
+		  .automatic_empty = 8, .automatic_file = 8,
+		  .minimized_empty = 8, .minimized_file = 8 }
+	};
+	fsimg_write_options_t options;
+	fsimg_plan_info_t info;
+	fixture_t fixture;
+	memory_sink_t sink;
+	char name[128], expected_message[80];
+	uint64_t automatic, expected, reached;
+	fsimg_status_t status;
+
+	for (size_t i = 0; i < ARRAY_SIZE(cases); i++) {
+		for (unsigned files = 0; files <= 1; files++) {
+			tree_reset();
+			if (files != 0)
+				add_file(1, "/file");
+			automatic = files == 0 ? cases[i].automatic_empty :
+			    cases[i].automatic_file;
+			for (unsigned minimize = 0; minimize <= 1; minimize++) {
+				snprintf(name, sizeof(name), "f=%u b=%u files=%u "
+				    "minimize=%u", cases[i].fragment, cases[i].block,
+				    files, minimize);
+				reproducible_options(&options);
+				options.allocation_unit_bytes = cases[i].fragment;
+				options.ufs_block_bytes = cases[i].block;
+				options.volume_bytes = 0;
+				if (minimize != 0)
+					options.flags |= FSIMG_WRITE_MINIMIZE;
+				expected = automatic;
+				if (minimize != 0)
+					expected = files == 0 ? cases[i].minimized_empty :
+					    cases[i].minimized_file;
+
+				fixture_open(&fixture);
+				status = fixture_plan(&fixture, &options, false);
+				CHECK_CASE(status == FSIMG_OK, "%s: plan %d: %s",
+				    name, status, fixture.error.message);
+				CHECK(fsimg_plan_get_info(&fixture.plan->common,
+				    &info, NULL) == FSIMG_OK);
+				CHECK_CASE(info.volume_bytes == expected * cases[i].fragment,
+				    "%s: got %ju bytes, expected %ju fragments", name,
+				    (uintmax_t)info.volume_bytes, (uintmax_t)expected);
+				/* Label verification failures with the full sizing case. */
+				printf("small volume: %s\n", name);
+				emit_tree(&fixture, &sink, POISON);
+				check_verification(&fixture, &sink);
+				free(sink.bytes);
+				fixture_close(&fixture);
+			}
+
+			/* Exact sizing searches from one fragment below the auto fit. */
+			reproducible_options(&options);
+			options.allocation_unit_bytes = cases[i].fragment;
+			options.ufs_block_bytes = cases[i].block;
+			options.volume_bytes = (automatic - 1) * cases[i].fragment;
+			reached = automatic;
+			/* This starting point reaches 81, while automatic reaches 80. */
+			if (cases[i].fragment == 2048 && cases[i].block == 16384 &&
+			    files != 0)
+				reached = 81;
+			snprintf(expected_message, sizeof(expected_message),
+			    "size search from it fits at %ju bytes",
+			    (uintmax_t)(reached * cases[i].fragment));
+			fixture_open(&fixture);
+			status = fixture_plan(&fixture, &options, false);
+			CHECK_CASE(status == FSIMG_ERANGE &&
+			    strstr(fixture.error.message, expected_message) != NULL,
+			    "f=%u b=%u files=%u exact=%ju: got %d: %s; expected "
+			    "ERANGE naming '%s'", cases[i].fragment, cases[i].block,
+			    files, (uintmax_t)options.volume_bytes, status,
+			    fixture.error.message, expected_message);
+			fixture_close(&fixture);
+		}
+	}
+}
+
+static void
+test_volume_too_large_for_sizes(void)
+{
+	fsimg_write_options_t options;
+	fixture_t fixture;
+	fsimg_status_t status;
+
+	tree_reset();
+	reproducible_options(&options);
+	options.allocation_unit_bytes = 512;
+	options.ufs_block_bytes = 4096;
+	options.volume_bytes = UINT64_C(20) << 40;
+	fixture_open(&fixture);
+	/* Planning has no output handle: the 20 TiB image is never allocated. */
+	status = fixture_plan(&fixture, &options, false);
+	CHECK_CASE(status == FSIMG_ERANGE &&
+	    strstr(fixture.error.message, "21990232555520 bytes cannot be "
+	    "laid out with 4096-byte blocks and 512-byte fragments") != NULL &&
+	    strstr(fixture.error.message,
+	    "summary area not within group 0's data area") != NULL,
+	    "20 TiB f=512 b=4096: got %d: %s", status, fixture.error.message);
+	CHECK(fixture.plan == NULL);
+	fixture_close(&fixture);
+}
+
 static unsigned scenarios, failed;
 
 static void
@@ -1934,6 +2072,9 @@ main(void)
 	run_case("entry refusals", test_entry_refusals);
 	run_case("directory link limit", test_directory_link_limit);
 	run_case("recorded newfs geometry", test_recorded_newfs_geometry);
+	run_case("small volume automatic, minimized and exact sizing",
+	    test_small_volume_sizing);
+	run_case("volume too large for its sizes", test_volume_too_large_for_sizes);
 	run_case("dry-run geometry below group minimum",
 	    test_dry_run_geometry_below_group_minimum);
 	printf("ufs-write: %u scenarios, %u passed, %u failed\n", scenarios,

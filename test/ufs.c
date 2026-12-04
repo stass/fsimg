@@ -2757,6 +2757,89 @@ test_generator_sparse_accounting(void)
 	}
 }
 
+/*
+ * Walk every size, rather than following need: the next successful derivation
+ * is an independent upper bound on every refusal since the preceding success.
+ * The largest outstanding need suffices to check all those upper bounds.
+ */
+static void
+test_small_volume_derivation(void)
+{
+	static const struct {
+		int32_t fragment;
+		int32_t block;
+	} pairs[] = {
+		{ .fragment = 512, .block = 4096 },
+		{ .fragment = 1024, .block = 4096 },
+		{ .fragment = 2048, .block = 4096 },
+		{ .fragment = 4096, .block = 4096 },
+		{ .fragment = 1024, .block = 8192 },
+		{ .fragment = 2048, .block = 16384 },
+		{ .fragment = 4096, .block = 32768 },
+		{ .fragment = 8192, .block = 65536 },
+		{ .fragment = 65536, .block = 65536 }
+	};
+	static const int32_t densities[] = { 0, 4096, 65536 };
+	struct fs sb;
+	char name[128];
+	const char *what;
+	int64_t need, largest_need, refused_size;
+	int32_t density;
+	uint32_t findings;
+	fsimg_status_t status;
+
+	for (size_t p = 0; p < ARRAY_SIZE(pairs); p++) {
+		for (size_t d = 0; d < ARRAY_SIZE(densities); d++) {
+			largest_need = 0;
+			refused_size = 0;
+			/* Finish at a success so no refusal lacks its upper bound. */
+			for (int64_t size = 1; size <= 8192; size++) {
+				snprintf(name, sizeof(name), "f=%d b=%d density=%d "
+				    "fragments=%jd", pairs[p].fragment, pairs[p].block,
+				    densities[d], (intmax_t)size);
+				density = densities[d];
+				what = NULL;
+				status = fsimg_ufs_mkfs_geometry(&sb,
+				    size * (pairs[p].fragment / 512), pairs[p].block,
+				    pairs[p].fragment, &density, &need, &what);
+				if (status != FSIMG_OK) {
+					STATUS(status, FSIMG_ERANGE, what, NULL, name);
+					EXPECT(need > size, "%s: refusal needs %jd (%s)",
+					    name, (intmax_t)need,
+					    what != NULL ? what : "no reason");
+					if (need > largest_need) {
+						largest_need = need;
+						refused_size = size;
+					}
+					continue;
+				}
+				EXPECT(largest_need <= size,
+				    "%s: refusal at %jd needed %jd, skipping this fit",
+				    name, (intmax_t)refused_size,
+				    (intmax_t)largest_need);
+				largest_need = 0;
+				findings = 0;
+				status = fsimg_ufs_validate_sblock(&sb, UFS_SUPER_PRIMARY,
+				    &findings, &what);
+				/* The writer applies its eight-block floor after derivation. */
+				if (sb.fs_size < 8 * sb.fs_frag)
+					STATUS(status, FSIMG_ECORRUPT, what,
+					    "fs->fs_size < 8 * fs->fs_frag", name);
+				else
+					STATUS(status, FSIMG_OK, what, NULL, name);
+				EXPECT(findings == 0, "%s: validation findings %#x",
+				    name, findings);
+				if (size >= 4096)
+					break;
+			}
+			EXPECT(largest_need == 0, "f=%d b=%d density=%d: "
+			    "no derivation through 8192 bounds need %jd",
+			    pairs[p].fragment, pairs[p].block, densities[d],
+			    (intmax_t)largest_need);
+		}
+	}
+}
+
 static void
 test_real_fixtures(void)
 {
@@ -2797,6 +2880,7 @@ main(void)
 		test_codecs_and_hashes,
 		test_imported_fragment_and_block_helpers,
 		test_cluster_summaries,
+		test_small_volume_derivation,
 		test_generated_fixtures,
 		test_contiguous_map_bound_and_sequential_work,
 		test_reader_empty_chunks_and_long_names,
