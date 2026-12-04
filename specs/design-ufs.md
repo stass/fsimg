@@ -1119,7 +1119,9 @@ snapshot holds, and a pointer equal to its own logical block's address a
 block not yet copied [FS], [FK]. The superblock lists up to 20 snapshot
 inode numbers in `fs_snapinum`. The list is the words before its first
 zero, as FreeBSD reads it [FK]; a listed number outside the
-[inode range](#addressing) is `FSIMG_ECORRUPT` at open.
+[inode range](#addressing) is `FSIMG_ECORRUPT` at open. FreeBSD sets the flag and
+lists only regular files; an inode of any other kind that carries the flag
+or is listed is `FSIMG_EUNSUPPORTED` when it is read.
 
 An inode is a snapshot when `fs_snapinum` lists it or its flags carry the
 snapshot bit, `0x00200000` [ST]. A snapshot is listed as a regular file with its stored size and

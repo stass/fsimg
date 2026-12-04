@@ -132,7 +132,8 @@ sizes_check(const ufs_geometry_t *g, const ufs_inode_t *ino,
  * type is known; the nanoseconds lie in 0
  * to 999999999; the size obeys its kind's rule. The pointer area's form is
  * then chosen once: a snapshot's words for a regular file the superblock
- * lists or that carries the snapshot flag, an inline target for a link
+ * lists or that carries the snapshot flag (on any other kind of inode
+ * either is unsupported), an inline target for a link
  * below fs_maxsymlinklen, a device number for a device, nothing for a FIFO
  * or socket, and block addresses otherwise. A device number of all ones
  * in its stored width fails. Pure; *out is complete only on success.
@@ -144,6 +145,7 @@ ufs_inode_check(const ufs_geometry_t *g, const ufs_features_t *f,
 {
 	uint32_t crc;
 	fsimg_status_t status;
+	bool snapshot;
 
 	ufs_inode_decode(g->version, raw, out);
 	out->number = number;
@@ -171,11 +173,15 @@ ufs_inode_check(const ufs_geometry_t *g, const ufs_features_t *f,
 	if (status != FSIMG_OK)
 		return (status);
 
+	snapshot = (out->flags & UFS_FLAG_SNAPSHOT) != 0 ||
+	    listed_snapshot(f, number);
+	if (snapshot && out->kind != FSIMG_ENTRY_FILE) {
+		*what = "snapshot that is not a regular file";
+		return (FSIMG_EUNSUPPORTED);
+	}
 	switch (out->kind) {
 	case FSIMG_ENTRY_FILE:
-		out->form = (out->flags & UFS_FLAG_SNAPSHOT) != 0 ||
-		    listed_snapshot(f, number) ? UFS_FORM_SNAPSHOT :
-		    UFS_FORM_BLOCKS;
+		out->form = snapshot ? UFS_FORM_SNAPSHOT : UFS_FORM_BLOCKS;
 		break;
 	case FSIMG_ENTRY_SYMLINK:
 		out->form = out->size < g->maxsymlinklen ? UFS_FORM_INLINE :
