@@ -396,7 +396,11 @@ minima do not complete:
   SALVAGE? no" and exits 0 under `-n`, and ui reports "group 0:
   cg_clustersum disagrees: stored=0,0,1,0,... derived=1,0,0,..." (one free
   run of size 3 counted in the stored summary, size 1 derived). The volume is
-  one short group whose last block is a fragment tail. Open's rules pass and
+  an 80-fragment volume of ten whole blocks. The cause is `alloc()` in
+  `mkfs.c` (lines 1037 to 1042): it clears the cluster-map bit for the root
+  and `.snap` blocks and never updates `cg_clustersum`, so the mismatch shows
+  only where group 0 has fewer free blocks than `fs_contigsumsize` plus those
+  two. Open's rules pass and
   verification fails on a volume FreeBSD itself writes.
 * `makefs -o version=1` with no `-s` writes a 229376-byte image with
   `fs_size` 56 (`e1-mk-v1-auto-invalid`): fsck gives the same "fs_size (56) <
@@ -421,13 +425,17 @@ failed check ends it. `FS_BAD_MAGIC` (an unfinished newfs) returns EINVAL; no
 fixture of it exists because it needs an interrupted newfs, so that case is
 source reading only.
 
-A newfs of the other type wipes the old magic and nothing else
-(`e1-o2-stale-o1`, `e1-o1-stale-o2`, `e6-o2-renewfs`, `e6-o1-over-o2-used`).
+A newfs -O2 over a UFS1 volume wipes the old magic and nothing else
+(`e1-o2-stale-o1`, `e6-o2-renewfs`; `mkfs.c` line 544 wipes only when `Oflag`
+is not 1). A newfs -O1 over a UFS2 volume leaves the region at 65536 to the new
+UFS1 layout: in `e1-o1-stale-o2` the bytes at 65536 are the new group 0 header
+(`cblkno` 16 x 4096; cylinder-group magic `55 02 09 00` at 65540), not an old
+UFS2 superblock. No fixture exercises a stale UFS2 residue standing ahead of a
+UFS1 volume.
 ui on `e1-o2-stale-o1` finds candidate 8192 with "magic=0x0 ... no magic" and
-stands on 65536; the reverse likewise. In `e1-o2-stale-o1` bytes 8192 to 9551
+stands on 65536. In `e1-o2-stale-o1` bytes 8192 to 9551
 still hold 104 nonzero bytes of the old UFS1 superblock with the magic word at
-+1372 zeroed; in `e1-o1-stale-o2` the region at 65536 holds the old UFS2
-superblock minus its magic (nonzero through +1104). Both volumes pass fsck
++1372 zeroedThe volume passes fsck
 and ui.
 
 #### Check hashes
@@ -491,8 +499,12 @@ Primary against copy, per producer (ui `sb_copy.*`; all other fields of
   not 65536, and its `fs_ocsp` differs. ui reports "problem: group 0
   superblock copy: fs_sblockactualloc 8192 is neither 65536 nor 0" on a
   volume fsck calls clean. The writer path that leaves this copy as the
-  primary's is not traced; libufs `sbwrite()` and newfs `initcg()` both set
-  the field per copy.
+  primary's is `mkfs.c` lines 641 to 643: newfs rewrites the final primary at
+  `cgsblock(0)`, which is group 0's copy. libufs `sbwrite()` and newfs
+  `initcg()` both set the field per copy.
+* `fsck_ffs` adds check hashes to the primary only and leaves the copies with
+  flags 0 and hash 0 (observed on a makefs UFS2 image after `fsck_ffs -f`
+  added hashes).
 
 #### Recovery record
 
@@ -764,10 +776,10 @@ tool stage's `ufs2-kinds` and `ufs1-kinds` (FIFO, `mknod c 13 17`, `mknod b 7
   `0140755` and size 0, and its directory entry is type 12.
 * Device numbers: `mknod` takes major and minor numerically. UFS2 stores a
   64-bit `di_rdev` in `di_db[0..1]` exactly as FreeBSD's `dev_t`. UFS1 stores
-  a 32-bit word in `di_db[0]`. Values on a fresh read-only mount (ui
+  a 32-bit word in `di_db[0]`. Values on a read-only mount (ui
   `--inode` `di_db` agrees):
 
-  | `mknod` major minor | UFS2 stored | UFS1 stored (`di_db[0]` as int32) | UFS1 fresh mount rdev |
+  | `mknod` major minor | UFS2 stored | UFS1 stored (`di_db[0]` as int32) | UFS1 rdev (`stat`) |
   | --- | --- | --- | --- |
   | 1 2 | 0x102 | 258 | 0x102 |
   | 255 255 | 0xffff | 65535 | 0xffff |
@@ -776,17 +788,18 @@ tool stage's `ufs2-kinds` and `ufs1-kinds` (FIFO, `mknod c 13 17`, `mknod b 7
   | 0x7fffffff 0x7fffffff | 0x7fffffff7fffffff | 2147483647 | 0x7fffffff |
   | 0xffffff 0xffffff | 0xffffff00ffffff | 16777215 | 0xffffff |
   | 0x1000000 0 | 0x100000000000000 | 0 | 0x0 |
-  | 0 0x80000000 | 0x80000000 | -2147483648 | 0x80000000 |
-  | 0 0xffffffff | 0xffffff00ff | -65281 | 0xffff00ff |
+  | 0 0x80000000 | 0x80000000 | -2147483648 | 0xffffffff80000000 |
+  | 0 0xffffffff | 0xffffff00ff | -65281 | 0xffffffffffff00ff |
 
   The kernel's `mknod` refuses with "major or minor number too large" for
   major or minor 0xffffffff when the other is zero, major 0x80000000, major
   0x100000000, minor 0x100000000 and (0xffffffff, 0xffffffff). Numbers above
-  32 bits on UFS1 lose their high bits silently (`cd-256-256` stores 0). For
-  a UFS1 word with bit 31 set, the live (cached) inode right after `mknod`
-  shows a sign-extended rdev (`stat`: `0xffffffff80000000` for `0
-  0x80000000`, `0xffffffffffff00ff` for `0 0xffffffff`), while a fresh mount
-  shows the zero-extended value (`0x80000000`, `0xffff00ff`).
+  32 bits on UFS1 lose their high bits silently (`cd-256-256` stores 0). A
+  UFS1 word with bit 31 set reads back sign-extended: the recorded manifest of
+  `e5-kinds1` shows rdev `0xffffffff80000000` for `cd-0-80000000` and
+  `0xffffffffffff00ff` for `cd-0-ffffffff`, because FreeBSD's `ufs_vnops.c`
+  (line 543) assigns the `int32_t` word to `st_rdev`. fsimg's unsigned read
+  is its own policy, stated in `specs/design-ufs.md`.
 * Symbolic links: `fs_maxsymlinklen` is 120 on UFS2 and 60 on UFS1. In
   `e5-kinds2` targets of 117, 118 and 119 bytes are inline (`di_blocks` 0,
   text in `di_db`); 120, 121, 122, 255 and 1023 occupy one fragment
@@ -1108,7 +1121,7 @@ primary at 8192, with `fs_sblockloc` 65536 and 8192 equal to the place on
 every fixture; makefs `fs_sblockactualloc` is 0 on the primary and the
 copies, newfs's is the copy's own byte offset. The only stale case FreeBSD
 skips is the UFS1 first backup at 65536 on a 65536-byte-block volume (ENOENT,
-retry at 8192); a different-type newfs wipes only the old magic, and
+retry at 8192); a newfs -O2 over UFS1 wipes only the old magic (`mkfs.c` line 544), and
 `FS_BAD_MAGIC` aborts with EINVAL (source only). Hashes: UFS2 newfs sets
 `fs_flags` bit `0x200` and `fs_metackhash` `0x7`, UFS1 and makefs set none;
 the superblock hash is CRC-32C, seed `~0`, no final inversion, over
@@ -1150,7 +1163,7 @@ rests on the design's default. Fixtures: `e4-names2`, `e4-names1`,
 ### E5 Kinds
 
 Answered. UFS2 stores `di_rdev` as FreeBSD's `dev_t`; UFS1 stores a 32-bit
-word that a fresh read zero-extends. The inline symbolic-link limit is 120
+word that FreeBSD sign-extends into `st_rdev`. The inline symbolic-link limit is 120
 bytes on UFS2 and 60 on UFS1; 1023 bytes is the longest target, and the
 kernel creates an empty target that fsimg refuses. Whiteouts are records of
 `d_ino=1`, `d_type=14` (UFS2 only; UFS1 not captured). Sockets are mode
@@ -1174,8 +1187,8 @@ enabled (`quotacheck` and `quotaon` need an fstab entry the capture tool
 cannot supply; only empty quota files exist), gjournal (no provider can be
 attached), a snapshot taken under write load and a volume with several
 snapshots. They block the quota-file and gjournal confirmations of stages 3
-and 5; the design's defaults (quota files as plain files, a not-clean
-gjournal volume refused, a clean one read) apply.
+and 5; the design's defaults (quota files as plain files, a gjournal
+volume refused whether or not it is clean) apply.
 
 ### E8 UFS1
 
@@ -1216,8 +1229,8 @@ stage 5's memory budget, which falls back to the design's bounds.
 
 Contradictions between the evidence above and
 [the format design](../specs/design-ufs.md), stated as findings for the
-design revision. Line numbers are the design's at the time of the
-experiments.
+design revision. [The format design](../specs/design-ufs.md) incorporates them.
+Line numbers are the design's at the time of the experiments.
 
 1. Lines 603 to 605 (a newfs copy's "totals, time and hash differ from the
    primary's"): the time does not differ. On every newfs fixture the copies
@@ -1278,12 +1291,10 @@ experiments.
     position count): confirmed by the 1.0 specimen (`fs_old_nrpos` 8, FreeBSD
     fatal "fs_old_nrpos (8) != 1").
 13. Lines 1102 to 1105 (the UFS1 device word "is read as unsigned ... differs
-    from FreeBSD, whose own read widens the word as a signed value"): a freshly
-    mounted UFS1 volume reports `0x80000000` and `0xffff00ff` for the words
-    stored as -2147483648 and -65281, so FreeBSD's read from disk zero-extends.
-    Only a live inode created by `mknod` in the same mount shows the
-    sign-extended value. The statement does not hold for a volume read from
-    disk; fsimg's policy matches FreeBSD's disk read (`e5-kinds1`).
+    from FreeBSD, whose own read widens the word as a signed value"): the
+    statement is confirmed. `e5-kinds1` shows `0xffffffff80000000` and
+    `0xffffffffffff00ff` for the words stored as -2147483648 and -65281, so
+    FreeBSD sign-extends; fsimg's unsigned read is its own policy.
 14. Lines 1089 and 1090 ("E5 records whether FreeBSD creates an empty
     target"): FreeBSD creates one on both versions and fsck accepts it. The
     `FSIMG_EUNSUPPORTED` answer stands and the sentence can name the result

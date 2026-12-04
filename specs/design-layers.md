@@ -1056,8 +1056,9 @@ probed as a volume, which finds a filesystem that starts where the slice
 starts ([UFS schemes](design-ufs.md#schemes)). Writing a UFS volume
 directly into a 0xA5 slice, with no label, is provisional: experiment E10
 of the [UFS design](design-ufs.md#partition-type) mounts such a disk on
-FreeBSD, and until it does a `ufs2` volume written into an MBR partition is
-`FSIMG_EUNSUPPORTED`.
+FreeBSD, and until it does placing any UFS volume in an MBR partition is
+`FSIMG_EUNSUPPORTED`, whether a `ufs2` volume the writer creates or an
+existing `ufs1` or `ufs2` volume that a wrap or a compose packages.
 
 ## Resource bounds
 
