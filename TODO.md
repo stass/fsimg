@@ -953,12 +953,12 @@ Worth doing first if cheap (not blocking):
 
 ## Planned features
 
-* [High] **UFS2 writer tests** (`test/ufs-write.c`,
-  [stage 6](docs/ufs-plan.md)): the writer plans and emits complete UFS2
-  images through the unregistered `fsimg_ufs_write_format` descriptor;
-  `test/ufs-write.c` remains: round trips through the reader and verifier,
-  byte identity across source order, budget, scratch and time zone, a
-  poison scan of every unused region, and faults.
+* [High] **UFS2 writer qualification and registration** (`tools/ufs/`,
+  [stage 7](docs/ufs-plan.md#7-writer-qualification-and-registration)):
+  qualify writer output with FreeBSD `fsck_ffs` and kernel read-only and
+  read-write cycles, then compare through the Linux UFS driver where
+  available. Record the evidence before registering the writer and adding
+  its user-facing documentation.
 
 * [Low] **LZBITMAP decmpfs decoder** (`lib/codec/`,
   `lib/formats/apfs/content.c`, `specs/design-apfs.md` compression table):

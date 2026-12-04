@@ -472,7 +472,7 @@ pass 2 from deriving the groups.
 | `density=` | `ufs_bytes_per_inode` | Bytes per inode: 0, or from the fragment size to `2^31 - 1` |
 | `sector=` | `sector_bytes` | 0 or 512 |
 | `-s` | `volume_bytes` | 0 or an exact size; with `FSIMG_WRITE_MINIMIZE` the common check refuses it |
-| `-L` | `label` | The `newfs` set |
+| `-L` | `label` | The `newfs` set; absent, `fs_volname` is empty |
 | `uuid=` | `volume_uuid` | The two identifier words; unset in reproducible mode, role 7 of the [identifier rule](design-layers.md#identifiers) |
 | `-e` | `epoch` | The format time in reproducible mode |
 | `inodes=` | `inode_capacity` | Refused by the common settings check, since the capability record does not declare it |
@@ -537,7 +537,7 @@ position; row `r` is inode `r + 2`. Planning runs these passes:
    it starts from the exact size, or from the bytes of `F` and the
    reserve, and a candidate that is too small is raised to the reported
    next size, one that does not fit by the fragments and inodes it lacks,
-   at least one fragment; the first fit wins. An exact size that is not
+   rounded up to whole fragments and at least one; the first fit wins. An exact size that is not
    that fit is `FSIMG_ERANGE` naming it. Every step raises
    the candidate, so the loop ends at a fit or at the `FSIMG_ERANGE` of a
    volume too large for the sizes. Under minimization with an unset

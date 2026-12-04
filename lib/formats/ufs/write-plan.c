@@ -145,6 +145,7 @@ fsimg_status_t
 ufs_write_validate(fsimg_write_options_t *options, unsigned variant,
     fsimg_error_t *error)
 {
+	static const char empty_label[] = "";
 	uint32_t bsize, fsize;
 	bool reproducible;
 
@@ -182,7 +183,9 @@ ufs_write_validate(fsimg_write_options_t *options, unsigned variant,
 	if (options->inode_capacity != 0)
 		return (writer_error(FSIMG_EINVAL, "UFS inode count follows "
 		    "from the bytes per inode", error));
-	if (options->label != NULL && !label_valid(options->label))
+	if (options->label == NULL)
+		options->label = empty_label;
+	else if (!label_valid(options->label))
 		return (writer_error(FSIMG_EINVAL, "UFS label is not at most "
 		    "31 ASCII letters, digits, '-' or '_'", error));
 	if (!reproducible && fsimg_guid_unset(options->volume_uuid))
@@ -860,7 +863,8 @@ minimized_density(ufs_plan_t *plan, uint64_t volume_bytes, int32_t *density,
  * and sizing). The search starts from the exact size, or from the bytes of
  * the final position and the reserve, and raises the candidate until it
  * fits: to the derivation's next size when too small for its metadata,
- * else by the fragments and inodes it lacks, at least a fragment. Every
+ * else by the fragments and inodes it lacks, rounded up to whole
+ * fragments and at least one. Every
  * step raises the candidate, so the loop ends at a fit, at the
  * FSIMG_ERANGE of a volume too large for the sizes, or at the work budget.
  * A too-small step never passes a size that derives, but fitting is not
@@ -875,6 +879,7 @@ size_volume(ufs_plan_t *plan, uint64_t *volume_bytes, fsimg_error_t *error)
 	const fsimg_write_options_t *options = &plan->common.writer->options;
 	uint64_t fsize = plan->sizes.fsize, need_frags;
 	uint64_t candidate, lack, raise;	/* bytes */
+	uint64_t frags;
 	int32_t explicit = (int32_t)options->ufs_bytes_per_inode, density;
 	bool exact = options->volume_bytes != 0;
 	bool minimize = (options->flags & FSIMG_WRITE_MINIMIZE) != 0;
@@ -936,10 +941,15 @@ size_volume(ufs_plan_t *plan, uint64_t *volume_bytes, fsimg_error_t *error)
 			*volume_bytes = candidate;
 			return (accept_geometry(plan, &derived, error));
 		}
+		/*
+		 * A density need not be a multiple of the fragment: raise by
+		 * whole fragments so every candidate stays fragment-aligned,
+		 * and so a whole number of sectors.
+		 */
 		candidate = candidate / fsize * fsize;
-		if (raise < fsize)
-			raise = fsize;
-		if (!fsimg_add_u64(candidate, raise, &candidate))
+		frags = raise / fsize + (raise % fsize != 0);
+		if (!fsimg_mul_u64(frags, fsize, &raise) ||
+		    !fsimg_add_u64(candidate, raise, &candidate))
 			return (writer_error(FSIMG_ERANGE,
 			    "UFS volume exceeds 2^64 bytes", error));
 	}
@@ -972,9 +982,8 @@ select_identity(ufs_plan_t *plan, fsimg_error_t *error)
 		return (status);
 	plan->id[0] = fsimg_load_le32(guid);
 	plan->id[1] = fsimg_load_le32(guid + 8);
-	/* validate() held the label to UFS_WRITE_LABEL_MAX bytes. */
-	if (options->label != NULL)
-		bcopy(options->label, plan->label, strlen(options->label));
+	/* validate() set the label and held it to UFS_WRITE_LABEL_MAX bytes. */
+	bcopy(options->label, plan->label, strlen(options->label));
 	return (FSIMG_OK);
 }
 

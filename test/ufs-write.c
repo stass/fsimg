@@ -3,6 +3,7 @@
  */
 #include "config.h"
 
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 
@@ -68,6 +69,7 @@ typedef struct spec {
 	const char	*path;
 	fsimg_entry_kind_t kind;
 	uint64_t	 size;
+	bool		 zero;	/* explicit ZERO source, never provider bytes */
 	uint32_t	 mode;
 	bool		 owned;
 	uint32_t	 uid;
@@ -98,6 +100,8 @@ typedef struct memory_sink {
 	unsigned char	*bytes;
 	uint64_t	 length;
 	uint64_t	 writes;
+	uint64_t	 written_bytes;
+	bool		 mapped;	/* fresh anonymous mapping, initially zero */
 	uint64_t	 fail_write_at;	/* 1-based; 0 for none */
 	bool		 fail_flush;
 	bool		*cancel;
@@ -135,6 +139,7 @@ static fsimg_status_t memory_read(void *, uint64_t, void *, size_t, size_t *,
 static fsimg_status_t memory_write(void *, uint64_t, const void *, size_t,
     size_t *, fsimg_error_t *);
 static fsimg_status_t memory_flush(void *, fsimg_error_t *);
+static fsimg_status_t mapped_zero(void *, uint64_t, uint64_t, fsimg_error_t *);
 static fsimg_status_t memory_io(fixture_t *, memory_sink_t *, bool,
     fsimg_io_t **);
 static void sink_open(fixture_t *, memory_sink_t *, unsigned char);
@@ -171,6 +176,10 @@ static void check_image(fixture_t *, memory_sink_t *, bool);
 static void test_round_trip(void);
 static uint64_t expected_sequence_fragment(const memory_sink_t *, uint64_t);
 static void test_indirect_preorder(void);
+static void test_triple_indirect_boundary(void);
+static void test_maximum_file_size(void);
+static void test_default_empty_label(void);
+static void test_unaligned_inode_density(void);
 static void test_directory_chunk_boundary(void);
 static void test_directory_indirect(void);
 static void test_initialized_inode_groups(void);
@@ -340,6 +349,7 @@ provider_read(void *argument FSIMG_UNUSED, uint64_t id, uint64_t offset,
 	uint64_t size;
 
 	CHECK(id < tree.count);
+	CHECK(!tree.specs[id].zero);
 	size = tree.specs[id].size;
 	CHECK(offset <= size);
 	if (length > size - offset)
@@ -357,6 +367,9 @@ add_spec(fixture_t *fixture, const spec_t *spec)
 	fsimg_source_t source = { .kind = FSIMG_SOURCE_PROVIDER,
 	    .id = (uint64_t)(spec - tree.specs) };
 	bool has_content;
+
+	if (spec->zero)
+		source = (fsimg_source_t){ .kind = FSIMG_SOURCE_ZERO };
 
 	bzero(&entry, sizeof(entry));
 	entry.path = spec->path;
@@ -507,6 +520,7 @@ memory_write(void *argument, uint64_t offset, const void *buffer,
 
 	*transferred = 0;
 	sink->writes++;
+	sink->written_bytes += length;
 	if (sink->writes == sink->fail_write_at)
 		return (FSIMG_EIO);
 	CHECK(offset <= sink->length && length <= sink->length - offset);
@@ -524,6 +538,18 @@ memory_flush(void *argument, fsimg_error_t *error FSIMG_UNUSED)
 
 	return (sink->fail_flush ? FSIMG_EIO : FSIMG_OK);
 }
+/* Only the initial zeroing is skipped: a fresh anonymous mapping is zero. */
+static fsimg_status_t
+mapped_zero(void *argument, uint64_t offset, uint64_t length,
+    fsimg_error_t *error FSIMG_UNUSED)
+{
+	const memory_sink_t *sink = argument;
+
+	CHECK(sink->mapped && sink->writes == 0);
+	CHECK(offset <= sink->length && length <= sink->length - offset);
+	return (FSIMG_OK);
+}
+
 static fsimg_status_t
 memory_io(fixture_t *fixture, memory_sink_t *sink, bool writable,
     fsimg_io_t **out)
@@ -536,6 +562,8 @@ memory_io(fixture_t *fixture, memory_sink_t *sink, bool writable,
 	if (writable) {
 		ops.write_at = memory_write;
 		ops.flush = memory_flush;
+		if (sink->mapped)
+			ops.zero_range = mapped_zero;
 	}
 	*out = NULL;
 	return (fsimg_io_from_callbacks(fixture->ctx, &ops, sink, out, NULL));
@@ -988,7 +1016,7 @@ build_round_trip_tree(void)
 /*
  * Below direct block 12 a partial last block holds ceil(tail/fsize)
  * fragments. At logical block 12 and beyond the last block is full.
- * Single and double pointer blocks count toward di_blocks too.
+ * All three levels of pointer blocks count toward di_blocks too.
  */
 static uint64_t
 expected_frags(uint64_t size)
@@ -1008,38 +1036,48 @@ expected_frags(uint64_t size)
 	indirect = 1;
 	if (remaining > per_block) {
 		remaining -= per_block;
-		indirect += 1 + (remaining + per_block - 1) / per_block;
+		if (remaining <= per_block * per_block)
+			indirect += 1 + (remaining + per_block - 1) / per_block;
+		else {
+			indirect += 1 + per_block;
+			remaining -= per_block * per_block;
+			indirect += 1 +
+			    (remaining + per_block * per_block - 1) /
+			    (per_block * per_block) +
+			    (remaining + per_block - 1) / per_block;
+		}
 	}
 	return ((blocks + indirect) * fragments);
 }
 
-/* Resolve a data pointer directly from the disk's single/double tables. */
+/* Resolve direct through triple-indirect addresses from on-disk words. */
 static uint64_t
 disk_data_pointer(const memory_sink_t *sink, const unsigned char *inode,
     uint64_t lbn)
 {
-	uint64_t table, at, slot, per_block = block_size / 8;
+	uint64_t table, at, span, slot, per_block = block_size / 8;
+	unsigned level;
 
 	if (lbn < 12)
 		return (fsimg_load_le64(inode + 112 + 8 * lbn));
 	lbn -= 12;
-	if (lbn < per_block) {
-		table = fsimg_load_le64(inode + 208);
-		slot = lbn;
-	} else {
-		lbn -= per_block;
-		CHECK(lbn < per_block * per_block);
-		table = fsimg_load_le64(inode + 216);
+	span = per_block;
+	for (level = 1; level < 3 && lbn >= span; level++) {
+		lbn -= span;
+		span *= per_block;
+	}
+	CHECK(lbn < span);
+	table = fsimg_load_le64(inode + 208 + 8 * (level - 1));
+	while (level-- != 0) {
+		span /= per_block;
+		slot = lbn / span;
+		lbn %= span;
 		CHECK(table > 0 && table < sink->length / frag_size);
-		at = table * frag_size + (lbn / per_block) * 8;
+		at = table * frag_size + slot * 8;
 		CHECK(at <= sink->length - 8);
 		table = fsimg_load_le64(sink->bytes + at);
-		slot = lbn % per_block;
 	}
-	CHECK(table > 0 && table < sink->length / frag_size);
-	at = table * frag_size + slot * 8;
-	CHECK(at <= sink->length - 8);
-	return (fsimg_load_le64(sink->bytes + at));
+	return (table);
 }
 
 /* Every directory record's terminator and unused suffix must be zero. */
@@ -1232,6 +1270,158 @@ test_indirect_preorder(void)
 	}
 	export_image(&sink, "indirect");
 	check_image(&fixture, &sink, true);
+	free(sink.bytes);
+	fixture_close(&fixture);
+}
+
+/*
+ * The first triple-indirect block follows 12 + 512 + 512^2 data blocks.
+ * ZERO sources still allocate every block in UFS; placed emission skips
+ * their bytes. Check the emitted inode and boundary pointer tree directly:
+ * the anonymous zero mapping keeps only metadata and checked boundary pages
+ * resident. Full-volume verification would also fault in untouched pages.
+ */
+static void
+test_triple_indirect_boundary(void)
+{
+	fsimg_write_options_t options;
+	fsimg_plan_info_t info;
+	fixture_t fixture;
+	memory_sink_t sink;
+	const unsigned char *raw;
+	uint64_t last = 12 + 512 + UINT64_C(512) * 512;
+	uint64_t triple, doubly, single, data, id;
+
+	tree_reset();
+	add_file((last + 1) * block_size, "/triple")->zero = true;
+	reproducible_options(&options);
+	options.volume_bytes = 0;
+	plan_tree(&fixture, &options);
+	CHECK(fsimg_plan_get_info(&fixture.plan->common, &info, NULL) ==
+	    FSIMG_OK);
+	bzero(&sink, sizeof(sink));
+	sink.length = info.volume_bytes;
+	CHECK(sink.length <= SIZE_MAX);
+	sink.bytes = mmap(NULL, (size_t)sink.length, PROT_READ | PROT_WRITE,
+	    MAP_PRIVATE | MAP_ANON, -1, 0);
+	CHECK(sink.bytes != MAP_FAILED);
+	sink.mapped = true;
+	CHECK_CASE(emit_into(&fixture, &sink) == FSIMG_OK,
+	    "triple emission: %s", fixture.error.message);
+	CHECK(sink.written_bytes < (UINT64_C(32) << 20));
+
+	id = id_of_path(&fixture, "/triple");
+	raw = inode_bytes(&fixture, &sink, id + 2);
+	CHECK(fsimg_load_le64(raw + 16) == (last + 1) * block_size);
+	CHECK(fsimg_load_le64(raw + 24) ==
+	    expected_frags(tree.specs[0].size) * (frag_size / 512));
+	triple = fsimg_load_le64(raw + 224);
+	CHECK(triple > 0 && triple < sink.length / frag_size);
+	doubly = fsimg_load_le64(sink.bytes + triple * frag_size);
+	CHECK(doubly == triple + block_size / frag_size);
+	single = fsimg_load_le64(sink.bytes + doubly * frag_size);
+	CHECK(single == doubly + block_size / frag_size);
+	data = fsimg_load_le64(sink.bytes + single * frag_size);
+	CHECK(data == single + block_size / frag_size);
+	CHECK(disk_data_pointer(&sink, raw, last) == data);
+	CHECK(disk_data_pointer(&sink, raw, last - 1) ==
+	    triple - block_size / frag_size);
+	check_zero(&sink, data * frag_size, block_size, "triple data");
+	check_zero(&sink, triple * frag_size + 8, block_size - 8,
+	    "unused triple pointers");
+	check_zero(&sink, doubly * frag_size + 8, block_size - 8,
+	    "unused double pointers");
+	check_zero(&sink, single * frag_size + 8, block_size - 8,
+	    "unused single pointers");
+	CHECK(munmap(sink.bytes, (size_t)sink.length) == 0);
+	fixture_close(&fixture);
+}
+
+/* Planning has no output handle, even for a file at the format limit. */
+static void
+test_maximum_file_size(void)
+{
+	fsimg_write_options_t options;
+	fixture_t fixture;
+	fsimg_status_t status;
+	ufs_row_t row;
+	uint64_t max = (12 + UINT64_C(512) + UINT64_C(512) * 512 +
+	    UINT64_C(512) * 512 * 512) * block_size - 1;
+
+	for (unsigned extra = 0; extra <= 1; extra++) {
+		tree_reset();
+		add_file(max + extra, "/limit")->zero = true;
+		reproducible_options(&options);
+		options.volume_bytes = 0;
+		fixture_open(&fixture);
+		status = fixture_plan(&fixture, &options, false);
+		CHECK_CASE(status == (extra == 0 ? FSIMG_OK : FSIMG_EUNSUPPORTED),
+		    "max file + %u: %d %s", extra, status,
+		    fixture.error.message);
+		if (extra == 0) {
+			CHECK(fixture.plan->sb->fs_maxfilesize == max);
+			row = row_at(&fixture, id_of_path(&fixture, "/limit"));
+			CHECK(row.size == max);
+		} else {
+			CHECK(fixture.plan == NULL);
+			CHECK(strstr(fixture.error.message, "file-size limit") != NULL);
+		}
+		fixture_close(&fixture);
+	}
+}
+
+static void
+test_default_empty_label(void)
+{
+	fsimg_write_options_t options;
+	fsimg_volume_info_t info;
+	fixture_t fixture;
+	memory_sink_t sink;
+	fsimg_reader_t *reader;
+	fsimg_io_t *input;
+
+	tree_reset();
+	fsimg_write_options_init(&options);
+	CHECK(options.label == NULL);
+	options.flags |= FSIMG_WRITE_REPRODUCIBLE;
+	options.epoch = EPOCH;
+	plan_tree(&fixture, &options);
+	emit_tree(&fixture, &sink, POISON);
+	reader = open_reader(&fixture, &sink, &input);
+	CHECK(fsimg_reader_get_info(reader, &info, NULL) == FSIMG_OK);
+	CHECK(info.label[0] == '\0');
+	fsimg_reader_free(reader);
+	fsimg_io_free(input);
+	check_verification(&fixture, &sink);
+	free(sink.bytes);
+	fixture_close(&fixture);
+}
+
+static void
+test_unaligned_inode_density(void)
+{
+	fsimg_write_options_t options;
+	fsimg_plan_info_t info;
+	fixture_t fixture;
+	memory_sink_t sink;
+
+	tree_reset();
+	for (unsigned i = 0; i < 250; i++)
+		add_file(0, "/f%04u", i);
+	fsimg_write_options_init(&options);
+	options.label = "density";
+	options.flags |= FSIMG_WRITE_REPRODUCIBLE;
+	options.epoch = EPOCH;
+	options.ufs_bytes_per_inode = 8193;
+	plan_tree(&fixture, &options);
+	CHECK(fsimg_plan_get_info(&fixture.plan->common, &info, NULL) ==
+	    FSIMG_OK);
+	CHECK_CASE(info.volume_bytes % fixture.plan->sizes.fsize == 0 &&
+	    info.volume_bytes % 512 == 0,
+	    "density 8193: volume %ju is not fragment/sector aligned (f=%u)",
+	    (uintmax_t)info.volume_bytes, fixture.plan->sizes.fsize);
+	emit_tree(&fixture, &sink, POISON);
+	check_verification(&fixture, &sink);
 	free(sink.bytes);
 	fixture_close(&fixture);
 }
@@ -2052,6 +2242,11 @@ main(void)
 	frag_size = 512;
 	block_size = 4096;
 	run_case("single and double indirect preorder", test_indirect_preorder);
+	run_case("first triple-indirect block", test_triple_indirect_boundary);
+	run_case("maximum file size at plan time", test_maximum_file_size);
+	run_case("initialized options with no label", test_default_empty_label);
+	run_case("automatic sizing with unaligned density",
+	    test_unaligned_inode_density);
 	run_case("directory exact chunk and byte spill",
 	    test_directory_chunk_boundary);
 	run_case("directory indirect blocks", test_directory_indirect);
