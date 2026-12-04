@@ -316,6 +316,27 @@ the 3.2 floor; the other GCC container installs the distribution's Ruby. Both
 run the CLI suite and skip the specification tests when their locked gems
 are absent.
 
+The UFS specification model lives under `test/spec/lib/fsimg_spec/ufs/`,
+with its self-tests in `test/spec/suite/ufs/`. It covers the `ufs1` and
+`ufs2` reader capabilities through information and listing, and exercises
+content extraction with file-and-directory profiles. Kind profiles include
+links, a FIFO and devices; safe extraction refuses those kinds, so those
+profiles run information and listing. Verification rules are separate from
+this reader model. To run its self-tests alone from the source directory:
+
+```sh
+BUNDLE_GEMFILE=test/spec/Gemfile FSIMG_BUILDDIR=/absolute/build \
+  ruby test/spec/run.rb --profile=quick test/spec/suite/ufs/test_*.rb
+```
+
+The independent builder uses one cylinder group with 4096-byte blocks and
+512-byte fragments. Both inode versions include a nested directory, hard
+links, direct fragment tails and a sparse file ending through single
+indirection; UFS2 keeps superblock, group and inode CRC-32C check hashes.
+`fsck_ffs -n -f` on FreeBSD accepts both versions with status 0 through all
+five phases (8 files, 21 used fragments); it offers the optional update to
+track directory depth, which is declined. These checks never mount an image.
+
 The tests' base images are cached in `test/spec-cache/` under the build
 directory, keyed by the base recipe and the versions of the tools that build
 it; `make clean` removes the cache. Measured on macOS (Intel, APFS) with

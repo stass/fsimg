@@ -69,8 +69,9 @@ module FsimgSpec
       require_relative "fat"
       require_relative "iso9660"
       require_relative "erofs"
+      require_relative "ufs"
       require_relative "apfs"
-      { "fat" => Fat::Suite, "iso9660" => Iso9660::Suite, "erofs" => Erofs::Suite, "apfs" => Apfs::Suite }
+      { "fat" => Fat::Suite, "iso9660" => Iso9660::Suite, "erofs" => Erofs::Suite, "apfs" => Apfs::Suite, "ufs" => Ufs::Suite }
     end
 
     # The suite of a recipe's format: fat12, fat16 and fat32 are FAT's.
