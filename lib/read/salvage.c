@@ -294,7 +294,7 @@ fsimg_reader_salvage_plan(fsimg_reader_t *reader, bool *damaged,
 		limit = reader->salvage.bound;
 	status = readable_prefix(reader, limit, &available, error);
 	if (status != FSIMG_OK)
-		return (fsimg_reader_abort(reader, status));
+		return (fsimg_reader_fail_content(reader, status, error));
 	/* Past the initialized length the file reads as defined zeros, up to the
 	 * end of its size or of an allocation that broke.
 	 */

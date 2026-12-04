@@ -544,14 +544,6 @@ Worth doing first if cheap (not blocking):
 
 ## Bugs by subsystem
 
-* [Medium] **UFS snapshot content refusal omits the entry path**
-  (`lib/formats/ufs/content.c`, `lib/read/reader.c`): `fsimg x -O` on
-  `/.snap/s1` in `e7-snap` and `e7-snap-clean` returns
-  `FSIMG_EUNSUPPORTED` with "unsupported UFS snapshot content" and no
-  path. The UFS design requires the refusal to name the entry. Whole-tree
-  extraction adds the path correctly; preserve it for direct content reads
-  too. `test/ufs-integration.rb` retains the failing named-refusal check.
-
 * [Medium] **UFS relocated-summary verifier coverage**
   (`test/ufs-verify.c`): add a clean image whose summary area has moved to
   another cylinder group, then mutate allocation of its vacated fragments

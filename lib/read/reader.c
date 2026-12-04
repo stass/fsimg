@@ -608,6 +608,34 @@ fsimg_reader_content(fsimg_reader_t *reader, uint64_t offset, void *out,
 }
 
 /*
+ * A driver refusing the current entry's content knows its inode, not its
+ * path, and a layer or codec failing under the read names itself in
+ * error.layer, so a failure that names no path is given the entry's.
+ * Cancellation is the caller's act and names nothing, and an entry
+ * verification cleared or an abort released has no path to give.
+ */
+fsimg_status_t
+fsimg_reader_name_entry(fsimg_reader_t *reader, fsimg_status_t status,
+    fsimg_error_t *error)
+{
+	if (status != FSIMG_OK && status != FSIMG_ECANCELLED && error != NULL &&
+	    error->path[0] == '\0' && reader->entry.path != NULL)
+		fsimg_error_path(error, reader->entry.path);
+	return (status);
+}
+
+/* End a failed read of the current entry's content: name the entry while
+ * the reader still holds it, then abort.
+ */
+fsimg_status_t
+fsimg_reader_fail_content(fsimg_reader_t *reader, fsimg_status_t status,
+    fsimg_error_t *error)
+{
+	return (fsimg_reader_abort(reader,
+	    fsimg_reader_name_entry(reader, status, error)));
+}
+
+/*
  * Charge a file's declared size to the output budget before it is copied. The
  * default budget is proportional to the slice, so on a truncated volume a lost
  * file can show first as an overrun. One read of its last stored byte goes
@@ -627,8 +655,8 @@ fsimg_reader_charge_file(fsimg_reader_t *reader, fsimg_error_t *error)
 	size_t count;
 	fsimg_status_t probe, status;
 
-	status = fsimg_session_charge(&reader->session, 0, reader->entry.size, 1,
-	    error);
+	status = fsimg_reader_name_entry(reader, fsimg_session_charge(
+	    &reader->session, 0, reader->entry.size, 1, error), error);
 	if (status != FSIMG_ELIMIT || reader->info.missing_bytes == 0 ||
 	    reader->initialized == 0)
 		return (status);
@@ -664,14 +692,14 @@ fsimg_reader_read_at(fsimg_reader_t *reader, uint64_t offset, void *buffer,
 	 */
 	status = fsimg_reader_stable(reader, error);
 	if (status != FSIMG_OK)
-		return (fsimg_reader_abort(reader, status));
+		return (fsimg_reader_fail_content(reader, status, error));
 	do {
 		batch = length - *transferred;
 		if (batch > 65536)
 			batch = 65536;
 		status = fsimg_session_charge(&reader->session, 0, 0, 1, error);
 		if (status != FSIMG_OK)
-			return (fsimg_reader_abort(reader, status));
+			return (fsimg_reader_fail_content(reader, status, error));
 		count = 0;
 		status = fsimg_reader_content(reader, offset, buffer == NULL ? NULL :
 		    (unsigned char *)buffer + *transferred, batch, &count, &stored,
@@ -679,11 +707,11 @@ fsimg_reader_read_at(fsimg_reader_t *reader, uint64_t offset, void *buffer,
 		*transferred += count;
 		offset += count;
 		if (status != FSIMG_OK)
-			return (fsimg_reader_abort(reader, status));
+			return (fsimg_reader_fail_content(reader, status, error));
 	} while (*transferred < length);
 	status = fsimg_reader_stable(reader, error);
 	if (status != FSIMG_OK)
-		return (fsimg_reader_abort(reader, status));
+		return (fsimg_reader_fail_content(reader, status, error));
 	return (FSIMG_OK);
 }
 
@@ -710,7 +738,7 @@ fsimg_reader_next_range(fsimg_reader_t *reader, uint64_t offset,
 	if (status == FSIMG_OK)
 		status = fsimg_session_charge(&reader->session, 0, 0, 1, error);
 	if (status != FSIMG_OK)
-		return (fsimg_reader_abort(reader, status));
+		return (fsimg_reader_fail_content(reader, status, error));
 	if (offset == reader->entry.size)
 		return (FSIMG_DONE);
 	initialized = reader->initialized;

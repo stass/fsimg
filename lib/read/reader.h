@@ -323,6 +323,17 @@ fsimg_status_t fsimg_reader_content(fsimg_reader_t *, uint64_t, void *, size_t,
 fsimg_status_t fsimg_verify_payload(fsimg_reader_t *, unsigned char *, size_t,
     fsimg_verify_report_t *, fsimg_error_t *);
 fsimg_status_t fsimg_reader_abort(fsimg_reader_t *, fsimg_status_t);
+/* Name the current entry in a failure of its content that names no path
+ * yet, except a cancellation, and return status. Every reader operation on
+ * the current file's bytes for a caller, reading, ranges, charging and
+ * salvage planning, ends a failure here, so each names the entry whoever
+ * called it. fsimg_reader_fail_content() names, then aborts. Verification
+ * reports findings with their own paths and does not use them.
+ */
+fsimg_status_t fsimg_reader_name_entry(fsimg_reader_t *, fsimg_status_t,
+    fsimg_error_t *);
+fsimg_status_t fsimg_reader_fail_content(fsimg_reader_t *, fsimg_status_t,
+    fsimg_error_t *);
 /* Clear the current entry and every per-entry state a replay may set, as
  * the walker does before each replay. A verifier that makes an object
  * current after the walk, to read it with fsimg_verify_payload, starts here.

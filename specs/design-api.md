@@ -934,7 +934,12 @@ compression's. `path` names a filesystem path, the failing entry or the
 extraction destination, or the caller's input a refusal concerns, such as
 a setting key or a stack token, even one that spells a layer's name; it
 never attributes a failure to a layer, so an extraction that fails in a
-layer under a file's read names both the file and the layer.
+layer under a file's read names both the file and the layer. A failure of
+the current entry's content, whether reading it (`fsimg_reader_read_at()`),
+querying its ranges (`fsimg_reader_next_range()`) or charging it to the
+output budget, names that entry when it names no other path, so a driver's
+refusal of a file's content names the file whichever caller read it;
+cancellation names none.
 Every error path is rendered: whichever producer fills it, it passes through
 `fsimg_path_render()`, the
 [common rendering](design-directories.md#omitted-names), as do the

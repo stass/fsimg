@@ -249,7 +249,7 @@ reader_replay(fsimg_reader_t *reader, const char *name FSIMG_UNUSED,
 
 static fsimg_status_t
 reader_resolve(fsimg_reader_t *reader, uint64_t offset,
-    fsimg_extent_t *extent, fsimg_error_t *error FSIMG_UNUSED)
+    fsimg_extent_t *extent, fsimg_error_t *error)
 {
 	reader_fixture_t *f = reader->driver;
 
@@ -263,7 +263,8 @@ reader_resolve(fsimg_reader_t *reader, uint64_t offset,
 		size_t index = offset >= f->spans[1].logical_offset ? 1 : 0;
 
 		if (index == 1 && f->span_failure != FSIMG_OK)
-			return (f->span_failure);
+			return (fsimg_error_set(error, f->span_failure, 0,
+			    FSIMG_OP_READER, "test span refused"));
 		if (index == 1 && f->span_change_host)
 			CHECK(ftruncate(f->changed_host, VOLUME_BYTES + 1) == 0);
 		if (index == 1 && f->cancel_delivery)
@@ -1853,6 +1854,51 @@ test_held_span_delivery(void)
 	reader_fixture_close(&f);
 }
 
+/*
+ * A driver refusing a content read knows the inode, not the path, so the
+ * reader names the current entry, as it does for a range or a charge of the
+ * file that fails; cancellation is the caller's act and names none. The
+ * read aborts the reader, so the name outlives the entry.
+ */
+static void
+test_content_failure_names_the_current_entry(void)
+{
+	reader_fixture_t f;
+	fsimg_error_t error;
+	fsimg_range_t range;
+	unsigned char bytes[16];
+	size_t count;
+
+	held_fixture(&f);
+	f.span_failure = FSIMG_EUNSUPPORTED;
+	CHECK(fsimg_reader_read_at(f.reader, 0, bytes, 6, &count, &error) ==
+	    FSIMG_EUNSUPPORTED);
+	CHECK(count == 3 && strcmp(error.message, "test span refused") == 0);
+	CHECK(strcmp(error.path, "/b") == 0 && !error.path_truncated);
+	reader_fixture_close(&f);
+
+	held_fixture(&f);
+	f.ctx->options.max_work = f.reader->session.progress.work;
+	CHECK(fsimg_reader_next_range(f.reader, 0, &range, &error) ==
+	    FSIMG_ELIMIT);
+	CHECK(strcmp(error.path, "/b") == 0);
+	reader_fixture_close(&f);
+
+	held_fixture(&f);
+	f.reader->session.output_limit = 0;
+	CHECK(fsimg_reader_charge_file(f.reader, &error) == FSIMG_ELIMIT);
+	CHECK(error.resource == FSIMG_RESOURCE_OUTPUT);
+	CHECK(strcmp(error.path, "/b") == 0);
+	reader_fixture_close(&f);
+
+	held_fixture(&f);
+	f.cancelled = true;
+	CHECK(fsimg_reader_read_at(f.reader, 0, bytes, 6, &count, &error) ==
+	    FSIMG_ECANCELLED);
+	CHECK(error.path[0] == '\0');
+	reader_fixture_close(&f);
+}
+
 /* A zero extent reads as zeros from no storage, and delivery charges it. */
 static void
 zero_fixture(reader_fixture_t *f)
@@ -2019,6 +2065,7 @@ int
 main(void)
 {
 	test_held_span_delivery();
+	test_content_failure_names_the_current_entry();
 	test_zero_extent_delivery();
 	test_held_span_checks_each_span();
 	test_child_error_paths_apply_the_name_profile();
