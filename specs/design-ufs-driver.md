@@ -157,7 +157,9 @@ Open runs in a fixed order; each step fails before the next reads:
    step 2 changes its decoded copy only. The check-hash word is
    decided here, including the bit that is corrupt on UFS1.
 4. **State.** Apply the [volume state](design-ufs.md#volume-state) table:
-   a refused state fails, and any other is recorded.
+   a refused state fails, and any other is recorded. A soft-updates
+   journal is recorded as not replayed when its flag is set on a volume
+   that is not clean; the journal file is not read.
 5. **Geometry.** Build `ufs_geometry_t`, with the
    [group header offsets](design-ufs.md#cylinder-groups) derived and
    bounded and the snapshot list range-checked; set the volume information's
@@ -237,6 +239,12 @@ the inode table a block at a time and decodes each inode through the same
 steps 4 and 5 (`ufs_inode_check()`). The bound of step 2 is its loop
 limit, applied per inode, so the inodes of a partly initialized block
 that lie at or beyond the count are never decoded.
+
+No step compares the inode's block count with anything. The decoder
+copies it into `ufs_inode_t`, and its one reader is verification's pass 1.
+Listing and extraction read no map, count, summary entry or total either,
+so [what a crash leaves stale](design-ufs.md#volume-state) cannot fail a
+read.
 
 ## Mapping
 
@@ -336,7 +344,10 @@ the maps and counts a group must hold. The
 four passes, each sequential:
 
 1. **Group scan.** For each group in order: parse its superblock copy with
-   `ufs_super_parse()` in copy mode and compare it with the primary;
+   `ufs_super_parse()` in copy mode, which takes the primary's claimed
+   location and checks the copy's hash when the copy's own flags keep
+   one, and compare its
+   [layout fields](design-ufs.md#verification) with the primary's;
    append the [ranges the format owns](design-ufs.md#verification) in the
    group to the claims; check its header with `ufs_group_check()`; then
    decode every initialized inode once. An unallocated inode is held to
@@ -354,7 +365,7 @@ four passes, each sequential:
    snapshot included, appends one inode record (number, kind, link
    count). The scan fails with `FSIMG_ECORRUPT` once the fragments
    claimed exceed `fs_size`, when two claims must overlap. The recovery
-   record is compared once, before group 0.
+   record's three geometry values are compared once, before group 0.
 2. **Group comparison.** Seal the claims. When pass 1 recorded a snapshot
    the claims lack its fragments and no group can be derived: the claim
    cursor is drained to its end, which refuses an overlap among the
@@ -365,7 +376,8 @@ four passes, each sequential:
    finishes the cluster map, the counts and the 168-byte header with the
    imported functions, taking from the stored header only the
    [five things](design-ufs.md#verification) pass 5 of `fsck_ffs`
-   copies. The claims are the deriver's only source of a used fragment:
+   copies, the initialized count among them on UFS2 alone. The claims
+   are the deriver's only source of a used fragment:
    the format's ranges, the summary area at `fs_csaddr` among them, are
    in use because pass 1 appended them. The stored header is loaded
    beside the derived one, and the two headers, whole, and the maps, over
@@ -376,7 +388,7 @@ four passes, each sequential:
    drained to its end and the superblock's 64 bytes of totals are compared
    whole with the sums.
 3. **Namespace walk.** The common walk runs once, unpruned. `prepare`
-   appends one reference per directory record (inode number, whether the
+   appends one reference per live directory record (inode number, whether the
    name is `.`, `..` or another, type byte) through the verifier's sink,
    its one hook in a reading path, and the sink is where a live record's
    name terminator is required. Replay validates each entry as reading
@@ -512,8 +524,10 @@ position; row `r` is inode `r + 2`. Planning runs these passes:
    the final position `F`.
 3. **Geometry and sizing.** `ufs_plan_geometry()` runs the imported
    derivation for a volume size and the fixed sizes. It returns a
-   `ufs_geometry_t`; or *too small*, with the fragments the derivation
-   needs; or an error: `FSIMG_EINVAL` for an explicit density the
+   `ufs_geometry_t`; or *too small*, with the
+   [minimum volume](design-ufs.md#geometry) in fragments, which is the
+   derivation's need or eight blocks, whichever is larger; or an error:
+   `FSIMG_EINVAL` for an explicit density the
    derivation changed, `FSIMG_ERANGE` for a volume too large for the
    sizes. The plan [fits](design-ufs.md#settings-and-sizing) when the
    inodes hold `n + 2`
@@ -657,7 +671,7 @@ Writer:
 | --- | --- |
 | A setting outside its rule; an explicit density the derivation changes; a label outside the set; an unset identifier outside reproducible mode | `FSIMG_EINVAL` |
 | Writing `ufs1`; a kind the profile lacks, from the common capability check; a file above the size limit; a directory above `0x7fffffff` bytes or past the link limit | `FSIMG_EUNSUPPORTED` |
-| An exact size that does not hold the plan or is below the derivation's minimum; a volume too large for its block and fragment sizes | `FSIMG_ERANGE` |
+| An exact size that does not hold the plan or is below the [minimum volume](design-ufs.md#geometry); a volume too large for its block and fragment sizes | `FSIMG_ERANGE` |
 | A source that changes between planning and emission | `FSIMG_ESOURCE_CHANGED` |
 | A derived superblock the validation refuses; overlapping claims at emission; a placed copy whose regions fail its preflight | `FSIMG_ESTATE` |
 | Budget, scratch or work exhausted | `FSIMG_ELIMIT` |
@@ -685,15 +699,18 @@ programs below. The pairs this design adds prove each construction ran:
 | Shifts proved before use | Every size pair opens | `fs_fshift` of -1 under valid sizes: `FSIMG_ECORRUPT` naming the shift, clean under UndefinedBehaviorSanitizer |
 | Offsets bounded at open | A UFS1 volume with sixteen cylinders per group | An `fs_old_cpg` whose tables wrap a 32-bit sum back to the stored offsets: `FSIMG_ECORRUPT` at open, with no group read |
 | Assumed identity selects as the probe does | Under an assumed `ufs1`, a volume whose home is 0 opens and verifies as without the flag, and one on which a UFS2 residue stands at 65536 opens | The home-0 volume with its magic zeroed: `FSIMG_ECORRUPT` from the validation of the bytes at 8192; a home-8192 volume with its magic zeroed opens and its verification refuses, naming the magic |
-| Three parse modes | An assumed `ufs2` identity on a zeroed magic opens, and its verification refuses; every backup parses | A backup whose `fs_sblockactualloc` is neither its offset nor zero: `FSIMG_ECORRUPT` from verification's rule, not the validation's |
+| Three parse modes | An assumed `ufs2` identity on a zeroed magic opens, and its verification refuses; every backup parses, whether its `fs_sblockactualloc` is its own offset, zero or the primary's 8192 | The primary given a backup's offset as its `fs_sblockactualloc`, hash recomputed: `FSIMG_ECORRUPT` naming the field at open, which the copy mode alone leaves unchecked |
 | One form of pointer area | An inline link whose target bytes form valid addresses verifies and claims nothing | A device with a second nonzero word: `FSIMG_ECORRUPT`; `ufs_map()` given an inline link: `FSIMG_ESTATE` |
 | Unused slots scanned in hand | A file ending inside an indirect block verifies | An empty file with a nonzero direct pointer, and a nonzero entry after the last one needed: `FSIMG_ECORRUPT` with no further read |
 | Scan bounded by the volume | A volume with every fragment claimed verifies | A double-indirect block whose entries all name one indirect block: `FSIMG_ECORRUPT` in pass 1, under a work budget the unbounded walk would exhaust |
 | One record per directory | A directory of a thousand subdirectories | Forty nested directories, each named twice by its parent: `FSIMG_ECORRUPT` at the root's preparation |
-| Sizes fixed, sizing recovers | An empty catalog sizes automatically from a candidate below the minimum | An exact size one fragment below that minimum, and a volume too large for 4096-byte blocks, set and defaulted: `FSIMG_ERANGE` |
+| Sizes fixed, sizing recovers | An empty catalog sizes automatically from a candidate below the minimum, to eight blocks at 65536-byte blocks and 8192-byte fragments, where the derivation needs five | An exact size one fragment below that minimum, seven blocks at those sizes, and a volume too large for 4096-byte blocks, set and defaulted: `FSIMG_ERANGE` |
 | Placed copy preflight | A file with indirect blocks copies in constant memory | A callback stubbed to give a last region past the volume: `FSIMG_ESTATE` before the source opens |
 | Buffers zeroed per block | An indirect block with one pointer, written after a full one, is zero past the pointer | The reset stubbed out: the comparison with the generator names the block |
 | Unclean is never certified | A clean volume completes | The same volume with the clean byte cleared, hash recomputed: incomplete naming the state |
+| Reading consults no count | A volume whose root directory stores eight times its block count, hashes recomputed, lists and extracts every entry | The same volume verified: `FSIMG_ECORRUPT` naming inode 2's block count |
+| A copy's own flags decide its hash | A volume whose primary keeps hashes and whose copies keep none verifies | One copy given flag `0x200` and hash bit `0x01` with a zero hash word: `FSIMG_ECORRUPT` naming the copy |
+| The record's group count is free | A grown volume whose recovery record holds the earlier group count verifies | The record's `fs_fpg` changed: `FSIMG_ECORRUPT` naming the record |
 
 | Program | Covers |
 | --- | --- |
