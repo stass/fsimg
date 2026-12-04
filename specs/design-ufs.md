@@ -970,7 +970,11 @@ bytes per group in group order, `fs_cssize` bytes in all, inside the data
 area of one group. The reader does not load it.
 
 Reading uses one thing from a group header: `cg_initediblk`. The maps and
-counts are verification's subject.
+counts are verification's subject. Reading therefore checks a group header
+(its magic, index, derived offsets and hash) only on UFS2, before the
+first inode fetch from that group; a UFS1 volume initializes every inode,
+so reading it loads no group header, and a damaged UFS1 header is a
+verification finding, not a read failure.
 
 ### Lazy inode initialization
 
