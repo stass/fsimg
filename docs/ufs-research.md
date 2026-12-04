@@ -1128,6 +1128,27 @@ All on the FreeBSD host. ui timings are with `/usr/bin/time -l`.
 * The capture tool hashes a whole sparse image in Ruby, about five minutes
   per 64 GiB.
 
+## fsimg reader comparison
+
+fsimg lists and extracts every E1 to E6 and E8 fixture on the FreeBSD host
+and the result is compared with the fixture's kernel-mount manifest: names,
+kinds, sizes, modes, owners, modification and birth times, device numbers,
+link targets and the SHA-256 of every file. Of 71 images, 61 agree in every
+field, 18274 entries listed and 17761 files hashed; e2-inodes2 and
+e3-holes-4k agree on listing, their sparse files exceeding the extraction
+limit. ufs2-kinds, ufs1-kinds, e3-tails-32k, e3-tails-4k512 and e4-many
+give the same result bare, inside GPT, inside GPT in a fixed VHD, and
+compressed with gzip, xz and zstd. The rest:
+
+| Fixture | Outcome | Why |
+| --- | --- | --- |
+| e1-o1-224k-invalid, e1-mk-v1-auto-invalid | `FSIMG_ECORRUPT`, `fs_size < 8 * fs_frag` | FreeBSD refuses them too |
+| e5-kinds1, e5-kinds2 | `FSIMG_EUNSUPPORTED` naming `/sl-empty` | An empty symbolic link target is unsupported and ends the walk |
+| e5-whiteout2 | `FSIMG_EUNSUPPORTED` naming the whiteout | A whiteout fails its directory's preparation |
+| e4-names1, e4-names2 | 13 names omitted with a warning | Names outside the portable profile |
+| e2-gen1, e2-inodes1 | UFS1 modification times at or past 2^31 s differ | fsimg reads the unsigned word; the kernel shows a time later than the present as the present |
+| e3-triple-32k | Listing only | No manifest; extraction reaches the output limit |
+
 ## Evidence answers
 
 Each evidence question of [the plan](ufs-plan.md#evidence-questions) with its
