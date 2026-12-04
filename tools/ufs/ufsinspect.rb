@@ -1554,18 +1554,20 @@ module UfsInspect
 
       @census.add(inode)
       list(inode) if @list
-      refuse_link(inode)
-      gap(:claims, "inode #{inode.ino} is a snapshot; its claims are not read") if snapshot?(inode)
       @report.findings_of("inode #{inode.ino}", check_inode(inode))
     end
 
-    # The problems of one allocated inode: the rules of its fields and,
-    # unless it is a snapshot, of claiming what it holds. An inode whose
-    # tree and attribute area raised no problem and whose size is within its
-    # kind's limit is clean; settle_ownership decides whether the clean
-    # inodes are readable. Only readable content is ever read, so every
-    # later read is bounded by the claims, hence by fs_size.
+    # Checks one allocated inode, for the scan and for --inode alike: it
+    # reports a link target the design refuses and a snapshot whose claims
+    # are not read, and returns the problems of its fields and, unless it
+    # is a snapshot, of claiming what it holds. An inode whose tree and
+    # attribute area raised no problem and whose size is within its kind's
+    # limit is clean; settle_ownership decides whether the clean inodes are
+    # readable. Only readable content is ever read, so every later read is
+    # bounded by the claims, hence by fs_size.
     def check_inode(inode, &observe)
+      refuse_link(inode)
+      gap(:claims, "inode #{inode.ino} is a snapshot; its claims are not read") if snapshot?(inode)
       problems = Findings.of(InodeRules.failures(inode, geo: @geo, hashes: @sb.keeps_hash?(CK_INODE)))
       return problems if snapshot?(inode) || !inode.kind
 
@@ -1711,11 +1713,13 @@ module UfsInspect
 
   # The namespace walk (design-ufs.md, Directories; Verification,
   # References). An explicit stack visits every directory from the root. A
-  # directory is entered once, only when its `..` names the directory whose
-  # record led to it, and only when the scan found its claims exclusive, so
-  # a cycle or a second path ends in a problem line rather than a loop and
-  # the bytes read are bounded by the claims. The records the walk keeps
-  # are bounded too: it stops, incomplete, once it has read MAX_RECORDS
+  # directory is entered, its records read, at most once: at the first
+  # record that leads to it, and only when the scan found its claims
+  # exclusive. Its subdirectories are followed only when its `.` names it
+  # and its `..` the directory whose record led to it. So a cycle or a
+  # second path ends in a problem line rather than a loop, and the bytes
+  # read are bounded by the claims. The records the walk keeps are
+  # bounded too: it stops, incomplete, once it has read MAX_RECORDS
   # records or MAX_NAME_BYTES of their names. Every record naming an
   # allocated inode is counted, `.` and `..` included. `entries` holds one
   # Entry per name, the root's first; a path is the chain of its parents'
@@ -1779,7 +1783,12 @@ module UfsInspect
     end
 
     # Decodes one directory and returns the visits of its subdirectories;
-    # every early return enters nothing below it.
+    # every early return enters nothing below it. A directory counts as
+    # entered before it is read, whatever its records turn out to be, so
+    # its blocks are read once however many records lead to it; any later
+    # record leading there is a second name, which the format forbids.
+    # The problems of the records read are reported even when the budgets
+    # run out inside the directory.
     def enter(visit)
       name = @entries[visit.entry].name
       context = "directory #{visit.ino} #{(name.empty? ? '/' : name).dump}"
@@ -1788,19 +1797,28 @@ module UfsInspect
       return no_children(context, ["inode #{visit.ino} is not an allocated directory"]) unless directory?(visit.ino)
       return unread(context) unless @census.readable?(visit.ino)
 
-      records, problems = read_records(visit.ino)
-      return stop(context) if spent?
-
-      dots = dot_problems(visit, records)
-      return no_children(context, problems + dots) unless dots.empty?
-
       @entered[visit.ino] = true
-      @report.problems_of(context, problems + records.flat_map { record_problems(_1) })
+      records, problems = read_records(visit.ino)
+      dots = dot_problems(visit, records)
+      @report.findings_of(context, Findings.of(problems) + record_findings(records, dots))
+      return stop(context) if spent?
+      return [] unless dots.empty?
+
       records.each { @refs[_1.ino] += 1 if @census.allocated.key?(_1.ino) }
       children(visit, records.drop(2), context)
     end
 
     def directory?(ino) = @census.allocated[ino]&.type_bits == IFDIR
+
+    # The dot problems when the dots fail: the walk then neither judges nor
+    # counts the records, and follows none of them, so whatever they name
+    # appears unnamed to check_references. Otherwise the problems of the
+    # records, folded record by record so only the texts printed are kept.
+    def record_findings(records, dots)
+      return Findings.of(dots) unless dots.empty?
+
+      records.reduce(Findings::NONE) { |found, rec| found + Findings.of(record_problems(rec)) }
+    end
 
     def refuse_depth(context)
       @complete = false
@@ -1965,30 +1983,42 @@ module UfsInspect
   # nanoseconds, file flags, hard-link group, extended attributes, content)
   # and then the inode number, sorted by path bytes. A UFS1 inode has no
   # birth time; its column is the value FreeBSD reports for one. Content is
-  # read only from inodes the scan marked readable, and two budgets bound
-  # the work an image can demand: TREE_PATH_BYTES of paths and
-  # TREE_HASH_BYTES hashed, holes included; past either the listing stops
-  # or the remaining hashes are left out, with an incomplete line.
+  # read only from inodes the scan marked readable. Only the sort keys,
+  # a path and an inode number per name, are held; each line is rendered
+  # as it is printed. Three budgets bound the work and output an image can
+  # demand, each with one incomplete line once spent. Past TREE_PATH_BYTES
+  # of paths the listing stops. Past TREE_HASH_BYTES hashed, holes
+  # included, no further file is hashed. Past TREE_COLUMN_BYTES of
+  # attribute and link target columns printed, every name of an inode
+  # counted, no further such column is listed.
   class Tree
     UFS1_BIRTHTIME = -1_000_000_000 # stat(2) on UFS1: tv_sec -1, tv_nsec 0
     TREE_PATH_BYTES = 1 << 28
     TREE_HASH_BYTES = 1 << 32
+    TREE_COLUMN_BYTES = 1 << 28
+    BUDGET_GAPS = {
+      hash: "tree: the hash budget of #{TREE_HASH_BYTES} bytes is spent; no further file is hashed",
+      columns: "tree: the column budget of #{TREE_COLUMN_BYTES} bytes is spent; " \
+               "no further attributes or link targets are listed"
+    }.freeze
+    UNLISTED = "unlisted(column budget spent)"
 
     def initialize(volume:, geo:, census:, report:)
       @volume = volume
       @geo = geo
       @census = census
       @report = report
-      @hash_budget = TREE_HASH_BYTES
-      @spent = false
+      @left = { hash: TREE_HASH_BYTES, columns: TREE_COLUMN_BYTES }
+      @spent = {}
+      @columns = {}
     end
 
-    def lines(entries)
+    # Yields the lines in path order. A hard-link group is numbered by the
+    # first of its names in that order.
+    def each_line(entries)
       sorted = paths(entries).sort_by(&:first)
-      inodes = sorted.map(&:last).uniq.to_h { [_1, UfsInspect.read_inode(@volume, @geo, _1)] }
-      linked = sorted.map(&:last).select { inodes[_1].nlink > 1 && !inodes[_1].dir? }
-      groups = linked.uniq.each_with_index.to_h
-      sorted.map { |path, ino| line(path, inodes[ino], groups[ino]) }
+      groups = sorted.map(&:last).select { hard_linked?(_1) }.uniq.each_with_index.to_h
+      sorted.each { |path, ino| yield line(path, UfsInspect.read_inode(@volume, @geo, ino), groups[ino]) }
     end
 
     private
@@ -2011,6 +2041,11 @@ module UfsInspect
       built.zip(entries).map { |path, entry| [path, entry.ino] }
     end
 
+    def hard_linked?(ino)
+      entry = @census.allocated[ino]
+      !entry.nil? && entry.nlink > 1 && entry.type_bits != IFDIR
+    end
+
     def line(path, inode, group)
       di = inode.di
       [(path.empty? ? "/" : path).dump, inode.kind || "none", inode.size, format("%04o", inode.mode & 0o7777),
@@ -2021,12 +2056,24 @@ module UfsInspect
 
     def nanoseconds((sec, nsec)) = (sec * 1_000_000_000) + nsec
 
-    # NAMESPACE.NAME=SHA-256 of each value, user then system, each sorted
-    # by name and value as capture.rb sorts them.
+    # The attribute column. An inode's column is built once and kept for
+    # its other names; the area it reads is readable, so its claims are
+    # exclusive and the areas read add up to at most fs_size. Each name
+    # printed is charged its column's bytes, and once the budget is spent
+    # no column is built, so the columns kept stay within the budget plus
+    # one column.
     def attributes(inode)
       return "-" if inode.di.di_extsize.zero?
       return "unread(claims not verified)" unless @census.readable?(inode.ino)
+      return UNLISTED if @spent[:columns]
 
+      column = @columns.fetch(inode.ino) { @columns[inode.ino] = attribute_column(inode) }
+      spend(:columns, column.bytesize) ? column : UNLISTED
+    end
+
+    # NAMESPACE.NAME=SHA-256 of each value, user then system, each sorted
+    # by name and value as capture.rb sorts them.
+    def attribute_column(inode)
       records, broken = InodeRules.ea_records(UfsInspect.read_attributes(@volume, @geo, inode))
       return "unreadable(#{broken})" if broken
 
@@ -2044,7 +2091,7 @@ module UfsInspect
     def content(inode)
       case inode.type_bits
       when IFREG then file_hash(inode)
-      when IFLNK then "-> #{target(inode).dump}"
+      when IFLNK then target_column(inode)
       when *DEVICE_TYPES then format("rdev 0x%x", inode.pointers.first & ((1 << (8 * @geo.pointer_bytes)) - 1))
       else "-"
       end
@@ -2054,24 +2101,34 @@ module UfsInspect
 
     def file_hash(inode)
       return "unread(claims not verified)" unless @census.readable?(inode.ino)
-      return "unhashed(#{inode.size} bytes)" unless inode.size <= HASH_LIMIT && spend(inode.size)
+      return "unhashed(#{inode.size} bytes)" unless inode.size <= HASH_LIMIT && spend(:hash, inode.size)
 
       digest = Digest::SHA256.new
       UfsInspect.each_content(@volume, @geo, inode) { digest.update(_1) }
       digest.hexdigest
     end
 
-    # Takes `bytes` from the hash budget; false, and one incomplete line,
-    # once the budget cannot cover them.
-    def spend(bytes)
-      if bytes > @hash_budget
-        @report.gap("tree: the hash budget of #{TREE_HASH_BYTES} bytes is spent; no further file is hashed") unless @spent
-        @hash_budget = 0
-        @spent = true
+    # Takes `bytes` from the named budget; false, and one incomplete line
+    # per budget, once the budget cannot cover them.
+    def spend(budget, bytes)
+      if bytes > @left[budget]
+        @report.gap(BUDGET_GAPS[budget]) unless @spent[budget]
+        @left[budget] = 0
+        @spent[budget] = true
         return false
       end
-      @hash_budget -= bytes
+      @left[budget] -= bytes
       true
+    end
+
+    # A link's target, read for each name and charged to the column budget
+    # as an attribute column is: a target is at most SYMLINK_MAX bytes, so
+    # the reads are bounded by the budget too.
+    def target_column(inode)
+      return UNLISTED if @spent[:columns]
+
+      column = "-> #{target(inode).dump}"
+      spend(:columns, column.bytesize) ? column : UNLISTED
     end
 
     def target(inode)
@@ -2321,14 +2378,15 @@ module UfsInspect
       return unless @tree
 
       section("tree")
-      Tree.new(volume: @volume, geo:, census: @census, report: @report).lines(namespace.entries).each { say(_1) }
+      Tree.new(volume: @volume, geo:, census: @census, report: @report).each_line(namespace.entries) { say(_1) }
     end
 
     # --inode N: the inode's fields, its pointer tree with data runs
     # coalesced, its attribute area and, for a directory, its records. The
     # inode is checked by the scan's own rules (Scanner#check_alone), so it
     # breaks the same rules there and here, as problem lines. Past the
-    # inspector's limits (`bounded` false) only its fields are checked.
+    # inspector's limits (`bounded` false) only its fields are checked, as
+    # the scan, which does not run then, would not check them either.
     def dump_inode(sb, geo, bounded:)
       ino = @inode
       raise Error, "inode #{ino} does not exist (#{geo.inodes} inodes)" unless ino < geo.inodes
