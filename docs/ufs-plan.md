@@ -334,8 +334,10 @@ fixtures, their command records and the oracle output:
   inconsistency has the outcome its profile gives it in the format design's
   [verification family](../specs/design-ufs.md#acceptance-and-independent-validation):
   one with a snapshot is incomplete, naming the inode; one with an empty
-  symbolic link or a whiteout is unsupported, naming the entry; every other
-  one verifies. Any other finding on a fixture is either
+  symbolic link or a whiteout is unsupported, naming the entry; one under
+  another refusal of the volume-state table, such as gjournal, has that
+  table's outcome; every other one verifies. Any other finding on a
+  fixture is either
   a defect fixed with a failing test first or a rule widened in the design
   from evidence; overlap, bitmap, summary, link-count and second-name
   mutations fail with their class, and `fsck_ffs -n` agrees on each mutated
