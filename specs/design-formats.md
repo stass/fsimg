@@ -31,10 +31,12 @@ resources, and [emission](design-emission.md); a driver does not acquire host
 descriptors or allocate outside its context.
 
 The public names are `fat12`, `fat16`, `fat32`, `exfat`, `qnx6`, `qnx4`,
-`ifs`, `hfsplus`, `hfsx`, `apfs`, `erofs`, `udf` and `iso9660`. FAT12,
+`ifs`, `hfsplus`, `hfsx`, `apfs`, `erofs`, `udf`, `iso9660`, `ufs1` and
+`ufs2`. FAT12,
 FAT16, and FAT32 share one descriptor and driver; opening selects the variant
 from the validated cluster count. HFS Plus and HFSX share one descriptor
-likewise, and the volume signature selects the variant. Detection follows one bounded probe contract:
+likewise, and the volume signature selects the variant; so do UFS1 and
+UFS2, selected by the superblock magic. Detection follows one bounded probe contract:
 
 * A probe inspects at most a descriptor-declared prefix, which common code
   reads once through the reader's session and cuts to the volume length. The
@@ -359,6 +361,27 @@ The writer builds one deterministic layout, uncompressed or LZ4-compressed,
 and on request with the 48-bit layout or a metadata box. A Linux kernel
 mount and `fsck.erofs --extract`, each compared with the source, gate the
 writer capability and each of its profiles.
+
+## UFS
+
+The [UFS design](design-ufs.md) defines FreeBSD's UFS1 and UFS2 under the
+public names `ufs1` and `ufs2`, which share one descriptor; the superblock
+magic selects the variant. The probe's identity signature is a superblock
+magic at byte 65536 (UFS2) or 8192 or 0 (UFS1) whose recorded home is the
+location it was found at, the first such candidate in that order deciding;
+a byte-swapped magic, a big-endian volume, is recognized and unsupported,
+and the magic `newfs` writes until it finishes is a corrupt claim. Geometry,
+the closed flag and check-hash tables, cylinder groups, inodes, block maps
+and directories are validation. Volumes that are not clean are read and
+never certified; no journal is replayed; snapshot content and foreign
+features are refused by name. File hard links are delivered as separate
+entries, extended-attribute areas mark their entries as carrying extra
+data, and the reader declares the portable name profile. The
+[driver design](design-ufs-driver.md) defines the code.
+
+The writer builds one deterministic, clean UFS2 layout without soft updates
+or a journal. `fsck_ffs` and FreeBSD kernel mounts, each compared with the
+source, gate the writer capability.
 
 ## UDF
 

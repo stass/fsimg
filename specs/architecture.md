@@ -20,9 +20,10 @@ or external formatter. Device use requires permission to read that endpoint.
 
 The format contract covers FAT12, FAT16, FAT32, exFAT, the qualified QNX6
 Power-Safe profiles, QNX4, the QNX image filesystem (ImageFS), HFS Plus,
-HFSX, APFS, EROFS, UDF and ISO 9660 with independent read and write support. The CLI is
-tar-like: the modes `c` (create), `x` (extract, or one member to stdout with
-`-O`), `t` (list), `W` (verify, also combined as `cW`) and `i` (info), plus
+HFSX, APFS, EROFS, UDF, ISO 9660 and FreeBSD UFS with independent read and
+write support; UFS1 is read-only. The CLI is tar-like: the modes `c`
+(create), `x` (extract, or one member to stdout with `-O`), `t` (list), `W`
+(verify, also combined as `cW`) and `i` (info), plus
 `--formats` for capabilities, with `-f` naming the image. Each format
 declares supported features; no mode claims support based only on
 recognizing a boot record.
@@ -687,6 +688,24 @@ kind. The writer
 emits one deterministic layout, uncompressed or LZ4-compressed, and Linux
 kernel mounts with `fsck.erofs` extraction gate it and each later profile.
 
+The [UFS design](design-ufs.md) defines FreeBSD's UFS1 and UFS2: a
+superblock found where FreeBSD searches and accepted only at the location it
+claims, cylinder groups whose metadata positions derive from a few
+superblock fields, closed tables of state flags and metadata check hashes,
+inodes located by arithmetic and, in UFS2, initialized lazily, files mapped
+through direct and three levels of indirect fragment addresses with holes
+and fragment tails, and directories of 512-byte chunks. fsimg reuses
+self-contained FreeBSD computations under their notice where their exact
+behaviour is the rule, and writes the rest itself. Unclean volumes are read
+and never certified, no journal is replayed, snapshot content and foreign
+features such as big-endian volumes and NetBSD's write-ahead log are
+refused by name. The [UFS driver design](design-ufs-driver.md) gives
+geometry, inode fetch and block mapping one owner each, prevents directory
+cycles with the parent rule, and verifies as `fsck_ffs` does with sorted
+scratch streams instead of whole-volume tables. The writer emits one
+deterministic, clean UFS2 layout, and `fsck_ffs` with FreeBSD kernel
+mounts gates it.
+
 The [UDF design](design-udf.md) defines the Universal Disk Format, revisions
 1.02 to 2.60: recognition at 32 KiB, anchors, redundant volume descriptor
 sequences, partition maps translating three address spaces, file entries
@@ -1171,6 +1190,7 @@ lib/formats/ifs/     ImageFS codecs, reader, writer, verification
 lib/formats/hfsplus/ HFS Plus codecs, Unicode tables, reader, writer, verification
 lib/formats/apfs/    APFS codecs, checkpoints, B-trees, reader, writer, verification
 lib/formats/erofs/   EROFS codecs, mapping, decode windows, reader, writer, verification
+lib/formats/ufs/     UFS codecs, geometry, mapping, reader, writer, verification; imported FreeBSD pieces
 lib/formats/udf/     UDF codecs, translators, reader, writer, verification
 lib/formats/iso9660/ ISO 9660 codecs, views, reader, writer, verification
 compat/             host portability

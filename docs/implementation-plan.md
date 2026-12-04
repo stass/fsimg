@@ -670,6 +670,14 @@ writer and then its LZ4 profile registered after kernel and `fsck.erofs`
 qualification, and last the 48-bit layout and metadata box, read and then
 written.
 
+UFS follows its own [plan](ufs-plan.md), the
+[format design](../specs/design-ufs.md) and the
+[driver design](../specs/design-ufs-driver.md): evidence from FreeBSD's
+`newfs`, `makefs` and `fsck_ffs` and from kernel mounts on FreeBSD and
+Linux, a reader and fsck-equivalent verifier for UFS1 and UFS2 including
+volumes a live system left unclean, and a UFS2 writer registered only after
+`fsck_ffs` and FreeBSD kernel mounts qualify its output.
+
 UDF follows its own [plan](udf-plan.md): confirmation of the designs
 against ECMA-167 and TR/112 and an oracle corpus, the format-neutral content
 and emission additions, a reader and verifier for physical partitions and
