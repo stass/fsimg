@@ -16,8 +16,8 @@ profile, [logical content](design-content.md) with zero extents for holes,
 [emission](design-emission.md), [sizing](design-sizing.md), the
 [POSIX metadata extension](design-metadata.md) and the
 [device-node design](design-device-nodes.md). Common code gains no
-UFS-specific branch. The writer requires two changes to common designs,
-[stated below](#facilities-shared-beyond-the-driver): the placed copy in
+UFS-specific branch. It uses two facilities of the common designs,
+[listed below](#facilities-shared-beyond-the-driver): the placed copy in
 the emission design, and an ownership-run instance held by an emission.
 
 ## Modules
@@ -81,24 +81,12 @@ field.
 * `lib/core/crc32c.c`, for the check hashes.
 * The [exclusive ownership-run utility](design-verification-helpers.md#exclusive-ownership-run-utility),
   one instance over fragments `[0, fs_size)` with the unit name
-  `UFS fragment`, used by verification and by emission. That design
-  scopes an instance to one verification operation; this design requires
-  it to say one verification or one emission, its rules unchanged.
-* The **placed copy**, one change to the
-  [emission design](design-emission.md), stated here as this design
-  requires it. The
-  [source copy](design-emission.md#source-copy) takes one in-memory array
-  of regions, and a UFS file's blocks are interrupted by its indirect
-  blocks and by group metadata, so its regions grow with its size. The
-  placed copy is the source copy with its regions taken from a driver
-  callback in logical order, one `(image offset, capacity)` at a time, so
-  a file of any size is copied in constant memory. The callback is a pure
-  function of its argument, as the layout iterator is of a plan row, and
-  the copy runs it twice: once before the source opens, which is the
-  source copy's preflight of every region and of the total capacity, and
-  once to copy, with the same checks. The array form is the same copy
-  with a callback over the array, and every other rule of the source copy
-  holds unchanged.
+  `UFS fragment`, used by verification and by emission; that design
+  scopes an instance to one verification operation or one emission.
+* The [placed copy](design-emission.md#placed-copy): a UFS file's blocks
+  are interrupted by its indirect blocks and by group metadata, so its
+  regions grow with its size, and the copy takes them from a driver
+  callback one at a time, in constant memory.
 
 ## Codecs and decoded types
 
@@ -696,7 +684,8 @@ Writer:
 | Writing `ufs1`; a kind the profile lacks, from the common capability check; a file above the size limit; a directory above `0x7fffffff` bytes or past the link limit | `FSIMG_EUNSUPPORTED` |
 | An exact size that does not hold the plan or is below the [minimum volume](design-ufs.md#geometry); a volume too large for its block and fragment sizes | `FSIMG_ERANGE` |
 | A source that changes between planning and emission | `FSIMG_ESOURCE_CHANGED` |
-| A derived superblock the validation refuses; overlapping claims at emission; a placed copy whose regions fail its preflight | `FSIMG_ESTATE` |
+| A derived superblock the validation refuses; overlapping claims at emission | `FSIMG_ESTATE` |
+| A placed copy whose regions fail its preflight, or whose second run leaves the volume or ends before the bytes do, from the [common copy](design-emission.md#placed-copy) | `FSIMG_ECORRUPT` |
 | Budget, scratch or work exhausted | `FSIMG_ELIMIT` |
 
 ## Tests
@@ -728,7 +717,7 @@ programs below. The pairs this design adds prove each construction ran:
 | Scan bounded by the volume | A volume with every fragment claimed verifies | A double-indirect block whose entries all name one indirect block: `FSIMG_ECORRUPT` in pass 1, under a work budget the unbounded walk would exhaust |
 | One record per directory | A directory of a thousand subdirectories | Forty nested directories, each named twice by its parent: `FSIMG_ECORRUPT` at the root's preparation |
 | Sizes fixed, sizing recovers | An empty catalog sizes automatically from a candidate below the minimum, at the default sizes and at 65536-byte blocks with 8192-byte fragments. The test takes the derivation's own need from `fsimg_ufs_mkfs_geometry()`, expects the minimum `ufs_plan_geometry()` reports to be the larger of that need and eight blocks, and expects the sized volume to be no smaller. At the default sizes the need is 48 fragments, six blocks, the size from which `newfs -N` accepts a UFS2 volume (E1), so the reported minimum there is the eight-block floor | An exact size one fragment below the reported minimum at each pair, and a volume too large for 4096-byte blocks, set and defaulted: `FSIMG_ERANGE` |
-| Placed copy preflight | A file with indirect blocks copies in constant memory | A callback stubbed to give a last region past the volume: `FSIMG_ESTATE` before the source opens |
+| Placed copy preflight | A file with indirect blocks copies in constant memory | A callback stubbed to give a last region past the volume: `FSIMG_ECORRUPT` before the source opens |
 | Buffers zeroed per block | An indirect block with one pointer, written after a full one, is zero past the pointer | The reset stubbed out: the comparison with the generator names the block |
 | Unclean is never certified | A clean volume completes | The same volume with the clean byte cleared, hash recomputed: incomplete naming the state |
 | Reading reconciles no count | A volume whose root directory stores eight times its block count, hashes recomputed, lists and extracts every entry | The same volume verified: `FSIMG_ECORRUPT` naming inode 2's block count. A volume whose free-inode total exceeds `ipg * ncg`, hash recomputed: `FSIMG_ECORRUPT` at open, naming the check |

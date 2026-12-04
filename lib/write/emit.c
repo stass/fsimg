@@ -24,18 +24,44 @@ struct fsimg_emit {
 	uint64_t	 stored;
 };
 
-/* Position in a file's regions. logical_start is the logical file offset of
- * the current region's first byte; image offsets come from the region itself.
+/* A walk over one file's regions in logical order, taken from a placer one
+ * at a time, so a file of any region count is walked in constant memory.
+ * region is the region taken last, logical_start the logical offset of its
+ * first byte and end the offset just past it, which is also the total
+ * capacity of the taken regions; taken counts them. All are zero before
+ * the first region. Every region taken lies within the planned volume,
+ * and end cannot overflow.
  */
-typedef struct region_cursor {
-	const fsimg_emit_region_t *region;
+typedef struct region_walk {
+	const fsimg_emit_t *emit;
+	fsimg_emit_placer_t place;
+	void		*argument;
+	uint64_t	 taken;
+	fsimg_emit_region_t region;
 	uint64_t	 logical_start;
-} region_cursor_t;
+	uint64_t	 end;
+} region_walk_t;
 
-static fsimg_status_t check_regions(const fsimg_emit_t *,
-    const fsimg_emit_region_t *, size_t, uint64_t *, fsimg_error_t *);
-static fsimg_status_t check_payload(const fsimg_emit_t *,
-    const fsimg_emit_payload_t *, fsimg_error_t *);
+/* Regions given as an array, the argument of array_place(). */
+typedef struct region_array {
+	const fsimg_emit_region_t *regions;
+	size_t		 count;
+} region_array_t;
+
+static bool array_place(void *, uint64_t, fsimg_emit_region_t *);
+static fsimg_status_t walk_start_array(const fsimg_emit_t *,
+    const fsimg_emit_region_t *, size_t, region_array_t *, region_walk_t *,
+    fsimg_error_t *);
+static fsimg_status_t walk_start_payload(const fsimg_emit_t *,
+    const fsimg_emit_payload_t *, region_array_t *, region_walk_t *,
+    fsimg_error_t *);
+static void walk_start(region_walk_t *, const fsimg_emit_t *,
+    fsimg_emit_placer_t, void *);
+static fsimg_status_t walk_next(region_walk_t *, bool *, fsimg_error_t *);
+static fsimg_status_t walk_rest(region_walk_t *, fsimg_error_t *);
+static fsimg_status_t walk_seek(region_walk_t *, uint64_t, fsimg_error_t *);
+static fsimg_status_t check_payload(const fsimg_emit_payload_t *, uint64_t,
+    fsimg_error_t *);
 static fsimg_status_t stream_content(fsimg_writer_t *, uint64_t, uint64_t,
     unsigned char *, fsimg_content_consumer_t, void *, fsimg_error_t *);
 static fsimg_status_t source_changed(fsimg_error_t *, const char *);
@@ -43,11 +69,10 @@ static fsimg_status_t source_begin(fsimg_writer_t *, uint64_t, uint64_t,
     fsimg_error_t *);
 static fsimg_status_t source_end(fsimg_writer_t *, uint64_t, fsimg_status_t,
     fsimg_error_t *);
-static void region_seek(region_cursor_t *, uint64_t);
 static fsimg_status_t copy_data(fsimg_emit_t *, const fsimg_emit_payload_t *,
-    region_cursor_t *, uint64_t, uint64_t, fsimg_error_t *);
+    region_walk_t *, uint64_t, uint64_t, fsimg_error_t *);
 static fsimg_status_t copy_initialized(fsimg_emit_t *,
-    const fsimg_emit_payload_t *, fsimg_error_t *);
+    const fsimg_emit_payload_t *, region_walk_t *, fsimg_error_t *);
 static void name_source(fsimg_writer_t *, uint64_t, fsimg_error_t *);
 
 fsimg_status_t
@@ -104,14 +129,28 @@ fsimg_emit_write(fsimg_emit_t *emit, uint64_t volume_offset, const void *bytes,
 	    volume_offset, bytes, length, &transferred, error));
 }
 
+/*
+ * The copy walks the payload's regions twice. The preflight walks them all
+ * before the source opens. The copy's walk restarts the same placer and
+ * argument (for the array form, &array) and takes regions only as the
+ * bytes need them. Both walks check every region against the volume as
+ * they take it, so a placer whose second run differs cannot write outside
+ * the volume or past its own end.
+ */
 fsimg_status_t
 fsimg_emit_copy(fsimg_emit_t *emit, uint64_t id,
     const fsimg_emit_payload_t *payload, fsimg_error_t *error)
 {
 	fsimg_writer_t *writer = emit->writer;
+	region_array_t array;
+	region_walk_t preflight, walk;
 	fsimg_status_t status;
 
-	status = check_payload(emit, payload, error);
+	status = walk_start_payload(emit, payload, &array, &preflight, error);
+	if (status == FSIMG_OK)
+		status = walk_rest(&preflight, error);
+	if (status == FSIMG_OK)
+		status = check_payload(payload, preflight.end, error);
 	if (status != FSIMG_OK)
 		return (status);
 
@@ -121,7 +160,8 @@ fsimg_emit_copy(fsimg_emit_t *emit, uint64_t id,
 	status = source_begin(writer, id, payload->length, error);
 	if (status != FSIMG_OK)
 		return (status);
-	status = copy_initialized(emit, payload, error);
+	walk_start(&walk, emit, preflight.place, preflight.argument);
+	status = copy_initialized(emit, payload, &walk, error);
 	return (source_end(writer, id, status, error));
 }
 
@@ -176,7 +216,8 @@ fsimg_status_t
 fsimg_emit_encoded_copy(fsimg_emit_t *emit, uint64_t id,
     const fsimg_emit_encoding_t *encoding, fsimg_error_t *error)
 {
-	uint64_t capacity;
+	region_array_t array;
+	region_walk_t walk;
 	fsimg_status_t status;
 
 	if (emit->encoding != NULL)
@@ -185,11 +226,13 @@ fsimg_emit_encoded_copy(fsimg_emit_t *emit, uint64_t id,
 	if (encoding->encode == NULL)
 		return (fsimg_error_set(error, FSIMG_ESTATE, 0, FSIMG_OP_WRITER,
 		    "encoded copy has no encoder"));
-	status = check_regions(emit, encoding->regions,
-	    encoding->region_count, &capacity, error);
+	status = walk_start_array(emit, encoding->regions,
+	    encoding->region_count, &array, &walk, error);
+	if (status == FSIMG_OK)
+		status = walk_rest(&walk, error);
 	if (status != FSIMG_OK)
 		return (status);
-	if (encoding->stored > capacity)
+	if (encoding->stored > walk.end)
 		return (fsimg_error_set(error, FSIMG_ECORRUPT, 0,
 		    FSIMG_OP_WRITER, "planned encoding exceeds its allocation"));
 
@@ -218,8 +261,9 @@ fsimg_emit_put(fsimg_emit_t *emit, const void *bytes, size_t length,
 {
 	const fsimg_emit_encoding_t *encoding = emit->encoding;
 	const unsigned char *next = bytes;
-	region_cursor_t cursor;
-	uint64_t image_offset, batch, region_end;
+	region_array_t array;
+	region_walk_t walk;
+	uint64_t image_offset, batch;
 	fsimg_status_t status;
 
 	if (encoding == NULL)
@@ -228,20 +272,21 @@ fsimg_emit_put(fsimg_emit_t *emit, const void *bytes, size_t length,
 	if (length > encoding->stored - emit->stored)
 		return (source_changed(error,
 		    "encoded content outgrew its plan"));
-	cursor.region = encoding->regions;
-	cursor.logical_start = 0;
-	while (length != 0) {
-		region_seek(&cursor, emit->stored);
-		region_end = cursor.logical_start + cursor.region->capacity;
-		batch = region_end - emit->stored;
+	status = walk_start_array(emit, encoding->regions,
+	    encoding->region_count, &array, &walk, error);
+	while (status == FSIMG_OK && length != 0) {
+		status = walk_seek(&walk, emit->stored, error);
+		if (status != FSIMG_OK)
+			break;
+		batch = walk.end - emit->stored;
 		if (batch > length)
 			batch = length;
-		image_offset = cursor.region->image_offset +
-		    (emit->stored - cursor.logical_start);
+		image_offset = walk.region.image_offset +
+		    (emit->stored - walk.logical_start);
 		status = fsimg_emit_write(emit, image_offset, next,
 		    (size_t)batch, error);
 		if (status != FSIMG_OK)
-			return (status);
+			break;
 		if (encoding->observe != NULL)
 			encoding->observe(encoding->observer_argument, next,
 			    (size_t)batch, image_offset);
@@ -249,7 +294,7 @@ fsimg_emit_put(fsimg_emit_t *emit, const void *bytes, size_t length,
 		next += batch;
 		length -= (size_t)batch;
 	}
-	return (FSIMG_OK);
+	return (status);
 }
 
 /*
@@ -405,44 +450,136 @@ name_source(fsimg_writer_t *writer, uint64_t id, fsimg_error_t *error)
 		fsimg_error_path(error, entry->entry.path);
 }
 
-/* Check that every region lies within the planned volume and total their
- * capacities, which therefore cannot overflow.
+/* The placer of the array form: region index of the array, or false past
+ * its end.
+ */
+static bool
+array_place(void *argument, uint64_t index, fsimg_emit_region_t *region)
+{
+	const region_array_t *array = argument;
+
+	if (index >= array->count)
+		return (false);
+	*region = array->regions[index];
+	return (true);
+}
+
+/* Start a walk over the array regions of count entries, through array,
+ * which must outlive the walk.
  */
 static fsimg_status_t
-check_regions(const fsimg_emit_t *emit, const fsimg_emit_region_t *regions,
-    size_t count, uint64_t *capacity, fsimg_error_t *error)
+walk_start_array(const fsimg_emit_t *emit, const fsimg_emit_region_t *regions,
+    size_t count, region_array_t *array, region_walk_t *walk,
+    fsimg_error_t *error)
 {
-	*capacity = 0;
 	if (count != 0 && regions == NULL)
 		return (fsimg_error_set(error, FSIMG_ECORRUPT, 0,
 		    FSIMG_OP_WRITER, "planned regions are missing"));
-	for (size_t i = 0; i < count; i++) {
-		if (!fsimg_range_fits(regions[i].image_offset,
-		    regions[i].capacity, emit->volume_bytes))
+	array->regions = regions;
+	array->count = count;
+	walk_start(walk, emit, array_place, array);
+	return (FSIMG_OK);
+}
+
+/* Start a walk over a payload's regions: its placer's, or its array's
+ * through array, which must outlive the walk.
+ */
+static fsimg_status_t
+walk_start_payload(const fsimg_emit_t *emit,
+    const fsimg_emit_payload_t *payload, region_array_t *array,
+    region_walk_t *walk, fsimg_error_t *error)
+{
+	if (payload->place == NULL)
+		return (walk_start_array(emit, payload->regions,
+		    payload->region_count, array, walk, error));
+	if (payload->regions != NULL || payload->region_count != 0)
+		return (fsimg_error_set(error, FSIMG_ECORRUPT, 0,
+		    FSIMG_OP_WRITER, "planned regions are given twice"));
+	walk_start(walk, emit, payload->place, payload->placer_argument);
+	return (FSIMG_OK);
+}
+
+static void
+walk_start(region_walk_t *walk, const fsimg_emit_t *emit,
+    fsimg_emit_placer_t place, void *argument)
+{
+	bzero(walk, sizeof(*walk));
+	walk->emit = emit;
+	walk->place = place;
+	walk->argument = argument;
+}
+
+/* Take the next region from the placer, or set *more to false at the end.
+ * A region outside the planned volume, or one whose capacity overflows the
+ * total, is a corrupt plan.
+ */
+static fsimg_status_t
+walk_next(region_walk_t *walk, bool *more, fsimg_error_t *error)
+{
+	fsimg_emit_region_t region = { 0 };
+	uint64_t end;
+
+	*more = walk->place(walk->argument, walk->taken, &region);
+	if (!*more)
+		return (FSIMG_OK);
+	if (!fsimg_range_fits(region.image_offset, region.capacity,
+	    walk->emit->volume_bytes))
+		return (fsimg_error_set(error, FSIMG_ECORRUPT, 0,
+		    FSIMG_OP_WRITER, "planned region exceeds the volume"));
+	if (!fsimg_add_u64(walk->end, region.capacity, &end))
+		return (fsimg_error_set(error, FSIMG_ECORRUPT, 0,
+		    FSIMG_OP_WRITER, "planned region capacities overflow"));
+	walk->region = region;
+	walk->logical_start = walk->end;
+	walk->end = end;
+	walk->taken++;
+	return (FSIMG_OK);
+}
+
+/* Take every region left, so the walk ends holding the placement's total
+ * capacity in end.
+ */
+static fsimg_status_t
+walk_rest(region_walk_t *walk, fsimg_error_t *error)
+{
+	bool more;
+	fsimg_status_t status;
+
+	do
+		status = walk_next(walk, &more, error);
+	while (status == FSIMG_OK && more);
+	return (status);
+}
+
+/* Advance the walk to the region holding logical_offset, past any
+ * zero-capacity regions. The preflight proved the regions hold every
+ * byte the copy writes, so regions that end first mean the placer's
+ * second run differs from its first.
+ */
+static fsimg_status_t
+walk_seek(region_walk_t *walk, uint64_t logical_offset, fsimg_error_t *error)
+{
+	bool more;
+	fsimg_status_t status;
+
+	while (logical_offset >= walk->end) {
+		status = walk_next(walk, &more, error);
+		if (status != FSIMG_OK)
+			return (status);
+		if (!more)
 			return (fsimg_error_set(error, FSIMG_ECORRUPT, 0,
-			    FSIMG_OP_WRITER, "planned region exceeds the volume"));
-		if (!fsimg_add_u64(*capacity, regions[i].capacity, capacity))
-			return (fsimg_error_set(error, FSIMG_ECORRUPT, 0,
-			    FSIMG_OP_WRITER, "planned region capacities overflow"));
+			    FSIMG_OP_WRITER, "planned regions differ between runs"));
 	}
 	return (FSIMG_OK);
 }
 
-/* Validate a payload placement before any source is touched: each region lies
- * within the planned volume, and initialized <= length <= total capacity.
- * length <= capacity is what keeps region_seek() inside the regions array.
+/* Check a payload's lengths against the total capacity of its regions,
+ * which the preflight walk found: initialized <= length <= capacity.
  */
 static fsimg_status_t
-check_payload(const fsimg_emit_t *emit, const fsimg_emit_payload_t *payload,
+check_payload(const fsimg_emit_payload_t *payload, uint64_t capacity,
     fsimg_error_t *error)
 {
-	uint64_t capacity;
-	fsimg_status_t status;
-
-	status = check_regions(emit, payload->regions, payload->region_count,
-	    &capacity, error);
-	if (status != FSIMG_OK)
-		return (status);
 	if (payload->initialized > payload->length)
 		return (fsimg_error_set(error, FSIMG_ECORRUPT, 0,
 		    FSIMG_OP_WRITER, "planned initialized length exceeds file length"));
@@ -450,20 +587,6 @@ check_payload(const fsimg_emit_t *emit, const fsimg_emit_payload_t *payload,
 		return (fsimg_error_set(error, FSIMG_ECORRUPT, 0,
 		    FSIMG_OP_WRITER, "planned payload exceeds its allocation"));
 	return (FSIMG_OK);
-}
-
-/* Advance the cursor to the region holding logical_offset, skipping
- * zero-capacity regions. The caller keeps logical_offset below the total
- * capacity, so this stops at or before the last region, and check_payload()
- * bounded the capacity sum, so logical_start + capacity cannot overflow.
- */
-static void
-region_seek(region_cursor_t *cursor, uint64_t logical_offset)
-{
-	while (logical_offset >= cursor->logical_start + cursor->region->capacity) {
-		cursor->logical_start += cursor->region->capacity;
-		cursor->region++;
-	}
 }
 
 /* Copy the DATA bytes [logical_offset, end) of the open source. Each batch is
@@ -474,27 +597,28 @@ region_seek(region_cursor_t *cursor, uint64_t logical_offset)
  */
 static fsimg_status_t
 copy_data(fsimg_emit_t *emit, const fsimg_emit_payload_t *payload,
-    region_cursor_t *cursor, uint64_t logical_offset, uint64_t end,
+    region_walk_t *walk, uint64_t logical_offset, uint64_t end,
     fsimg_error_t *error)
 {
-	uint64_t region_end, batch, image_offset;
+	uint64_t batch, image_offset;
 	size_t transferred;
 	fsimg_status_t status;
 
 	while (logical_offset < end) {
-		region_seek(cursor, logical_offset);
-		region_end = cursor->logical_start + cursor->region->capacity;
+		status = walk_seek(walk, logical_offset, error);
+		if (status != FSIMG_OK)
+			return (status);
 		batch = end - logical_offset;
 		if (batch > FSIMG_EMIT_BUFFER_BYTES)
 			batch = FSIMG_EMIT_BUFFER_BYTES;
-		if (batch > region_end - logical_offset)
-			batch = region_end - logical_offset;
+		if (batch > walk->end - logical_offset)
+			batch = walk->end - logical_offset;
 		status = fsimg_source_read(emit->writer, logical_offset,
 		    emit->buffer, (size_t)batch, &transferred, error);
 		if (status != FSIMG_OK)
 			return (status);
-		image_offset = cursor->region->image_offset +
-		    (logical_offset - cursor->logical_start);
+		image_offset = walk->region.image_offset +
+		    (logical_offset - walk->logical_start);
 		status = fsimg_emit_write(emit, image_offset, emit->buffer,
 		    (size_t)batch, error);
 		if (status != FSIMG_OK)
@@ -508,21 +632,18 @@ copy_data(fsimg_emit_t *emit, const fsimg_emit_payload_t *payload,
 }
 
 /* Copy logical bytes [0, initialized) of the open source into its regions,
- * walking the source's ranges in order. ZERO ranges are skipped because
- * fsimg_emit_image() zeroed the destination; DATA ranges are clipped to the
- * initialized length.
+ * walking the source's ranges in order and taking the regions through walk.
+ * ZERO ranges are skipped because fsimg_emit_image() zeroed the
+ * destination; DATA ranges are clipped to the initialized length.
  */
 static fsimg_status_t
 copy_initialized(fsimg_emit_t *emit, const fsimg_emit_payload_t *payload,
-    fsimg_error_t *error)
+    region_walk_t *walk, fsimg_error_t *error)
 {
-	region_cursor_t cursor;
 	fsimg_range_t range;
 	uint64_t logical_offset, range_end;
 	fsimg_status_t status;
 
-	cursor.region = payload->regions;
-	cursor.logical_start = 0;
 	logical_offset = 0;
 	while (logical_offset < payload->initialized) {
 		status = fsimg_source_range(emit->writer, logical_offset, &range,
@@ -533,7 +654,7 @@ copy_initialized(fsimg_emit_t *emit, const fsimg_emit_payload_t *payload,
 		if (range_end > payload->initialized)
 			range_end = payload->initialized;
 		if (range.kind == FSIMG_RANGE_DATA) {
-			status = copy_data(emit, payload, &cursor, logical_offset,
+			status = copy_data(emit, payload, walk, logical_offset,
 			    range_end, error);
 			if (status != FSIMG_OK)
 				return (status);

@@ -28,15 +28,32 @@ typedef struct fsimg_emit_region {
 typedef void (*fsimg_emit_observer_t)(void *, const unsigned char *, size_t,
     uint64_t);
 
-/* Where one file's payload goes. length is the file length the plan records
- * and must equal the catalog's. initialized is the prefix the format stores,
- * with initialized <= length <= total region capacity; everything after it
- * stays zero. An empty file has no regions. observe, when not NULL, is
- * called with observer_argument over every byte written.
+/* A placer gives a payload's regions one at a time, for a file whose
+ * regions grow with its size (specs/design-emission.md#placed-copy): it
+ * stores region index of the file, in logical order, and returns true, or
+ * returns false once index is past the last region. A copy asks for
+ * indices 0, 1, 2, ... in order, twice: through the end to check the
+ * placement before the source opens, then as far as the bytes need to
+ * copy. Every run from index 0 yields the same regions, so a placer may
+ * keep a sequential iterator in its argument and restart it at index 0.
+ * A placer cannot fail, and it ends: both are the driver's to ensure.
+ */
+typedef bool (*fsimg_emit_placer_t)(void *, uint64_t, fsimg_emit_region_t *);
+
+/* Where one file's payload goes. The regions come from place, called with
+ * placer_argument, or, when place is NULL, from the array regions of
+ * region_count entries; a payload that gives both is a corrupt plan. length
+ * is the file length the plan records and must equal the catalog's.
+ * initialized is the prefix the format stores, with initialized <= length
+ * <= total region capacity; everything after it stays zero. An empty file
+ * has no regions. observe, when not NULL, is called with observer_argument
+ * over every byte written.
  */
 typedef struct fsimg_emit_payload {
 	const fsimg_emit_region_t *regions;
 	size_t		 region_count;
+	fsimg_emit_placer_t place;
+	void		*placer_argument;
 	uint64_t	 length;
 	uint64_t	 initialized;
 	fsimg_emit_observer_t observe;
@@ -74,7 +91,10 @@ fsimg_status_t fsimg_emit_write(fsimg_emit_t *, uint64_t, const void *,
 /* Copy catalog entry id into its planned payload placement. A placement that
  * is inconsistent or leaves the volume fails before the source is opened.
  * The operation opens, copies, validates and closes the entry's source; the
- * source is closed on every outcome.
+ * source is closed on every outcome. It holds one region at a time, so a
+ * placer's regions are copied in constant memory; a placer whose second
+ * run gives a region outside the volume, or ends before the bytes do,
+ * fails the copy as a corrupt plan.
  */
 fsimg_status_t fsimg_emit_copy(fsimg_emit_t *, uint64_t,
     const fsimg_emit_payload_t *, fsimg_error_t *);

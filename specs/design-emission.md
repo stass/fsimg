@@ -77,9 +77,10 @@ It offers two operations:
   correctness, such as whether a record belongs at that directory slot,
   remains the driver's responsibility. A range that fits the volume is not
   thereby correct.
-* **Copy payload:** copy catalog entry `id` into its planned regions: an
-  ordered list of `(image offset, capacity)` ranges that the driver supplies
-  in logical order, together with the file length the plan records and the
+* **Copy payload:** copy catalog entry `id` into its planned regions:
+  `(image offset, capacity)` ranges in logical order, which the driver
+  supplies as an array or, in a [placed copy](#placed-copy), one at a time
+  from a callback, together with the file length the plan records and the
   planned initialized length. FAT and exFAT files have one region; an empty
   file has none; a fragmented QNX6 file has several. The driver may pass an
   observer, a callback `(argument, bytes, length, volume offset)` that the
@@ -95,13 +96,14 @@ It offers two operations:
 
 ## Source copy
 
-The copy operation owns the complete source lifecycle for one entry: open by
-stable catalog ID, check the planned length against the catalog and the planned
-regions' total capacity, copy across the regions in order, validate at finish,
-and close. Every region must lie within the planned volume. A planned length
-that differs from the catalog, or a payload exceeding its regions, is a corrupt
-plan. A driver cannot pair a region with
-a different entry's source or leave a source open.
+The copy operation owns the complete source lifecycle for one entry. Before
+the source opens, it preflights the placement: every region lies within the
+planned volume, and the planned length fits the regions' total capacity. It
+then opens the source by stable catalog ID, checks the planned length against
+the catalog, copies across the regions in order, validates at finish, and
+closes. A region outside the volume, a planned length that differs from the
+catalog, or a payload exceeding its regions is a corrupt plan. A driver cannot
+pair a region with a different entry's source or leave a source open.
 
 * The planned initialized length cannot exceed the declared length or the
   total capacity. Bytes from the initialized length to the end of the last
@@ -116,6 +118,35 @@ a different entry's source or leave a source open.
 * Confirmed I/O progress is preserved in errors. Cancellation propagates.
 * The current source is released on every outcome, including errors in the
   middle of a batch.
+
+### Placed copy
+
+A file whose allocation the format interrupts with its own metadata, such
+as a UFS file's indirect blocks and cylinder groups, has regions that grow
+with its size, and an array of them would hold memory the plan does not
+bound. The copy therefore takes its regions from a driver callback, one
+`(image offset, capacity)` at a time: given its argument and an index, the
+callback yields region `index` of the file in logical order, or reports
+that there is none. The callback is a pure function of its argument and
+the index, as a layout iterator is of a plan row: every run from index 0
+yields the same regions. The copy asks for the indices in order from 0, so
+a driver may keep a sequential iterator in the argument and restart it at
+index 0. The callback cannot fail, and it ends; both are the driver's to
+ensure. The array form is the same copy with a callback over the array,
+and every rule above holds for both. The copy holds one region at a time,
+so a file of any size is copied in constant memory.
+
+The copy runs the callback twice. The first run, before the source opens,
+is the preflight above, over every region and the total capacity. The
+second run supplies the regions as the copy writes them, as far as the
+bytes reach, with the same checks: each region lies within the volume
+before any byte is written to it, and the capacities taken never
+overflow. A second run that ends before the bytes do is a corrupt plan;
+the bytes already written stay within the volume, and the failure rule
+below discards them. A second run that differs in any other way is
+beyond what the copy sees: the callback's purity is the driver's
+contract, as an encoder's determinism is in an
+[encoded copy](#measured-reads-and-encoded-copies).
 
 ## Encoded link targets
 

@@ -189,9 +189,9 @@ owner for chain discovery and creates no generic callback-based read engine.
 ### Meaning of a domain and a claim
 
 One utility instance represents one exclusive allocation domain in one complete
-verification operation. Its bounds are a half-open range of allocation-unit
-numbers, **not byte offsets**, `[first_unit, end_unit)`. A claim is
-`[first, first + count)` in those same units. FAT and exFAT use
+verification operation or one emission. Its bounds are a half-open range of
+allocation-unit numbers, **not byte offsets**, `[first_unit, end_unit)`. A
+claim is `[first, first + count)` in those same units. FAT and exFAT use
 `[2, (uint64_t)clusters + 2)`. The utility never multiplies by sector or cluster
 size and never translates a unit to an image offset.
 
