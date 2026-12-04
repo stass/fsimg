@@ -1771,6 +1771,12 @@ validate_creation(cli_parse_t *parse)
 	status = find_format(parse, fsimg_job_format(request), &info);
 	if (status != FSIMG_OK)
 		return (status);
+	/* A name read only, such as ufs1, has no writer profile to check. */
+	if ((info.capabilities & FSIMG_CAP_WRITE) == 0) {
+		note_unsupported(parse, "writing this filesystem is not supported",
+		    info.name);
+		return (FSIMG_OK);
+	}
 	if (option_count(parse, 'L') == 0)
 		request->write.label = info.max_label_bytes != 0 ? "FSIMG" : NULL;
 	/* Like the serial, a format's UUID is random unless reproducible or

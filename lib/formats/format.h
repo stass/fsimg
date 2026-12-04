@@ -73,6 +73,12 @@ struct fsimg_format {
 	void		(*codecs)(char *, size_t);
 };
 
+/* Whether the descriptor writes the variant: it has a writer and the
+ * variant's record states write geometry.
+ */
+bool	fsimg_format_writes(const fsimg_format_t *,
+	    const fsimg_format_variant_t *);
+
 /* The registered descriptors; the registry in format.c lists them. */
 extern const fsimg_format_t fsimg_fat_format;
 extern const fsimg_format_t fsimg_exfat_format;

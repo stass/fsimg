@@ -325,11 +325,11 @@ static const contract_metadata_case_t erofs_metadata[] = {
 	OMITTED_CASES(FSIMG_META_ATTRIBUTES),
 };
 
-/* APFS stores all four UTC times to the nanosecond, full-width POSIX
- * owners and permission bits, symbolic links and FIFOs. The writer stores
- * no DOS attributes. These expectations are literal format facts.
+/* APFS and UFS2 store all four UTC times to the nanosecond, 32-bit POSIX
+ * owners and permission bits, symbolic links and FIFOs, and their writers
+ * store no DOS attributes. These expectations are literal format facts.
  */
-static const contract_metadata_case_t apfs_metadata[] = {
+static const contract_metadata_case_t nanosecond_posix_metadata[] = {
 	QNX_EXACT_CASE,
 	{ .id = "four-nanosecond-times", .kind = FSIMG_ENTRY_FILE,
 	    .source = { .valid = FSIMG_META_CREATED | FSIMG_META_MODIFIED |
@@ -419,8 +419,8 @@ static const contract_entry_t qnx4_owned[] = {
 
 /* FAT12, FAT16 and FAT32 are separate coverage keys although one
  * descriptor serves them; QNX6's big-endian byte order is an additional
- * profile beside its little-endian coverage profile, and APFS has an
- * additional profile reading the writer's output.
+ * profile beside its little-endian coverage profile, and APFS and UFS2
+ * have an additional profile reading the writer's output.
  */
 static fsimg_status_t materialize_apfs(contract_volume_t *, fsimg_error_t *);
 static fsimg_status_t materialize_hfsplus(contract_volume_t *, fsimg_error_t *);
@@ -441,20 +441,30 @@ static const contract_fs_profile_t fs_profiles[] = {
 	    .expected_capabilities = FSIMG_CAP_READ | FSIMG_CAP_VERIFY,
 	    .materialize = materialize_ufs1, .max_fixture_bytes = 4 * MIB },
 	{ .id = "ufs2", .format = "ufs2", .coverage_profile = true,
-	    .expected_capabilities = FSIMG_CAP_READ | FSIMG_CAP_VERIFY,
+	    .expected_capabilities = ALL_CAPABILITIES,
+	    .write = { .flags = WRITE_FLAGS, .volume_uuid = { 1 } },
+	    .metadata_cases = nanosecond_posix_metadata,
+	    .metadata_case_count = COUNT(nanosecond_posix_metadata),
 	    .materialize = materialize_ufs2, .max_fixture_bytes = 4 * MIB },
+	/* The reader scenarios on the writer's own output. */
+	{ .id = "ufs2-round-trip", .format = "ufs2", .coverage_profile = false,
+	    .expected_capabilities = ALL_CAPABILITIES,
+	    .write = { .flags = WRITE_FLAGS, .volume_uuid = { 1 } },
+	    .metadata_cases = nanosecond_posix_metadata,
+	    .metadata_case_count = COUNT(nanosecond_posix_metadata),
+	    .max_fixture_bytes = 4 * MIB },
 	{ .id = "apfs", .format = "apfs", .coverage_profile = true,
 	    .expected_capabilities = ALL_CAPABILITIES,
 	    .write = { .flags = WRITE_FLAGS, .volume_uuid = { 1 } },
-	    .metadata_cases = apfs_metadata,
-	    .metadata_case_count = COUNT(apfs_metadata),
+	    .metadata_cases = nanosecond_posix_metadata,
+	    .metadata_case_count = COUNT(nanosecond_posix_metadata),
 	    .materialize = materialize_apfs, .max_fixture_bytes = 8 * MIB },
 	/* The reader scenarios on the writer's own output. */
 	{ .id = "apfs-round-trip", .format = "apfs", .coverage_profile = false,
 	    .expected_capabilities = ALL_CAPABILITIES,
 	    .write = { .flags = WRITE_FLAGS, .volume_uuid = { 1 } },
-	    .metadata_cases = apfs_metadata,
-	    .metadata_case_count = COUNT(apfs_metadata),
+	    .metadata_cases = nanosecond_posix_metadata,
+	    .metadata_case_count = COUNT(nanosecond_posix_metadata),
 	    .max_fixture_bytes = 8 * MIB },
 	{ .id = "hfsx", .format = "hfsx", .coverage_profile = true,
 	    .expected_capabilities = ALL_CAPABILITIES,

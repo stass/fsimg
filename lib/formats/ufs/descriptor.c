@@ -35,10 +35,14 @@ static fsimg_status_t ufs_probe(const unsigned char *, size_t, uint64_t,
     const fsimg_format_variant_t **, fsimg_error_t *);
 
 /*
- * The two public names, read only, which one descriptor serves: the
- * superblock's magic selects the version. Each id is the ufs_version_t it
- * names, which open compares with the candidate's. UFS2 adds the birth
- * time.
+ * The two public names, which one descriptor serves: the superblock's
+ * magic selects the version. Each id is the ufs_version_t it names, which
+ * open compares with the candidate's. UFS2 adds the birth time. The
+ * reader reads both versions; the writer writes UFS2 alone, so only the
+ * ufs2 record states write geometry and settings, which makes ufs1 read
+ * only in the registry and refused by writer construction. The writer
+ * stores files, directories, symbolic links and FIFOs, the kinds a
+ * catalog holds, at any fragment size the settings accept.
  */
 static const fsimg_format_variant_t ufs_variants[] = {
 	{
@@ -65,11 +69,14 @@ static const fsimg_format_variant_t ufs_variants[] = {
 			.metadata_fields = UFS_METADATA | FSIMG_META_CREATED,
 			.sector_size_mask = 1u << 9,
 			.allocation_unit_size_mask = UFS_FRAG_SIZES,
+			.write_allocation_unit_size_mask = UFS_FRAG_SIZES,
 			.max_file_bytes = UFS2_SIZE_MAX,
 			.max_volume_bytes = UFS2_SIZE_MAX,
 			.max_name_utf16_units = UFS_NAME_MAX,
 			.max_label_bytes = UFS_LABEL_MAX,
-			.max_link_target_bytes = FSIMG_SYMLINK_TARGET_MAX
+			.max_link_target_bytes = FSIMG_SYMLINK_TARGET_MAX,
+			.write_settings = FSIMG_SETTING_VOLUME_UUID |
+			    FSIMG_SETTING_UFS
 		},
 		.id = UFS_VERSION_2
 	}
@@ -78,67 +85,6 @@ static const fsimg_format_variant_t ufs_variants[] = {
 const fsimg_format_t fsimg_ufs_format = {
 	.variants = ufs_variants,
 	.variant_count = sizeof(ufs_variants) / sizeof(ufs_variants[0]),
-	.probe_bytes = UFS_PROBE_BYTES,
-	.probe = ufs_probe,
-	.reader = &fsimg_ufs_reader_ops
-};
-
-/*
- * The writer's descriptor, outside the registry until the writer is
- * qualified (specs/design-ufs-driver.md, Modules): reachable only by code
- * that names it. Its variants mirror the reader's, so a writer asked for
- * ufs1 reaches validate(), which refuses it. The writer stores files,
- * directories, symbolic links and FIFOs, at any fragment size the settings
- * accept.
- */
-#define	UFS_WRITE_KINDS	(FSIMG_ENTRY_FILE | FSIMG_ENTRY_DIRECTORY |	\
-	    FSIMG_ENTRY_SYMLINK | FSIMG_ENTRY_FIFO)
-
-static const fsimg_format_variant_t ufs_write_variants[] = {
-	{
-		.info = {
-			.name = "ufs1",
-			.profile = "UFS1",
-			.entry_kinds = UFS_WRITE_KINDS,
-			.metadata_fields = UFS_METADATA,
-			.sector_size_mask = 1u << 9,
-			.allocation_unit_size_mask = UFS_FRAG_SIZES,
-			.write_allocation_unit_size_mask = UFS_FRAG_SIZES,
-			.max_file_bytes = UFS1_FILE_MAX,
-			.max_volume_bytes = UFS1_VOLUME_MAX,
-			.max_name_utf16_units = UFS_NAME_MAX,
-			.max_label_bytes = UFS_LABEL_MAX,
-			.max_link_target_bytes = FSIMG_SYMLINK_TARGET_MAX,
-			.write_settings = FSIMG_SETTING_VOLUME_UUID |
-			    FSIMG_SETTING_UFS
-		},
-		.id = UFS_VERSION_1
-	},
-	{
-		.info = {
-			.name = "ufs2",
-			.profile = "UFS2",
-			.entry_kinds = UFS_WRITE_KINDS,
-			.metadata_fields = UFS_METADATA | FSIMG_META_CREATED,
-			.sector_size_mask = 1u << 9,
-			.allocation_unit_size_mask = UFS_FRAG_SIZES,
-			.write_allocation_unit_size_mask = UFS_FRAG_SIZES,
-			.max_file_bytes = UFS2_SIZE_MAX,
-			.max_volume_bytes = UFS2_SIZE_MAX,
-			.max_name_utf16_units = UFS_NAME_MAX,
-			.max_label_bytes = UFS_LABEL_MAX,
-			.max_link_target_bytes = FSIMG_SYMLINK_TARGET_MAX,
-			.write_settings = FSIMG_SETTING_VOLUME_UUID |
-			    FSIMG_SETTING_UFS
-		},
-		.id = UFS_VERSION_2
-	}
-};
-
-const fsimg_format_t fsimg_ufs_write_format = {
-	.variants = ufs_write_variants,
-	.variant_count = sizeof(ufs_write_variants) /
-	    sizeof(ufs_write_variants[0]),
 	.probe_bytes = UFS_PROBE_BYTES,
 	.probe = ufs_probe,
 	.reader = &fsimg_ufs_reader_ops,

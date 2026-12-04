@@ -1814,6 +1814,9 @@ otherwise: a FreeBSD kernel never leaves a file born after it was last
 modified, and an old file given the format time as its birth would be. In
 reproducible mode every time is the epoch.
 
+The root directory, inode 2, has no catalog entry: its mode is `0755`, its
+owner and group 0, and all four of its times the format time.
+
 ### Settings and sizing
 
 | Setting | Rule |

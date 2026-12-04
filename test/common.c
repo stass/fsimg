@@ -1137,9 +1137,11 @@ static const fsimg_writer_ops_t link_writer_ops = {
 	.validate = link_writer_validate, .plan = link_writer_plan,
 	.emit = link_writer_emit, .free = link_writer_free
 };
+/* A writable variant states its write geometry, as the registry's do. */
 static const fsimg_format_variant_t link_variant = {
 	.info = { .name = "test-links", .entry_kinds = FSIMG_ENTRY_FILE |
 	    FSIMG_ENTRY_SYMLINK | FSIMG_ENTRY_DIRECTORY,
+	    .write_allocation_unit_size_mask = 1u << 9,
 	    .max_link_target_bytes = 1024, .max_file_bytes = UINT64_MAX,
 	    .max_volume_bytes = UINT64_MAX, .write_settings =
 	    FSIMG_SETTING_ELTORITO | FSIMG_SETTING_PLACEMENT }
@@ -1542,7 +1544,8 @@ test_writer_owns_validated_boot_paths(void)
 /* A variant that stores every text the writer copies. */
 static const fsimg_format_variant_t text_variant = {
 	.info = { .name = "test-texts", .entry_kinds = FSIMG_ENTRY_FILE |
-	    FSIMG_ENTRY_DIRECTORY, .max_file_bytes = UINT64_MAX,
+	    FSIMG_ENTRY_DIRECTORY, .write_allocation_unit_size_mask = 1u << 9,
+	    .max_file_bytes = UINT64_MAX,
 	    .max_volume_bytes = UINT64_MAX, .write_settings =
 	    FSIMG_SETTING_ELTORITO | FSIMG_SETTING_MOUNTPOINT |
 	    FSIMG_SETTING_ISO_DESCRIPTOR }

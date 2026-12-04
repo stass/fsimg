@@ -53,8 +53,8 @@ required` asks it to refuse. CI checks macOS 15, Ubuntu 24.04 and FreeBSD.
 ## Features
 
 - **One interface across formats.** Work with FAT, exFAT, ISO 9660, EROFS,
-  APFS (experimental), HFS Plus and HFSX, and QNX4, QNX6 and ImageFS
-  filesystems using the same commands.
+  APFS (experimental), HFS Plus and HFSX, FreeBSD UFS, and QNX4, QNX6 and
+  ImageFS filesystems using the same commands.
 - **Read through the layers.** Detect supported filesystems inside GPT, MBR or
   Apple Partition Map disks, DMGs, fixed VHDs, Android sparse images, and gzip,
   zstd or xz streams.
@@ -259,6 +259,7 @@ Standard input and decompression use a temporary spool, bounded by
 | EROFS | Yes | LZ4, DEFLATE, MicroLZMA and Zstandard; 48-bit addressing and metadata box; creates uncompressed or LZ4 volumes |
 | APFS (experimental) | Yes | Unencrypted containers, bare or in GPT, APM or DMG; selects a volume with `-o volume=` and a snapshot with `-o snapshot=`, reads sealed volumes and compressed files; creates one-volume containers that macOS checks and mounts |
 | HFS Plus, HFSX | Yes | Reads volumes whose journal holds no transactions; creates clean, unjournaled volumes that macOS checks, mounts and modifies; reads files compressed with zlib, LZVN or LZFSE; a volume in an HFS wrapper reads as its embedded volume, the outer HFS volume unchecked and an initialized journal in it not supported |
+| UFS1, UFS2 | Yes; UFS1 is read only | FreeBSD's little-endian volumes; reads volumes with soft updates, journaled or not, without replaying the journal, and certifies only clean ones; creates clean UFS2 volumes without soft updates or a journal that `fsck_ffs` checks and FreeBSD mounts and modifies; not in an MBR partition |
 
 APFS is experimental: its verifier has known gaps and refuses at least one
 image other tools read, some of its rules are provisional, and `fsck_apfs`

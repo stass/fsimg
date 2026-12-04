@@ -1,3 +1,17 @@
+fsimg (unreleased)
+
+Filesystems. fsimg lists, extracts and verifies FreeBSD UFS1 and UFS2
+volumes (little-endian, bare or in GPT; volumes with soft updates, journaled
+or not, are read without replaying the journal and certified only when
+clean) and creates UFS2 ones (-F ufs2). A created volume is clean, without
+soft updates or a journal, and passes fsck_ffs; FreeBSD mounts it and can
+add, change and remove files on it. -o block= and -o density= set the
+block size and the bytes per inode, and -o cluster= the fragment size. The
+writer allocates every block of a file, writing no holes, stores hard links
+as separate files, and makes the root directory itself with mode 0755 and
+owner 0. UFS1 is read only, and a UFS volume cannot be placed in an MBR
+partition.
+
 fsimg 0.1.0 (2026-11-27)
 
 Summary

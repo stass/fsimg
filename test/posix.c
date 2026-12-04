@@ -240,6 +240,9 @@ test_capability_records(void)
 		CHECK((info.max_link_target_bytes == 0) ==
 		    ((info.entry_kinds & FSIMG_ENTRY_SYMLINK) == 0));
 		CHECK(info.max_link_target_bytes <= FSIMG_SYMLINK_TARGET_MAX);
+		/* A name writes exactly when its record states write geometry. */
+		CHECK((info.write_allocation_unit_size_mask == 0) ==
+		    ((info.capabilities & FSIMG_CAP_WRITE) == 0));
 		if (strcmp(info.name, "hfsplus") == 0 ||
 		    strcmp(info.name, "hfsx") == 0) {
 			CHECK(info.capabilities == (FSIMG_CAP_READ |
@@ -330,8 +333,15 @@ test_capability_records(void)
 		}
 		if (strcmp(info.name, "ufs1") == 0 ||
 		    strcmp(info.name, "ufs2") == 0) {
-			CHECK(info.capabilities ==
-			    (FSIMG_CAP_READ | FSIMG_CAP_VERIFY));
+			bool writes = strcmp(info.name, "ufs2") == 0;
+
+			/* The writer writes UFS2 alone. */
+			CHECK(info.capabilities == (FSIMG_CAP_READ |
+			    FSIMG_CAP_VERIFY | (writes ? FSIMG_CAP_WRITE : 0)));
+			CHECK(info.write_allocation_unit_size_mask ==
+			    (writes ? 0x1fe00u : 0));
+			CHECK(info.write_settings == (writes ?
+			    FSIMG_SETTING_VOLUME_UUID | FSIMG_SETTING_UFS : 0));
 			CHECK(info.entry_kinds == (FSIMG_ENTRY_FILE |
 			    FSIMG_ENTRY_DIRECTORY | FSIMG_ENTRY_SYMLINK |
 			    FSIMG_ENTRY_FIFO | FSIMG_ENTRY_CHAR_DEVICE |

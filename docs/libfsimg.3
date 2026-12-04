@@ -38,8 +38,8 @@ lists
 The public C11 API supports FAT12, FAT16, FAT32, ordinary one-FAT exFAT,
 classic QNX6 Power-Safe volumes in either byte order, QNX4 volumes, and
 nonbootable QNX ImageFS images in either byte order.
-It reads and creates HFS Plus and HFSX volumes, EROFS volumes and APFS
-containers.
+It reads and creates HFS Plus and HFSX volumes, EROFS volumes, APFS
+containers and UFS2 volumes, and reads UFS1 volumes.
 APFS reading opens an unencrypted container, bare or inside GPT, an Apple
 Partition Map or a DMG, and one volume of it; it lists, extracts and verifies
 files, directories, symbolic links, FIFOs and hard links, lists devices and
@@ -58,6 +58,13 @@ Encrypted and Fusion volumes, and files compressed with LZBITMAP, are
 refused with FSIMG_EUNSUPPORTED.
 APFS writing creates a container of one volume with 4096-byte blocks that holds
 files, directories, symbolic links and FIFOs.
+UFS2 writing creates a clean volume without soft updates or a journal that
+holds files, directories, symbolic links and FIFOs and allocates every block
+within a file's size, writing no holes.
+The ufs1 record states no write geometry, so its capabilities lack
+FSIMG_CAP_WRITE and writer construction for ufs1 fails with
+FSIMG_EUNSUPPORTED; a format's write_allocation_unit_size_mask is zero
+exactly when its record lacks FSIMG_CAP_WRITE.
 EROFS reading includes chunk-based files and files, directories and
 symbolic links compressed with LZ4 or DEFLATE, and with MicroLZMA or
 Zstandard in a build with liblzma 5.4 or libzstd, inline compressed tails,
@@ -527,7 +534,10 @@ HFS Plus and HFSX name the UUID alone and store its first eight bytes.
 APFS names the UUID and the case sensitivity and stores the UUID as the
 volume UUID; it refuses an all-zero UUID with FSIMG_EINVAL unless
 FSIMG_WRITE_REPRODUCIBLE derives one from the epoch.
-QNX6, QNX4, HFS Plus, HFSX and APFS store no volume_serial and ignore it.
+UFS2 names the UUID alone and stores its bytes 0 to 3 and 8 to 11, each a
+little-endian word, as the two identifier words, under the same all-zero
+rule.
+QNX6, QNX4, HFS Plus, HFSX, APFS and UFS2 store no volume_serial and ignore it.
 The setting case_sensitive under FSIMG_SETTING_CASE_SENSITIVE, the APFS
 volume personality, follows the same rule: false, the default, writes a
 volume that compares names case-insensitively, and true one that compares

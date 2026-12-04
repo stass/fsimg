@@ -25,6 +25,10 @@ A format descriptor is the only place that holds a format's identity:
   `fsimg_writer_new_variant()`. Registering the writer
   moves its operations and write masks into the registered descriptor and
   removes the second one.
+* A public name writes exactly when its descriptor has a writer and its
+  record states write geometry. A variant the writer does not write, such
+  as `ufs1`, states none: the registry reports it without the write
+  capability, and writer construction refuses it with `FSIMG_EUNSUPPORTED`.
 
 Shared helpers handle bounded I/O, endian conversion, UTF validation,
 resources, and [emission](design-emission.md); a driver does not acquire host

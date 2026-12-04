@@ -959,12 +959,29 @@ Worth doing first if cheap (not blocking):
 
 ## Planned features
 
-* [High] **UFS2 writer qualification and registration** (`tools/ufs/`,
-  [stage 7](docs/ufs-plan.md#7-writer-qualification-and-registration)):
-  qualify writer output with FreeBSD `fsck_ffs` and kernel read-only and
-  read-write cycles, then compare through the Linux UFS driver where
-  available. Record the evidence before registering the writer and adding
-  its user-facing documentation.
+* [Low] **UFS in an MBR slice** (`lib/layers/`, `specs/design-ufs.md`
+  "Partition type", E10 in `docs/ufs-research.md`): placing a UFS volume in
+  an MBR partition is `FSIMG_EUNSUPPORTED` until a FreeBSD host mounts a
+  disk whose 0xA5 slice holds the volume directly, with no disklabel. Run
+  that experiment, record it under E10, and lift the refusal if FreeBSD
+  mounts and `fsck_ffs` passes the slice.
+
+* [Low] **Qualify `tunefs` on UFS writer output** (`tools/ufs/qualify.rb`,
+  `docs/fsimg.1`): the manual page points to `tunefs -n enable` and
+  `tunefs -j enable` for soft updates and journaling, but the
+  qualification never ran them on fsimg output. Run both on a qualify
+  output with room for a journal, then `fsck_ffs -n -f` and a read-write
+  mount, and record the result under "fsimg writer output".
+
+* [Low] **UFS writer leaves tail gaps unfilled**
+  (`lib/formats/ufs/write-plan.c`, "Layout"): the forward cursor places a
+  block-sized entry at the next block boundary and never returns to the
+  fragments a tail left free before it, so a tree can need a slightly
+  larger volume than a packed layout would. The qualification's full
+  volume, given one more 1-byte file, needs one block more, which
+  `docs/ufs-research.md` attributes to this without confirming it. A
+  first-fit over partly filled blocks would recover them at the cost of a
+  table of open blocks; measure the loss on E11's small-file tree first.
 
 * [Low] **LZBITMAP decmpfs decoder** (`lib/codec/`,
   `lib/formats/apfs/content.c`, `specs/design-apfs.md` compression table):

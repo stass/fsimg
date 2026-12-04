@@ -1333,7 +1333,10 @@ typedef struct fsimg_format_info {
 	/* Bit n denotes a legal size of 2^n bytes. */
 	uint32_t	 sector_size_mask;
 	uint32_t	 allocation_unit_size_mask;
-	/* Writer profile can be narrower than the reader's legal geometry. */
+	/*
+	 * Writer profile can be narrower than the reader's legal geometry;
+	 * zero exactly when FSIMG_CAP_WRITE is clear.
+	 */
 	uint32_t	 write_allocation_unit_size_mask;
 	/* Independent upper bounds; not every combination fits a legal volume. */
 	uint64_t	 max_file_bytes;

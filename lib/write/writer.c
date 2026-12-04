@@ -229,12 +229,15 @@ writer_new_stack(fsimg_ctx_t *ctx, const fsimg_stack_t *stack,
 	if (out == NULL)
 		return (fsimg_error_set(error, FSIMG_EINVAL, 0,
 		    FSIMG_OP_WRITER, "missing writer output"));
-	if (driver == NULL || variant == NULL || driver->writer == NULL)
+	if (driver == NULL || variant == NULL)
 		return (fsimg_error_set(error, FSIMG_EUNSUPPORTED, 0,
 		    FSIMG_OP_WRITER, "unsupported writer format"));
 	if (!variant_of(driver, variant))
 		return (fsimg_error_set(error, FSIMG_EINVAL, 0,
 		    FSIMG_OP_WRITER, "variant does not belong to the format"));
+	if (!fsimg_format_writes(driver, variant))
+		return (fsimg_error_set(error, FSIMG_EUNSUPPORTED, 0,
+		    FSIMG_OP_WRITER, "unsupported writer format"));
 	fsimg_write_options_init(&selected);
 	if (options != NULL) {
 		if (options->size != sizeof(*options))

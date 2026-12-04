@@ -31,7 +31,7 @@ reader without sharing its state.
 | File | Owns |
 | --- | --- |
 | `ufs.h` | Private types, constants and prototypes shared by the files below |
-| `descriptor.c` | `fsimg_ufs_format`: the `ufs1` and `ufs2` variants, their capability records and the probe; the second, unregistered descriptor that carries the writer until it is qualified |
+| `descriptor.c` | `fsimg_ufs_format`: the `ufs1` and `ufs2` variants, their capability records, the probe, and the reader and writer operations; only the `ufs2` record states write geometry and settings |
 | `codec.c` | Pure codecs: superblock bytes into the imported structure and back, the group header, both inode forms into one `ufs_inode_t`, the UFS2 inode encoder, directory and attribute record headers, and the three [check hashes](design-ufs.md#check-hashes) over stored bytes |
 | `super.c` | The superblock: `ufs_super_candidate()`, the [standing-candidate rule](design-ufs.md#superblock-locations-and-probe-identity); `ufs_super_parse()`, the decode and validation order in its three [modes](design-ufs.md#the-superblock) with the flag, check-hash, foreign-producer and state tables; the feature decision. Pure |
 | `geometry.c` | `ufs_geometry_t` and every address computation: group positions, the inode address, the fragment-run check, the tail rule, the ranges the format owns and the data sequence the writer allocates from. Pure |
@@ -483,8 +483,10 @@ The catalogue has one key per field, and `cluster=` is the key of
 `allocation_unit_bytes` in every format: a second key for the same field
 would need a rule for which formats accept which. For UFS it sets the
 fragment size, and the manual page documents it so; a UFS cluster, a run
-of blocks, is not what it sets. Writing `ufs1` is `FSIMG_EUNSUPPORTED`
-from `validate`.
+of blocks, is not what it sets. Writing `ufs1` is `FSIMG_EUNSUPPORTED`:
+its record states no write geometry, so the registry reports the name read
+only and writer construction refuses it before `validate`, which refuses it
+as well.
 
 ## Planning
 
@@ -733,7 +735,7 @@ programs below. The pairs this design adds prove each construction ran:
 | `tools/ufs/ufsinspect.rb` | The independent structure dumper the fixtures are checked with |
 | `test/ufs-gen.c`, `test/ufs-gen.h` | An image generator written from the format design with its own offset tables, sharing no code with `lib/formats/ufs/` or the import: both versions, every kind, pointer trees to triple indirection, tails, holes, deleted records, attributes, snapshots, a summary area in any group, maps and counts, check hashes; per-field mutation with hash repair |
 | `test/ufs.c` | Codecs at every field; the candidate rule; each fatal and non-critical validation check; flags, hashes and state; geometry at every size pair against the generator; inode fetch; the mapper at every boundary; directory rules and the parent rule; content through common delivery; every failure class. The imported functions against plain restatements: fragment accounting for all 256 map bytes at each fragment count, the block tests, and the geometry derivation against recorded `newfs` values |
-| `test/ufs-contract.c`, `test/driver-contracts.c` | The `ufs1` and `ufs2` reader profiles of the [contract suite](design-driver-contract-tests.md); the `ufs2` writer profile when the writer is registered |
+| `test/driver-contracts.c` | The `ufs1` reader profile and the `ufs2` reader and writer profile of the [contract suite](design-driver-contract-tests.md), with a `ufs2-round-trip` profile running the reader scenarios on the writer's own output |
 | `fuzz/ufs.c` | Probe, open, inode fetch, mapping, directory parsing and verification with check-hash repair, and the imported validation, group offsets and geometry derivation on arbitrary superblocks, sizes and settings, under finite limits |
 | `test/spec/lib/fsimg_spec/ufs.rb`, `test/spec/lib/fsimg_spec/ufs/`, `test/spec/suite/ufs/` | The [specification harness](design-spec-testing.md)'s model of the core UFS2 profile: superblock, group headers, inodes, direct and single-indirect files with tails, directories, the three hashes; rule-derived valid and invalid images |
 | `test/ufs-verify.c` | Every verification finding and incomplete reason, each on a volume that otherwise verifies |

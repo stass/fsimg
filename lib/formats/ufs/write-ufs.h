@@ -158,8 +158,6 @@ typedef struct ufs_plan {
 } ufs_plan_t;
 
 extern const fsimg_writer_ops_t fsimg_ufs_writer_ops;
-/* The unregistered descriptor that carries the writer (descriptor.c). */
-extern const fsimg_format_t fsimg_ufs_write_format;
 
 /* write-plan.c */
 fsimg_status_t	ufs_write_validate(fsimg_write_options_t *, unsigned,

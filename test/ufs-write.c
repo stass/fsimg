@@ -283,8 +283,8 @@ static fsimg_status_t
 new_writer(fsimg_ctx_t *ctx, const fsimg_write_options_t *options,
     fsimg_writer_t **writer, fsimg_error_t *error)
 {
-	return (fsimg_writer_new_variant(ctx, &fsimg_ufs_write_format,
-	    &fsimg_ufs_write_format.variants[1], options, writer, error));
+	return (fsimg_writer_new_variant(ctx, &fsimg_ufs_format,
+	    &fsimg_ufs_format.variants[1], options, writer, error));
 }
 
 static void
@@ -1628,17 +1628,18 @@ test_reproducible_identity(void)
 static void
 test_variant_validation(void)
 {
+	static const char *const names[] = { "ufs1", "ufs2" };
 	fsimg_write_options_t options;
 	fsimg_error_t error;
 	fsimg_ctx_t *ctx;
 	fsimg_writer_t *writer;
 
+	/* The registered names: ufs1 reads only, ufs2 also writes. */
 	CHECK(fsimg_ctx_new(NULL, &ctx, NULL) == FSIMG_OK);
-	for (size_t i = 0; i < fsimg_ufs_write_format.variant_count; i++) {
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
 		reproducible_options(&options);
 		writer = NULL;
-		CHECK(fsimg_writer_new_variant(ctx, &fsimg_ufs_write_format,
-		    &fsimg_ufs_write_format.variants[i], &options, &writer,
+		CHECK(fsimg_writer_new(ctx, names[i], &options, &writer,
 		    &error) == (i == 0 ? FSIMG_EUNSUPPORTED : FSIMG_OK));
 		CHECK((writer != NULL) == (i == 1));
 		fsimg_writer_free(writer);

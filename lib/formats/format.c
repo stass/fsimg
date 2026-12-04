@@ -27,11 +27,26 @@ static const fsimg_format_t *const formats[] = {
 
 #define FORMAT_COUNT	(sizeof(formats) / sizeof(formats[0]))
 
+/* A public name writes when its descriptor has a writer and its record
+ * states the writer's geometry: a variant the writer does not write, such
+ * as ufs1, states none. Capability reporting and writer construction both
+ * ask this, so a name is reported writable exactly when it can be written.
+ */
+bool
+fsimg_format_writes(const fsimg_format_t *format,
+    const fsimg_format_variant_t *variant)
+{
+	return (format->writer != NULL &&
+	    variant->info.write_allocation_unit_size_mask != 0);
+}
+
 /* Capabilities follow from which operations a descriptor provides, so a
- * format cannot advertise an operation it lacks.
+ * format cannot advertise an operation it lacks; writing also needs the
+ * variant's write geometry (fsimg_format_writes).
  */
 static unsigned
-format_capabilities(const fsimg_format_t *format)
+format_capabilities(const fsimg_format_t *format,
+    const fsimg_format_variant_t *variant)
 {
 	unsigned capabilities;
 
@@ -41,7 +56,7 @@ format_capabilities(const fsimg_format_t *format)
 		if (format->reader->verify != NULL)
 			capabilities |= FSIMG_CAP_VERIFY;
 	}
-	if (format->writer != NULL)
+	if (fsimg_format_writes(format, variant))
 		capabilities |= FSIMG_CAP_WRITE;
 	return (capabilities);
 }
@@ -330,8 +345,11 @@ fsimg_format_open(fsimg_reader_t *reader, const char *forced_name,
 	status = reader->ops->open(reader, variant, error);
 	if (status != FSIMG_OK)
 		return (status);
-	/* An opened volume offers its driver's reader operations. */
-	reader->info.capabilities = format_capabilities(claimed) &
+	/* An opened volume offers its driver's reader operations; identified
+	 * is the claimed or assumed variant, which only the masked-off write
+	 * bit depends on.
+	 */
+	reader->info.capabilities = format_capabilities(claimed, identified) &
 	    (FSIMG_CAP_READ | FSIMG_CAP_VERIFY);
 	return (FSIMG_OK);
 }
@@ -355,7 +373,8 @@ fsimg_format_next(size_t *cursor, fsimg_format_info_t *out, fsimg_error_t *error
 			continue;
 		}
 		*out = format->variants[index].info;
-		out->capabilities = format_capabilities(format);
+		out->capabilities = format_capabilities(format,
+		    &format->variants[index]);
 		if (format->codecs != NULL)
 			format->codecs(out->codecs, sizeof(out->codecs));
 		(*cursor)++;
