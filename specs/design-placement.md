@@ -84,7 +84,7 @@ fsimg c -f record.img -F fat16 -s 8M -o cluster=512 -o place=/autoboot.txt@3M -C
 
 ## Transport
 
-The worker job record carries the list after the EROFS fields: an eight-byte
+The worker job record carries the list after the EROFS and UFS fields: an eight-byte
 little-endian count, then `FSIMG_PLACEMENT_MAX` records of an eight-byte
 offset and a path in the image-path field width boot paths use
 (`FSIMG_JOB_BOOT_PATH_BYTES`), NUL-terminated and zero after the terminator.

@@ -1478,6 +1478,8 @@ test_wrap_settings(void)
 	options.erofs_addressing = defaults.erofs_addressing;
 	options.erofs_metabox = defaults.erofs_metabox;
 	options.case_sensitive = defaults.case_sensitive;
+	options.ufs_block_bytes = defaults.ufs_block_bytes;
+	options.ufs_bytes_per_inode = defaults.ufs_bytes_per_inode;
 	options.layers = defaults.layers;
 	options.inputs = defaults.inputs;
 	bcopy(defaults.compression, options.compression,

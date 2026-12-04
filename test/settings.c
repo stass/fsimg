@@ -101,7 +101,9 @@ static const member_t write_members[] = {
 	WRITE_MEMBER(iso_effective_set, bool),
 	WRITE_MEMBER(erofs_compression, fsimg_erofs_compression_t),
 	WRITE_MEMBER(erofs_addressing, uint32_t),
-	WRITE_MEMBER(erofs_metabox, fsimg_erofs_metabox_t)
+	WRITE_MEMBER(erofs_metabox, fsimg_erofs_metabox_t),
+	WRITE_MEMBER(ufs_block_bytes, uint32_t),
+	WRITE_MEMBER(ufs_bytes_per_inode, uint32_t)
 };
 
 static const member_t read_members[] = {
@@ -381,6 +383,15 @@ test_masks_and_files(void)
 		found++;
 	}
 	CHECK(found == 3);
+	found = 0;
+	for (size_t i = 0; i < slice->count; i++) {
+		if (slice->rows[i].support != FSIMG_SETTING_UFS)
+			continue;
+		CHECK(strcmp(slice->rows[i].key, "block") == 0 ||
+		    strcmp(slice->rows[i].key, "density") == 0);
+		found++;
+	}
+	CHECK(found == 2);
 	/* Every bit a registered format declares has its row. */
 	covered = 0;
 	for (size_t i = 0; i < slice->count; i++)
@@ -1469,7 +1480,10 @@ test_registered_writers_refuse_unsupported_settings(void)
 		    { .erofs_addressing = 48 } },
 		{ "metabox", FSIMG_SETTING_EROFS,
 		    { .erofs_metabox = FSIMG_EROFS_METABOX_PLAIN } },
-		{ "case", FSIMG_SETTING_CASE_SENSITIVE, { .case_sensitive = true } }
+		{ "case", FSIMG_SETTING_CASE_SENSITIVE, { .case_sensitive = true } },
+		{ "block", FSIMG_SETTING_UFS, { .ufs_block_bytes = 32768 } },
+		{ "density", FSIMG_SETTING_UFS,
+		    { .ufs_bytes_per_inode = 8192 } }
 	};
 	fsimg_ctx_t *ctx;
 	fsimg_writer_t *writer;
@@ -1513,6 +1527,9 @@ test_registered_writers_refuse_unsupported_settings(void)
 			    cases[i].options.erofs_addressing;
 			options.erofs_metabox = cases[i].options.erofs_metabox;
 			options.case_sensitive = cases[i].options.case_sensitive;
+			options.ufs_block_bytes = cases[i].options.ufs_block_bytes;
+			options.ufs_bytes_per_inode =
+			    cases[i].options.ufs_bytes_per_inode;
 			status = fsimg_writer_new(ctx, info.name, &options,
 			    &writer, &error);
 			if (status != FSIMG_EINVAL ||

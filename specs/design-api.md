@@ -623,6 +623,13 @@ EROFS has three typed fields under `FSIMG_SETTING_EROFS`:
 [EROFS driver design](design-erofs-driver.md#writer-settings) states their
 rules.
 
+UFS has two typed fields under `FSIMG_SETTING_UFS`: `ufs_block_bytes`, the
+block size, 0 or a power of two from 4096 to 65536, and
+`ufs_bytes_per_inode`, 0 or a count from the fragment size to `2^31 - 1`;
+zero selects each default. The fragment size is `allocation_unit_bytes`.
+The [UFS driver design](design-ufs-driver.md#writer-settings) states their
+rules.
+
 `next()` validates a directory's effective lookup namespace through the bounded
 preparation specified in [prepared directories](design-directories.md) before
 exposing its children. Duplicate/case-equivalent names and FAT alias collisions

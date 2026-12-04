@@ -498,6 +498,12 @@ erofs_addressing (32 or 48, zero selecting 32) and erofs_metabox
 .Pq Dv FSIMG_EROFS_METABOX_NONE , Dv FSIMG_EROFS_METABOX_PLAIN No or Dv FSIMG_EROFS_METABOX_LZ4
 are declared by FSIMG_SETTING_EROFS; writer construction rejects a
 non-default value for any other format with FSIMG_EINVAL.
+The UFS settings ufs_block_bytes, the block size (zero, or a power of two
+from 4096 to 65536 that is 1, 2, 4 or 8 fragments), and
+ufs_bytes_per_inode (zero, or from the fragment size to 2147483647) are
+declared by FSIMG_SETTING_UFS, with allocation_unit_bytes the fragment
+size; zero selects each default, and writer construction rejects a
+non-default value for any other format with FSIMG_EINVAL.
 Under
 .Dv FSIMG_EROFS_METABOX_PLAIN
 or

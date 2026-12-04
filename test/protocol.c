@@ -21,19 +21,19 @@ enum {
 	 */
 	CASE_SENSITIVE = 1001,
 	INODE_CAPACITY = 1008,
-	PLACEMENT_COUNT = 5143,
-	PLACEMENT_RECORDS = 5151,
+	PLACEMENT_COUNT = 5159,
+	PLACEMENT_RECORDS = 5167,
 	PLACEMENT_RECORD_BYTES = 1033,
 	PLACEMENT_PATH_BYTES = 1025,
 	/* The read selection closes the record: the volume index, one byte of
 	 * presence bits, the snapshot name's length and its bytes.
 	 */
-	VOLUME_INDEX = 13415,
-	READ_FLAGS = 13423,
-	SNAPSHOT_LENGTH = 13424,
-	SNAPSHOT_NAME = 13425,
+	VOLUME_INDEX = 13431,
+	READ_FLAGS = 13439,
+	SNAPSHOT_LENGTH = 13440,
+	SNAPSHOT_NAME = 13441,
 	SNAPSHOT_NAME_BYTES = 255,
-	JOB_BYTES = 13680
+	JOB_BYTES = 13696
 };
 
 static void test_frame_splits(uint32_t);
@@ -1132,7 +1132,8 @@ test_job_mountpoint(void)
 	uint64_t selection;
 	unsigned capabilities;
 
-	CHECK(PLACEMENT_COUNT == PRESENT + 8 + 6 * 8 + 2 + 6 + 24 + 2080 + 24 + 357 + 3 * 8);
+	CHECK(PLACEMENT_COUNT == PRESENT + 8 + 6 * 8 + 2 + 6 + 24 + 2080 + 24 +
+	    357 + 3 * 8 + 2 * 8);
 	memset(longest, 'm', FIELD - 1);
 	memset(longer, 'm', FIELD);
 	fsimg_worker_request_init(&request);
@@ -2115,7 +2116,7 @@ test_image_records(void)
 static void
 test_job_device_input(void)
 {
-	enum { KIND = PLACEMENT_COUNT - 3 * 8 - 24 - 357, LENGTH = KIND + 8,
+	enum { KIND = PLACEMENT_COUNT - 2 * 8 - 3 * 8 - 24 - 357, LENGTH = KIND + 8,
 	    QUANTUM = LENGTH + 8, CAPABILITIES = 23 * 8 };
 	static const struct {
 		unsigned offset;
@@ -2345,7 +2346,7 @@ test_job_erofs_settings_roundtrip_and_reject_invalid_wire_values(void)
 	uint64_t selection;
 	unsigned capabilities;
 
-	CHECK(PLACEMENT_COUNT == METABOX + 8);
+	CHECK(PLACEMENT_COUNT == METABOX + 3 * 8);
 	fsimg_worker_request_init(&request);
 	request.kind = FSIMG_JOB_CREATE;
 	request.root_paths = image_root;
@@ -2378,6 +2379,55 @@ test_job_erofs_settings_roundtrip_and_reject_invalid_wire_values(void)
 	CHECK(fsimg_job_decode(raw, sizeof(raw), &decoded, &selection,
 	    &capabilities, NULL) == FSIMG_EINVAL);
 	fsimg_store_le64(raw + METABOX, request.write.erofs_metabox);
+	CHECK(fsimg_job_decode(raw, sizeof(raw), &decoded, &selection,
+	    &capabilities, NULL) == FSIMG_OK);
+}
+
+/* The UFS settings are two 64-bit fields after the EROFS settings: the
+ * block size and the bytes per inode.
+ */
+static void
+test_job_ufs_settings_roundtrip_and_reject_invalid_wire_values(void)
+{
+	enum { BLOCK = 5143, DENSITY = 5151 };
+	static const struct {
+		uint32_t block;
+		uint32_t density;
+	} cases[] = {
+		{ 0, 0 }, { 4096, 4096 }, { 65536, INT32_MAX },
+		{ UINT32_MAX, UINT32_MAX }
+	};
+	fsimg_worker_request_t request, decoded;
+	unsigned char raw[FSIMG_JOB_BYTES];
+	uint64_t selection;
+	unsigned capabilities;
+
+	CHECK(PLACEMENT_COUNT == DENSITY + 8);
+	fsimg_worker_request_init(&request);
+	request.kind = FSIMG_JOB_CREATE;
+	request.root_paths = image_root;
+	request.root_count = 1;
+	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+		request.write.ufs_block_bytes = cases[i].block;
+		request.write.ufs_bytes_per_inode = cases[i].density;
+		memset(raw, 0xa5, sizeof(raw));
+		CHECK(fsimg_job_encode(&request, raw, NULL) == FSIMG_OK);
+		CHECK(fsimg_load_le64(raw + BLOCK) == cases[i].block);
+		CHECK(fsimg_load_le64(raw + DENSITY) == cases[i].density);
+		CHECK(fsimg_job_decode(raw, sizeof(raw), &decoded, &selection,
+		    &capabilities, NULL) == FSIMG_OK);
+		CHECK(decoded.write.ufs_block_bytes == cases[i].block);
+		CHECK(decoded.write.ufs_bytes_per_inode == cases[i].density);
+	}
+	CHECK(fsimg_job_encode(&request, raw, NULL) == FSIMG_OK);
+	fsimg_store_le64(raw + BLOCK, (uint64_t)UINT32_MAX + 1);
+	CHECK(fsimg_job_decode(raw, sizeof(raw), &decoded, &selection,
+	    &capabilities, NULL) == FSIMG_EINVAL);
+	fsimg_store_le64(raw + BLOCK, request.write.ufs_block_bytes);
+	fsimg_store_le64(raw + DENSITY, (uint64_t)UINT32_MAX + 1);
+	CHECK(fsimg_job_decode(raw, sizeof(raw), &decoded, &selection,
+	    &capabilities, NULL) == FSIMG_EINVAL);
+	fsimg_store_le64(raw + DENSITY, request.write.ufs_bytes_per_inode);
 	CHECK(fsimg_job_decode(raw, sizeof(raw), &decoded, &selection,
 	    &capabilities, NULL) == FSIMG_OK);
 }
@@ -3157,6 +3207,7 @@ main(int argc, char **argv)
 	test_plan_geometry_record();
 	test_job_xz_settings_roundtrip_and_reject_invalid_wire_values();
 	test_job_erofs_settings_roundtrip_and_reject_invalid_wire_values();
+	test_job_ufs_settings_roundtrip_and_reject_invalid_wire_values();
 	test_xz_unverified_record_requires_verified_xz();
 	test_job_minimize_flag();
 	test_job_qnx6_settings();

@@ -140,6 +140,11 @@ static const fsimg_setting_choice_t erofs_metabox_choices[] = {
 	{ "lz4", { .erofs_metabox = FSIMG_EROFS_METABOX_LZ4 } },
 	{ NULL, { 0 } }
 };
+static const fsimg_setting_choice_t ufs_block_choices[] = {
+	{ "4096", { .u32 = 4096 } }, { "8192", { .u32 = 8192 } },
+	{ "16384", { .u32 = 16384 } }, { "32768", { .u32 = 32768 } },
+	{ "65536", { .u32 = 65536 } }, { NULL, { 0 } }
+};
 static const fsimg_setting_choice_t endian_choices[] = {
 	{ "little", { .byte_order = FSIMG_BYTE_ORDER_LITTLE } },
 	{ "big", { .byte_order = FSIMG_BYTE_ORDER_BIG } }, { NULL, { 0 } }
@@ -194,6 +199,10 @@ static const fsimg_setting_choice_t xz_check_choices[] = {
  * their range the driver's. The pointer texts and the dates are this
  * table's alone: the writer copies each text row, and the command's job
  * record carries the descriptor rows, by walking it.
+ * block and density, the UFS block size and bytes per inode, are byte
+ * quantities: the command accepts only the five block sizes, and a density
+ * up to INT32_MAX; the UFS writer checks both against the fragment size,
+ * allocation_unit_bytes, which no row can see.
  */
 static const fsimg_setting_t filesystem_rows[] = {
 	{ .key = "sector", U32(RECORD_WRITE, sector_bytes),
@@ -303,7 +312,14 @@ static const fsimg_setting_t filesystem_rows[] = {
 	{ .key = "metabox", EROFS_METABOX(RECORD_WRITE, erofs_metabox),
 	    .syntax = FSIMG_SYNTAX_CHOICE, .choices = erofs_metabox_choices,
 	    .initial = { .erofs_metabox = FSIMG_EROFS_METABOX_NONE },
-	    .scope = FSIMG_SCOPE_WRITE, .support = FSIMG_SETTING_EROFS }
+	    .scope = FSIMG_SCOPE_WRITE, .support = FSIMG_SETTING_EROFS },
+	{ .key = "block", U32(RECORD_WRITE, ufs_block_bytes),
+	    .syntax = FSIMG_SYNTAX_BYTES, .choices = ufs_block_choices,
+	    .max = UINT32_MAX, .nonzero = true,
+	    .scope = FSIMG_SCOPE_WRITE, .support = FSIMG_SETTING_UFS },
+	{ .key = "density", U32(RECORD_WRITE, ufs_bytes_per_inode),
+	    .syntax = FSIMG_SYNTAX_BYTES, .max = INT32_MAX, .nonzero = true,
+	    .scope = FSIMG_SCOPE_WRITE, .support = FSIMG_SETTING_UFS }
 };
 
 /*

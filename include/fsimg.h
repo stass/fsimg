@@ -982,6 +982,16 @@ typedef struct fsimg_write_options {
 	fsimg_erofs_compression_t erofs_compression;
 	uint32_t	 erofs_addressing;
 	fsimg_erofs_metabox_t erofs_metabox;
+	/* FSIMG_SETTING_UFS: the UFS geometry, with allocation_unit_bytes the
+	 * fragment size. ufs_block_bytes is the block size, a power of two
+	 * from 4096 to 65536 that spans 1, 2, 4 or 8 fragments;
+	 * ufs_bytes_per_inode is the data bytes per inode, from the fragment
+	 * size to 2^31 - 1. Zero selects the defaults: a block of eight
+	 * fragments, at most 32768 and at least the fragment, and two
+	 * fragments per inode.
+	 */
+	uint32_t	 ufs_block_bytes;
+	uint32_t	 ufs_bytes_per_inode;
 	/* FSIMG_SETTING_CASE_SENSITIVE: the volume's name comparison, the APFS
 	 * volume personality; false, the default, compares names
 	 * case-insensitively.
@@ -1306,6 +1316,8 @@ typedef struct fsimg_volume_info {
 #define FSIMG_SETTING_SNAPSHOT 0x2000u
 /* case_sensitive. */
 #define FSIMG_SETTING_CASE_SENSITIVE 0x4000u
+/* ufs_block_bytes and ufs_bytes_per_inode. */
+#define FSIMG_SETTING_UFS 0x8000u
 
 typedef struct fsimg_format_info {
 	char		 name[16];

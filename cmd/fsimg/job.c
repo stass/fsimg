@@ -61,14 +61,15 @@
  * empty text and a zero date are values; and six zero bytes. The EROFS
  * settings follow as eight bytes each: the compression
  * (fsimg_erofs_compression_t), the addressing width and the metadata box
- * (fsimg_erofs_metabox_t). The fixed file placements follow: the
- * count as eight bytes, then FSIMG_PLACEMENT_MAX records of an eight-byte
- * offset and a path in FSIMG_JOB_BOOT_PATH_BYTES, NUL-terminated and zero
- * after the terminator; a path is never empty, so the count is the
- * presence, and every record past the count is all zero. The read
- * selection closes the record: the volume index as eight bytes, one byte
- * whose bit says the index is set, since index 0 is a value, then the
- * snapshot name's length as one byte and the name in
+ * (fsimg_erofs_metabox_t). The UFS settings follow as eight bytes each:
+ * the block size and the bytes per inode. The fixed file placements
+ * follow: the count as eight bytes, then FSIMG_PLACEMENT_MAX records of
+ * an eight-byte offset and a path in FSIMG_JOB_BOOT_PATH_BYTES,
+ * NUL-terminated and zero after the terminator; a path is never empty,
+ * so the count is the presence, and every record past the count is all
+ * zero. The read selection closes the record: the volume index as eight
+ * bytes, one byte whose bit says the index is set, since index 0 is a
+ * value, then the snapshot name's length as one byte and the name in
  * FSIMG_JOB_SNAPSHOT_BYTES, zero past its length; a name is never empty,
  * so the length is the presence, and it holds no NUL. The texts and
  * dates are the descriptor rows of the settings table, in its order, so
@@ -169,7 +170,9 @@ typedef enum job_string_field {
 	JOB_EROFS_COMPRESSION_OFFSET = JOB_ISO_RESERVED + 6,
 	JOB_EROFS_ADDRESSING_OFFSET = JOB_EROFS_COMPRESSION_OFFSET + 8,
 	JOB_EROFS_METABOX_OFFSET = JOB_EROFS_ADDRESSING_OFFSET + 8,
-	JOB_PLACEMENT_COUNT_OFFSET = JOB_EROFS_METABOX_OFFSET + 8,
+	JOB_UFS_BLOCK_OFFSET = JOB_EROFS_METABOX_OFFSET + 8,
+	JOB_UFS_DENSITY_OFFSET = JOB_UFS_BLOCK_OFFSET + 8,
+	JOB_PLACEMENT_COUNT_OFFSET = JOB_UFS_DENSITY_OFFSET + 8,
 	JOB_PLACEMENTS_OFFSET = JOB_PLACEMENT_COUNT_OFFSET + 8,
 	/* A size, not an offset: one placement record, its offset and then
 	 * its path.
@@ -1190,6 +1193,10 @@ fsimg_job_encode(const fsimg_worker_request_t *request, unsigned char *raw,
 	    request->write.erofs_addressing);
 	fsimg_store_le64(raw + JOB_EROFS_METABOX_OFFSET,
 	    (uint64_t)request->write.erofs_metabox);
+	fsimg_store_le64(raw + JOB_UFS_BLOCK_OFFSET,
+	    request->write.ufs_block_bytes);
+	fsimg_store_le64(raw + JOB_UFS_DENSITY_OFFSET,
+	    request->write.ufs_bytes_per_inode);
 	fsimg_store_le64(raw + JOB_BOOT_LOAD_OFFSET,
 	    request->write.boot_load_sectors);
 	if (request->write.boot_bios != NULL) {
@@ -1295,6 +1302,8 @@ fsimg_job_decode(const unsigned char *raw, uint32_t length,
 	    fsimg_load_le64(raw + JOB_EROFS_ADDRESSING_OFFSET) > UINT32_MAX ||
 	    fsimg_load_le64(raw + JOB_EROFS_METABOX_OFFSET) >
 	    FSIMG_EROFS_METABOX_LZ4 ||
+	    fsimg_load_le64(raw + JOB_UFS_BLOCK_OFFSET) > UINT32_MAX ||
+	    fsimg_load_le64(raw + JOB_UFS_DENSITY_OFFSET) > UINT32_MAX ||
 	    fsimg_load_le64(raw + JOB_BOOT_LOAD_OFFSET) > UINT32_MAX ||
 	    (raw[JOB_BOOT_PRESENT] & ~(JOB_BOOT_BIOS | JOB_BOOT_EFI)) != 0 ||
 	    !string_field_valid(raw + JOB_BOOT_BIOS_OFFSET,
@@ -1427,6 +1436,10 @@ fsimg_job_decode(const unsigned char *raw, uint32_t length,
 	    (uint32_t)fsimg_load_le64(raw + JOB_EROFS_ADDRESSING_OFFSET);
 	request->write.erofs_metabox = (fsimg_erofs_metabox_t)
 	    fsimg_load_le64(raw + JOB_EROFS_METABOX_OFFSET);
+	request->write.ufs_block_bytes =
+	    (uint32_t)fsimg_load_le64(raw + JOB_UFS_BLOCK_OFFSET);
+	request->write.ufs_bytes_per_inode =
+	    (uint32_t)fsimg_load_le64(raw + JOB_UFS_DENSITY_OFFSET);
 	request->write.boot_load_sectors =
 	    (uint32_t)fsimg_load_le64(raw + JOB_BOOT_LOAD_OFFSET);
 	decode_boot_path(raw, JOB_BOOT_BIOS_OFFSET, JOB_BOOT_BIOS,

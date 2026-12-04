@@ -133,6 +133,7 @@ Public option initialization and catalogue default tests agree on these values:
 | ISO volume dates | Absent: the `_set` flag false and the seconds zero |
 | ISO view (read) | `FSIMG_ISO_VIEW_AUTO`, zero |
 | EROFS compression, addressing and metadata box | `FSIMG_EROFS_COMPRESSION_NONE`, zero requesting 32-bit addressing, and `FSIMG_EROFS_METABOX_NONE` |
+| UFS block size and bytes per inode | Zero each, requesting the format's defaults: a block of eight fragments, at most 32768 and at least the fragment, and two fragments per inode |
 | File input | `NULL` |
 
 Default tests compare typed values. They never compare entire native structures
@@ -173,8 +174,8 @@ The finite syntax classes cover the existing grammar:
 
 | Class | Examples and conversion |
 | --- | --- |
-| Byte quantity | `sector`, `cluster`, `gpt:disk`, chunk and alignment sizes; checked CLI unit syntax, then destination range |
-| Decimal count | `inodes`, `root`, `volume`, `level`, `addressing=32|48`, `bootload`, compression levels, `ifsboot:machine`; per-key zero allowance and range |
+| Byte quantity | `sector`, `cluster`, `block` (a power of two from 4096 to 65536), `density`, `gpt:disk`, chunk and alignment sizes; checked CLI unit syntax, then destination range |
+| Decimal count | `inodes`, `root`, `volume`, `level`, `addressing=32\|48`, `bootload`, compression levels, `ifsboot:machine`; per-key zero allowance and range |
 | Hexadecimal 32-bit value | `mbr:id` and boot addresses; `0x` or `0X` and one through eight hexadecimal digits |
 | Boolean | Exactly `yes` or `no` |
 | Named choice | `endian=little|big`, `case=insensitive|sensitive`, `dmg:compress=zlib|none`, `ifsboot:compress=lzo|none`, `oem=cp437`, `view=auto|rockridge|joliet|primary`, `compression=none|lz4`, `metabox=none|plain|lz4` |
