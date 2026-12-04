@@ -102,10 +102,11 @@ runs in one root shell that opens the unit, checks with `mdconfig -lv` that
 it is backed by the copy, and runs the command while still holding the unit
 open: an open `md` unit cannot be detached without force, so the unit
 checked is the unit acted on. Its own detach checks the backing file the
-same way but holds nothing, so it is a plain `mdconfig -d` that the kernel
-refuses while a mount, swap or GEOM consumer uses the unit. No step takes
+same way before each attempt but holds nothing, so it is a plain
+`mdconfig -d` that the kernel refuses while a mount, swap or GEOM consumer
+uses the unit. No step takes
 a device name. On exit, failure, `SIGINT`, `SIGTERM`, `SIGHUP` or
-`SIGPIPE` it unmounts its unit and detaches it under the same rule, then
+`SIGPIPE` it unmounts its unit and detaches it under the same rules, then
 removes the run directory; when a unit or mount remains it keeps the
 directory, names it and exits non-zero. Its header comment gives the full
 interface.

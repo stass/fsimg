@@ -312,14 +312,15 @@ module UfsCapture
     raise caught == "INT" ? Interrupt : SignalException.new(caught)
   end
 
-  # Waits for PID, polling, and sends it the signal the block names once
-  # the block names one.
+  # Waits for PID and sends it the signal the block names once the block
+  # names one. It polls rather than blocking in wait2 so that the signal is
+  # always sent before the reap: an unreaped PID cannot be reused.
   def reap(pid)
-    sent = nil
+    forwarded = false
     loop do
-      if (name = yield) && !sent
+      if !forwarded && (name = yield)
         Process.kill(name, pid)
-        sent = name
+        forwarded = true
       end
       done = Process.wait2(pid, Process::WNOHANG)
       return done.last if done

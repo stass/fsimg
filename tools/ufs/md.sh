@@ -37,22 +37,24 @@
 # file (record, copy, -o) refuse an existing one, write it as the invoking
 # user, not as root, and remove it again when they fail.
 #
-# Ownership. The unit is md.sh's own by one rule, which every privileged
-# command after the attach follows, cleanup included: the command runs in a
-# root shell (ON_UNIT below) that first opens /dev/UNIT, then checks with
-# "mdconfig -lv" that UNIT is backed by the copy, and runs the command while
-# it still holds the unit open. An open md unit cannot be detached without
-# force, so the unit checked is the unit acted on. md.sh's own detach holds
-# nothing, so it is a plain one the kernel refuses while the unit is in use
-# (DETACH below).
+# Ownership. The unit is md.sh's own by two rules, which every privileged
+# command after the attach follows, cleanup included. (a) A command that
+# acts on the unit runs in a root shell (ON_UNIT below) that first opens
+# /dev/UNIT, then checks with "mdconfig -lv" that UNIT is backed by the
+# copy, and runs the command while it still holds the unit open. An open md
+# unit cannot be detached without force, so the unit checked is the unit
+# acted on. (b) The detach (DETACH below) makes the same check before each
+# attempt but holds nothing, so it is a plain detach, which the kernel
+# refuses while a mount, swap or GEOM consumer uses the unit.
 # md.sh picks UNIT before attaching (the first unused number from 100 + PID
 # mod 900 up, clear of the low numbers mdconfig hands out and usually of
 # other md.sh runs), so it knows its unit even when an interrupt ends the
 # attach; a number taken meanwhile fails the attach and the run. Only
 # another root process detaching the unit between two steps and attaching
 # another file under its number could make a check open a device that is
-# not md.sh's, and the check then refuses it; between DETACH's check and
-# its detach, the same reuse would detach that other, idle unit.
+# not md.sh's, and the check then refuses it; between one of DETACH's
+# checks and the detach that follows it, the same reuse would detach that
+# other, idle unit.
 #
 # Reach. No option or step takes a device name. Tool-step arguments may not
 # contain "/", and newfs, tunefs and growfs each take exactly one operand,
@@ -69,7 +71,7 @@
 #
 # On exit, failure, or SIGINT, SIGTERM, SIGHUP or SIGPIPE, md.sh unmounts its
 # unit from its mount point, forcibly if need be, and detaches it, under the
-# same rule. It removes the run directory only when nothing is mounted
+# same rules. It removes the run directory only when nothing is mounted
 # beneath it and no unit is backed by its copy; otherwise it names the
 # directory and exits non-zero. A SIGKILL leaves the unit and directory for
 # the user to clean up.
@@ -99,24 +101,31 @@ ROOT_PATH=/sbin:/bin:/usr/sbin:/usr/bin
 # Root shell programs, inline so that no file a root shell runs can be
 # swapped. Paths and names reach them as arguments, never as shell text.
 
-# Every privileged command after the attach: ON_UNIT UNIT COPY COMMAND...
-# opens UNIT, checks that it is backed by COPY, and runs COMMAND in / while
-# still holding UNIT open (COMMAND itself does not get the descriptor). Its
-# status is COMMAND's, or non-zero when the open or the check fails.
-ON_UNIT='
+# CHECK_UNIT, the start of both programs below: takes UNIT and COPY from the
+# arguments, changes to / and defines check_unit, which succeeds when
+# "mdconfig -lv" shows UNIT as a vnode unit backed by COPY.
+CHECK_UNIT='
 unit=$1 copy=$2
 shift 2
 cd / || exit 1
-exec 3</dev/"$unit" || exit 1
-line=$(mdconfig -lv -u "$unit") || exit 1
-IFS=$(printf "\t") read -r name type size file label <<EOF
+check_unit() {
+	line=$(mdconfig -lv -u "$unit") || return 1
+	IFS=$(printf "\t") read -r name type size file label <<EOF
 $line
 EOF
-if [ "$name" != "$unit" ] || [ "$type" != vnode ] || [ "$file" != "$copy" ]
-then
+	[ "$name" = "$unit" ] && [ "$type" = vnode ] && [ "$file" = "$copy" ] &&
+	    return
 	echo "md.sh: $unit is not backed by $copy" >&2
-	exit 1
-fi
+	return 1
+}'
+
+# A command that acts on the unit: ON_UNIT UNIT COPY COMMAND...
+# opens UNIT, checks that it is backed by COPY, and runs COMMAND in / while
+# still holding UNIT open (COMMAND itself does not get the descriptor). Its
+# status is COMMAND's, or non-zero when the open or the check fails.
+ON_UNIT="$CHECK_UNIT"'
+exec 3</dev/"$unit" || exit 1
+check_unit || exit 1
 # The exit keeps COMMAND from being the last command, which sh would exec
 # in place of this shell, dropping the descriptor.
 "$@" 3<&-
@@ -126,22 +135,18 @@ exit'
 # holds no descriptor, so the detach is a plain one and the kernel refuses
 # it while anything uses the unit: a mount, swap or GEOM consumer under any
 # name, such as /dev/ufs/LABEL. GEOM tasting a unit after a writer closes it
-# keeps it busy for a moment, so DETACH tries once more a second later.
-DETACH='
-unit=$1 copy=$2
-cd / || exit 1
-line=$(mdconfig -lv -u "$unit") || exit 1
-IFS=$(printf "\t") read -r name type size file label <<EOF
-$line
-EOF
-if [ "$name" != "$unit" ] || [ "$type" != vnode ] || [ "$file" != "$copy" ]
-then
-	echo "md.sh: $unit is not backed by $copy" >&2
-	exit 1
-fi
-mdconfig -d -u "$unit" 2>/dev/null && exit
-sleep 1
-exec mdconfig -d -u "$unit"'
+# keeps it busy for a moment, so DETACH tries up to five times a second
+# apart, checking the unit before each attempt; the last attempt's error is
+# shown.
+DETACH="$CHECK_UNIT"'
+for try in 1 2 3 4 5; do
+	check_unit || exit 1
+	if [ "$try" = 5 ]; then
+		exec mdconfig -d -u "$unit"
+	fi
+	mdconfig -d -u "$unit" 2>/dev/null && exit
+	sleep 1
+done'
 
 ROOT_STEP='cd -- "$1" && exec /bin/sh -euc "$2"'
 RECORD_TREE='cd -- "$1" && exec find -s . -exec /bin/sh -c "$2" sh {} +'
