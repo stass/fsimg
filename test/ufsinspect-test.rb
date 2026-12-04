@@ -3,9 +3,12 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Stanislav Sedov <stas@deglitch.com>
 
+require "fileutils"
 require "minitest/autorun"
 require "open3"
 require "rbconfig"
+require "stringio"
+require "tmpdir"
 require_relative "../tools/ufs/ufsinspect"
 
 class UfsInspectTest < Minitest::Test
@@ -15,6 +18,23 @@ class UfsInspectTest < Minitest::Test
   MemoryVolume = Data.define(:bytes) do
     def fits?(offset, length) = offset >= 0 && offset + length <= bytes.bytesize
     def read(offset, length) = bytes.byteslice(offset, length)
+  end
+
+  # Count actual byte reads, including inode and attribute reads.
+  class CountingVolume
+    attr_reader :reads
+
+    def initialize(bytes)
+      @volume = MemoryVolume.new(bytes:)
+      @reads = Hash.new(0)
+    end
+
+    def fits?(offset, length) = @volume.fits?(offset, length)
+
+    def read(offset, length)
+      @reads[[offset, length]] += 1
+      @volume.read(offset, length)
+    end
   end
 
   def test_crc32c_returns_the_uncomplemented_check_register
@@ -216,7 +236,151 @@ class UfsInspectTest < Minitest::Test
     assert Findings::NONE.empty?
   end
 
+  def test_many_parents_read_a_directory_with_the_wrong_dotdot_only_once
+    parents = (3..10).to_a
+    shared = 11
+    directories = { 2 => directory_records([[2, "."], [2, ".."], *parents.map { [_1, "p#{_1}"] }]),
+                    shared => directory_records([[shared, "."], [2, ".."]]) }
+    parents.each do |ino|
+      directories[ino] = directory_records([[ino, "."], [2, ".."], [shared, "d"]])
+    end
+    volume, census = directory_volume(directories)
+    out = StringIO.new
+
+    Namespace.new(volume:, geo: geometry, census:, report: reporter(out)).walk
+
+    assert_equal 1, volume.reads.fetch([geometry.bytes(256 + shared * 8), 512])
+    assert_equal parents.size - 1, out.string.lines.grep(/is entered a second time/).size
+    assert_includes out.string, "the second record is not .. naming"
+  end
+
+  def test_directory_problems_precede_incomplete_when_the_record_budget_runs_out
+    # The third record is decoded before the bad framing in the same chunk;
+    # charging it exhausts the budget without discarding the framing problem.
+    chunk = directory_records([[2, "."], [2, ".."], [3, "child"], [4, "broken"]])
+    chunk[40 + 4, 2] = [3].pack("S<")
+    volume, census = directory_volume({ 2 => chunk })
+    out = StringIO.new
+    namespace = Namespace.new(volume:, geo: geometry, census:, report: reporter(out))
+    namespace.instance_variable_set(:@records_left, 2)
+
+    namespace.walk
+
+    lines = out.string.lines
+    problem = lines.index { _1.start_with?("problem:") && _1.include?("length 3") }
+    incomplete = lines.index { _1.start_with?("incomplete:") }
+    refute_nil problem, out.string
+    refute_nil incomplete, out.string
+    assert_operator problem, :<, incomplete
+  end
+
+  def test_tree_reads_a_hard_linked_inodes_attributes_once
+    volume, census, entries = attributed_tree
+    tree = Tree.new(volume:, geo: geometry, census:, report: reporter(StringIO.new))
+
+    lines = tree_lines(tree, entries).drop(1)
+
+    assert_equal 1, volume.reads.fetch([geometry.bytes(256), 512])
+    expected = "\"user.x\"=#{Digest::SHA256.hexdigest('value')}"
+    assert_equal [expected, expected], lines.map { _1.split("\t")[10] }
+    assert_equal ["link0", "link0"], lines.map { _1.split("\t")[9] }
+  end
+
+  def test_tree_charges_the_attribute_column_for_every_hard_link_name
+    volume, census, entries = attributed_tree
+    out = StringIO.new
+    tree = Tree.new(volume:, geo: geometry, census:, report: reporter(out))
+    # Exactly one column fits; the second name must be charged too.
+    column_bytes = "\"user.x\"=#{Digest::SHA256.hexdigest('value')}".bytesize
+    tree.instance_variable_set(:@left, { hash: 0, columns: column_bytes })
+
+    lines = tree_lines(tree, entries).drop(1)
+
+    refute_includes lines.first, "unlisted"
+    assert_includes lines.last.split("\t")[10], "unlisted"
+    assert_equal 1, out.string.lines.grep(/incomplete: tree: the column budget/).size
+    assert_equal 1, volume.reads.fetch([geometry.bytes(256), 512])
+  end
+
+  def test_tree_yields_the_first_line_before_reading_the_next_inode
+    volume, census, entries = attributed_tree
+    tree = Tree.new(volume:, geo: geometry, census:, report: reporter(StringIO.new))
+    assert tree.respond_to?(:each_line), "tree must provide streaming each_line"
+
+    tree.each_line(entries) do |line|
+      assert_includes line, '"/"'
+      # census_for read inode 3 once during setup.
+      assert_equal 1, volume.reads[[geometry.inode_byte(3), geometry.inode_bytes]]
+      break
+    end
+  end
+
   private
+
+  def reporter(out) = Reporter.new(out:, checks_only: true)
+
+  def inode_bytes(values)
+    raw = "\0".b * 256
+    values.each do |name, value|
+      field = DI2_FIELDS.find { _1.name == name }
+      raw[field.offset, field.size] = Array(value).pack(TYPES.fetch(field.type).first + "*")
+    end
+    raw
+  end
+
+  def census_for(volume, inos)
+    census = Census.new(geometry)
+    readable = Bits.new(geometry.inodes)
+    inos.each do |ino|
+      census.add(UfsInspect.read_inode(volume, geometry, ino))
+      readable.set(ino)
+    end
+    census.settle(readable)
+    census
+  end
+
+  # One chunk, with the final record filling its remainder.
+  def directory_records(records)
+    records.each_with_index.map do |(ino, name), index|
+      offset = records.take(index).sum { roundup(9 + _1.last.bytesize, 4) }
+      length = index == records.size - 1 ? 512 - offset : roundup(9 + name.bytesize, 4)
+      ([ino, length, 4, name.bytesize].pack("L<S<CC") + name.b + "\0".b).ljust(length, "\0")
+    end.join.b
+  end
+
+  def directory_volume(directories)
+    bytes = "\0".b * geometry.bytes(512)
+    directories.each do |ino, data|
+      address = 256 + ino * 8
+      raw = inode_bytes(di_mode: IFDIR | 0o755, di_nlink: 2, di_size: data.bytesize,
+                        di_db: [address] + [0] * 11)
+      bytes[geometry.inode_byte(ino), 256] = raw
+      bytes[geometry.bytes(address), data.bytesize] = data
+    end
+    volume = CountingVolume.new(bytes)
+    [volume, census_for(volume, directories.keys)]
+  end
+
+  def attributed_tree
+    bytes = "\0".b * geometry.bytes(264)
+    bytes[geometry.inode_byte(2), 256] = inode_bytes(di_mode: IFDIR | 0o755, di_nlink: 2)
+    bytes[geometry.inode_byte(3), 256] = inode_bytes(di_mode: IFREG | 0o644, di_nlink: 2,
+                                                    di_extsize: 16, di_extb: [256, 0])
+    bytes[geometry.bytes(256), 16] = [16, 1, 3, 1].pack("L<CCC") + "xvalue\0\0\0".b
+    volume = CountingVolume.new(bytes)
+    entries = [Namespace::Entry.new(parent: nil, name: "".b, ino: 2)] +
+              %w[a b].map { Namespace::Entry.new(parent: 0, name: _1.b, ino: 3) }
+    [volume, census_for(volume, [3]), entries]
+  end
+
+  # Exercise the same rendering assertions against the pre-streaming API too.
+  def tree_lines(tree, entries)
+    return tree.lines(entries) unless tree.respond_to?(:each_line)
+
+    lines = []
+    tree.each_line(entries) { lines << _1 }
+    lines
+  end
 
   def superblock_bytes(values, endian: :little)
     raw = "\0".b * SBLOCK_BYTES
@@ -258,6 +422,76 @@ class UfsInspectTest < Minitest::Test
 
   def directory_chunk(ino: 2, reclen: 512, name: "file", terminator: "\0")
     ([ino, reclen, 8, name.bytesize].pack("L<S<CC") + name.b + terminator.b).ljust(512, "\0")
+  end
+end
+
+class UfsInspectInodePolicyTest < Minitest::Test
+  include UfsInspect
+
+  def test_inode_refuses_an_oversized_symlink_as_the_scan_does
+    with_mutated_inode(name: "s-1023", field: :di_size, value: 1025) do |image, ino|
+      assert_inode_policy(image:, ino:,
+                          line: "unsupported: inode #{ino}: symbolic link target of 1025 bytes")
+    end
+  end
+
+  def test_inode_reports_unread_snapshot_claims_as_the_scan_does
+    with_mutated_inode(name: "empty", field: :di_flags, value: SF_SNAPSHOT) do |image, ino|
+      assert_inode_policy(image:, ino:,
+                          line: "incomplete: inode #{ino} is a snapshot; its claims are not read")
+    end
+  end
+
+  private
+
+  def assert_inode_policy(image:, ino:, line:)
+    tool = File.expand_path("../tools/ufs/ufsinspect.rb", __dir__)
+    scan, scan_err, scan_status = Open3.capture3(RbConfig.ruby, tool, "--summary", image)
+    dump, dump_err, dump_status = Open3.capture3(RbConfig.ruby, tool, "--inode", ino.to_s, image)
+
+    assert_equal 2, scan_status.exitstatus, "#{scan_err}\n#{scan}"
+    assert_includes scan.lines.map(&:chomp), line
+    diagnostics = dump.lines.grep(/^(problem|unsupported|incomplete):/).join
+    assert_equal 2, dump_status.exitstatus, "#{dump_err}\n#{diagnostics}"
+    assert_includes dump.lines.map(&:chomp), line
+  end
+
+  def with_mutated_inode(name:, field:, value:)
+    root = ENV["FSIMG_UFS_FIXTURES"]
+    skip "set FSIMG_UFS_FIXTURES to the captured UFS fixture directory" unless root
+
+    Dir.mktmpdir("ufsinspect-policy-") do |dir|
+      image = File.join(dir, "image.ufs")
+      FileUtils.cp(File.join(root, "ufs2-kinds", "image.ufs"), image)
+      ino = File.open(image, "r+b") do |io|
+        volume = Volume.new(io, base: 0)
+        location = Probe.decide(Probe.candidates(volume)).location
+        sb = Superblock.decode(volume.read(location, SBLOCK_BYTES)).compat(location)
+        geo = Geometry.from(sb)
+        assert geo.ufs2
+        records = []
+        each_content(volume, geo, read_inode(volume, geo, ROOT_INO)) do |piece|
+          piece.bytes.each_slice(DIRBLKSIZ) do |chunk|
+            decoded, broken = parse_chunk(chunk.pack("C*"), base: 0)
+            assert_nil broken
+            records.concat(decoded)
+          end
+        end
+        record = records.find { _1.name == name }
+        refute_nil record, "root directory must name #{name}"
+        inode = read_inode(volume, geo, record.ino)
+        raw = inode.raw.dup
+        layout = DI2_FIELDS.find { _1.name == field }
+        raw[layout.offset, layout.size] = [value].pack(TYPES.fetch(layout.type).first)
+        # Keep the mutation about policy even on fixtures with inode hashes.
+        if sb.keeps_hash?(CK_INODE)
+          raw[DI_CKHASH_OFFSET, 4] = [ckhash(raw, at: DI_CKHASH_OFFSET)].pack("L<")
+        end
+        io.pwrite(raw, geo.inode_byte(record.ino))
+        record.ino
+      end
+      yield image, ino
+    end
   end
 end
 
