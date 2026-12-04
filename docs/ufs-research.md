@@ -284,9 +284,1041 @@ discrimination stays on the design's safe default.
 
 ## Per-experiment observations
 
-One section per experiment E1 to E11 of the plan, naming its fixtures.
+One section per experiment E1 to E11 of [the plan](ufs-plan.md), naming its
+fixtures. Every fixture lives in `$FSIMG_UFS_FIXTURES` on the FreeBSD host,
+as `image.ufs` with its `recipe.txt`, `versions.txt` and, where captured,
+`manifest.txt`, `dumpfs` output and `fsck.txt`. The development host keeps
+copies of the small fixtures and the text files of the others; images of 64
+MiB and more, and the sparse images, stay on the FreeBSD host. The stage
+yields 92 fixtures plus two old-release specimens. In this section "ui" is
+`ufsinspect.rb`, "fsck" is `fsck_ffs -n -f`, and `di_blocks` counts 512-byte
+sectors. Unless a recipe says otherwise a fixture is `newfs` with default
+options on a sparse 64 MiB image, so a plain `newfs -O2` volume has 32768-byte
+blocks and 4096-byte fragments. Every fixture below passes fsck with exit 0
+and ui with no `problem:` line, except where the text names the finding.
+
+### E1 Geometry
+
+Fixtures, all made with `md.sh` and `newfs` unless noted:
+
+* Sizes: `e1-o2-min` (320 KiB, `-O2`), `e1-o1-min` (256 KiB, `-O1`),
+  `e1-o1-224k-invalid` (224 KiB, `-O1`), `e1-o2-64m`, `e1-o1-64m`,
+  `e1-o2-1g`, `e1-o1-1g`, `e1-o2-4t` (4 TiB sparse, `-O2`).
+* Block and fragment pairs, 64 MiB `-O2 -b B -f F`: `e1-o2-b4096-f512`,
+  `-b4096-f4096`, `-b8192-f1024`, `-b8192-f8192`, `-b16384-f2048`,
+  `-b16384-f16384`, `-b32768-f4096`, `-b32768-f32768`, `-b65536-f8192`,
+  `-b65536-f65536`; UFS1 `e1-o1-b65536-f8192` and `e1-o1-b16384-f2048`.
+* Stale superblocks: `e1-o2-stale-o1` (`newfs -O1` then `-O2` on one image)
+  and `e1-o1-stale-o2` (the reverse).
+* makefs, tree of `d/f` and `d/l`: `e1-mk-v1-64m`, `e1-mk-v2-64m`,
+  `e1-mk-v1-1g`, `e1-mk-v2-1g`, `e1-mk-v2-auto` (no `-s`),
+  `e1-mk-v2-b4096-f512`, `e1-mk-v1-auto-invalid` (`-o version=1`, no `-s`,
+  made by hand because a kernel mount of it fails).
+* growfs: `e1-grow-small-pre` (64 MiB, `-b 4096 -f 512`),
+  `e1-grow-small-2g` and `e1-grow-small-8g` (grown to 2 and 8 GiB),
+  `e1-grow-small-2g-used` (200 empty files before the grow),
+  `e1-grow-def-4g` (default geometry grown to 4 GiB), `e1-grow-o1-small-2g`.
+
+#### Geometry of newfs volumes
+
+The default 64 MiB volume (`e1-o2-64m`) has ncg 4, fpg 4104, ipg 2176,
+`fs_sbsize` 4096, `fs_cgsize` 4096, csaddr 176, cssize 4096, `fs_sblockloc`
+and `fs_sblockactualloc` both 65536, `fs_flags` `0x202`
+(DOSOFTDEP,METACKHASH), `fs_metackhash` `0x7` (SUPERBLOCK,CYLGRP,INODE),
+`fs_old_flags` `0x80` and `fs_maxcontig` 32. The UFS1 volume (`e1-o1-64m`)
+has `fs_sblockloc` and actualloc 8192, `fs_flags` 0, `fs_metackhash` 0,
+`fs_old_flags` `0x80`, ipg 2304, csaddr 96 and `fs_old_cpg` 1. The
+`fs_sblockloc` of every newfs volume equals its `fs_sblockactualloc` on the
+primary; `fs_flags` is `0x202` on every UFS2 newfs volume and 0 on UFS1
+unless `-U` is given.
+
+| fixture | ncg | fpg | ipg | csaddr | cssize | sbsize | maxcontig | fsck, ui |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| e1-o2-min (320k) | 1 | 80 | 128 | 48 | 4096 | 4096 | 32 | fsck "BLK(S) MISSING IN BIT MAPS", exit 0; ui 1 problem (cg_clustersum) |
+| e1-o1-min (256k) | 1 | 64 | 256 | 32 | 4096 | 4096 | 32 | same finding |
+| e1-o2-1g | 4 | 65544 | 32896 | 2096 | 4096 | 4096 | 32 | clean |
+| e1-o1-1g | 5 | 65024 | 32512 | 1040 | 4096 | 4096 | 32 | clean |
+| e1-o2-b4096-f512 | 7 | 18952 | 9488 | 4912 | 512 | 1536 | 256 | clean |
+| e1-o2-b4096-f4096 | 4 | 4097 | 2064 | 150 | 4096 | 4096 | 256 | clean |
+| e1-o2-b8192-f1024 | 4 | 16392 | 8224 | 2144 | 1024 | 2048 | 128 | clean |
+| e1-o2-b8192-f8192 | 4 | 2049 | 1056 | 44 | 8192 | 8192 | 128 | clean |
+| e1-o2-b16384-f2048 | 4 | 8200 | 4160 | 576 | 2048 | 2048 | 64 | clean |
+| e1-o2-b16384-f16384 | 4 | 1025 | 576 | 16 | 16384 | 8192 | 64 | clean |
+| e1-o2-b32768-f4096 | 4 | 4104 | 2176 | 176 | 4096 | 4096 | 32 | clean |
+| e1-o2-b32768-f32768 | 4 | 513 | 384 | 8 | 32768 | 8192 | 32 | clean |
+| e1-o2-b65536-f8192 | 4 | 2056 | 1280 | 72 | 8192 | 8192 | 16 | clean |
+| e1-o2-b65536-f65536 | 2 | 512 | 256 | 5 | 65536 | 8192 | 16 | clean |
+
+`fs_maxcontig` is MAXPHYS (1 MiB) divided by the block size on every newfs
+volume (256, 128, 64, 32 and 16 for 4096 to 65536). makefs writes 2 at 32768,
+16 at 4096 and 8 at 8192 (`e1-mk-v2-64m`, `e1-mk-v2-b4096-f512`,
+`e8-mk-v1-b8192`).
+
+`newfs -N` on a 64 MiB file accepts block sizes 4096 to 65536. A fragment
+size below 512 or below bsize/8 is silently raised ("increasing fragment size
+from X to sector size (512)" and "to block size / 8 (N)"); a fragment size
+above bsize raises the block size ("increasing block size from B to fragment
+size (F)"); a block size below 4096 ("block size too small, min is 4096") or
+above 65536 ("block size too large, max is 65536") is an error. The accepted
+set is therefore bsize 4096 to 65536 with fsize from bsize/8 to bsize and at
+least 512; the ten sampled pairs all give clean volumes, with 32768/4096 the
+default.
+
+makefs writes `fs_sblockloc` 8192 (v1) or 65536 (v2), `fs_sblockactualloc` 0
+on the primary and on every copy, `fs_flags` 0, `fs_metackhash` 0,
+`fs_old_flags` `0x80`, no recovery record, ncg 1 at 64 MiB (fpg 16384, ipg
+8192, csaddr 280 v1 and 552 v2), ncg 2 at 1 GiB (csaddr 2528 v1, 5056 v2) and
+maxcontig 2. Every makefs fixture but the invalid one passes fsck and ui.
+
+#### Minimum size
+
+`newfs -N` on a file with default geometry refuses UFS1 below 32 fragments
+(128 KiB) and UFS2 below 48 fragments (192 KiB); with `-b 4096 -f 512` UFS1
+accepts 32 KiB and UFS2 112 KiB (224 fragments). On an `md` device those
+minima do not complete:
+
+* `newfs -O2` at 192k fails with "sbwrite: failed to write superblock:
+  Input/output error"; at 224k and 256k with "first cylinder group ran out of
+  space"; 320k is the first default-geometry UFS2 size that completes
+  (`e1-o2-min`).
+* `newfs -O1` at 128k fails (sbwrite) and at 192k fails ("first cylinder group
+  ran out of space"). At 224k it exits 0 and writes an image with `fs_size` 56,
+  below 8 * frag (64), which FreeBSD refuses (`e1-o1-224k-invalid`; fsck "UFS1
+  superblock failed: fs->fs_size (56) < 8 * fs->fs_frag (64)", "SEARCH FOR
+  ALTERNATE SUPER-BLOCK FAILED"; ui "problem: superblock: fs_size 56 is below
+  8 * fs_frag"). 256k is the first size that completes (`e1-o1-min`).
+* With `-b 4096 -f 512` every size from 32k to 320k tried (UFS1 32k to 128k,
+  UFS2 112k to 320k) fails with an `md` write error ("initcg: cgwrite: short
+  write", "wtfs: 8192 bytes at sector N", "sbwrite") or "ran out of space";
+  newfs writes whole 8192-byte units past the end of a volume whose size is
+  not a multiple of its group.
+* On both minimum volumes fsck prints "BLK(S) MISSING IN BIT MAPS ...
+  SALVAGE? no" and exits 0 under `-n`, and ui reports "group 0:
+  cg_clustersum disagrees: stored=0,0,1,0,... derived=1,0,0,..." (one free
+  run of size 3 counted in the stored summary, size 1 derived). The volume is
+  one short group whose last block is a fragment tail. Open's rules pass and
+  verification fails on a volume FreeBSD itself writes.
+* `makefs -o version=1` with no `-s` writes a 229376-byte image with
+  `fs_size` 56 (`e1-mk-v1-auto-invalid`): fsck gives the same "fs_size (56) <
+  8 * fs_frag (64)" failure, the kernel refuses to mount it, and ui agrees.
+  UFS2 makefs of the same tree (`e1-mk-v2-auto`, 72 fragments) is valid.
+
+#### Superblock locations and the claim
+
+Every newfs and makefs volume has its UFS2 primary at 65536 claiming 65536,
+or its UFS1 primary at 8192 claiming 8192; the other candidate offsets (0,
+8192 or 65536, 262144) carry no magic. The `fs_sblockloc` claim equals the
+place found on every fixture. The old specimens' raw `fs_sblockloc` is 0 (see
+E8).
+
+For UFS1 with 65536-byte blocks (`e1-o1-b65536-f8192`) the first backup
+(group 0's copy at `sblkno`) is at 65536. ui lists candidate 65536 as
+"magic=0x11954 identity=ufs1 claim=8192 verdict=65536 is not a home of ufs1"
+and stands on 8192; FreeBSD's `readsuper()` fails the same lookup with ENOENT
+and retries at 8192. FreeBSD otherwise tries 65536, 8192, 0 and 262144 in
+order (`SBLOCKSEARCH`); only ENOENT continues the search, and a bad hash or a
+failed check ends it. `FS_BAD_MAGIC` (an unfinished newfs) returns EINVAL; no
+fixture of it exists because it needs an interrupted newfs, so that case is
+source reading only.
+
+A newfs of the other type wipes the old magic and nothing else
+(`e1-o2-stale-o1`, `e1-o1-stale-o2`, `e6-o2-renewfs`, `e6-o1-over-o2-used`).
+ui on `e1-o2-stale-o1` finds candidate 8192 with "magic=0x0 ... no magic" and
+stands on 65536; the reverse likewise. In `e1-o2-stale-o1` bytes 8192 to 9551
+still hold 104 nonzero bytes of the old UFS1 superblock with the magic word at
++1372 zeroed; in `e1-o1-stale-o2` the region at 65536 holds the old UFS2
+superblock minus its magic (nonzero through +1104). Both volumes pass fsck
+and ui.
+
+#### Check hashes
+
+newfs -O2 sets `fs_flags |= FS_METACKHASH` and `fs_metackhash =
+CK_SUPERBLOCK|CK_CYLGRP|CK_INODE` (`0x7`) per the osreldate tests in `mkfs.c`
+lines 505 to 516, and none for UFS1 ("Metadata check hashes are not supported
+in the UFS version 1"). The observed value is `0x7` on every UFS2 newfs
+fixture and 0 on every UFS1 newfs fixture; makefs writes none for v1 or v2.
+`newfs` and `tunefs` of this base have no option that turns hashes off (newfs
+`-k` is the metadata hold space). The hash-less form is therefore the makefs
+form (flags 0, metackhash 0, stored `fs_ckhash` 0), which fsck and ui accept.
+
+The superblock hash (`ffs_calc_sbhash`, `ffs_subr.c` 1020 to 1050) is CRC-32C
+with seed `~0` and no final inversion, over the first `fs_sbsize` bytes of
+the superblock with `fs_ckhash` (offset 1304) zeroed; when `CK_SUPERBLOCK` is
+not in `fs_metackhash` the stored value is accepted as is. Every primary and
+copy on newfs fixtures verifies; ui prints `fs_ckhash stored=X computed=X
+kept=yes` (`e1-o2-64m` primary 0xfb1489d8, a copy `0x4451ad16`); UFS1 and
+makefs volumes show `stored=0x0 ... kept=no`.
+
+Hash-byte flips on a copy of `e1-o2-64m` (sbsize 4096, superblock at 65536):
+
+* Inverting the byte at +3000 (inside the first 4096 bytes, in the zero
+  padding): fsck prints "SUPERBLOCK CHECK HASH FAILEDOPENED READONLY SO CANNOT
+  CORRECT CHECK HASH" and continues, exit 0. ui: `fs_ckhash stored=0xfb1489d8
+  computed=0xcefe5017 kept=yes` and a problem line.
+* Inverting the byte at +4096 (beyond `fs_sbsize`, inside the 8192 bytes):
+  fsck prints no hash message and ui sees stored equal to computed. The hashed
+  range is `fs_sbsize` bytes, not 8192.
+
+#### Backup superblocks
+
+Primary against copy, per producer (ui `sb_copy.*`; all other fields of
+`SB_FIELDS` equal):
+
+* newfs UFS2 (`e1-o2-64m`, `-1g`, every pair fixture, `e1-o2-stale-o1`,
+  `e6-o2-renewfs`): `fs_sblockactualloc` is the copy's own byte offset (group
+  0: 98304 at 32768/4096; later groups 16908288, 33718272, ...), `fs_ckhash`
+  is the copy's own valid hash, and `fs_cstotal` holds the totals from before
+  the root directory exists. `fs_time`, `fs_clean`, `fs_flags`, `fs_mtime` and
+  `fs_fsmnt` are equal. The byte differences between the primary and group 0's
+  copy in `e1-o2-64m` are offsets 993 (actualloc), 1008 to 1039 (`fs_cstotal`)
+  and 1304 to 1307 (`fs_ckhash`).
+* newfs UFS1 (`e1-o1-64m`, `-1g`, `e1-o1-stale-o2`): `fs_sblockactualloc`
+  (own offset: 32768, 16842752, ...), `fs_old_cstotal` and `fs_cstotal`
+  differ; `fs_ckhash` is stored 0.
+* newfs on a used volume (`e6-o2-600`, `e6-o2-3000`, `e6-o1-3000`): the same
+  plus `fs_fsmnt` and `fs_mtime`, which a mount updates on the primary only.
+* makefs v1 and v2 (`e1-mk-v1-64m`, `e1-mk-v1-1g`, `e1-mk-v2-64m`, `-1g`,
+  `-b4096-f512`, `e8-mk-v1-b8192`): the copies are byte identical to the
+  primary over its first 4096 bytes, including `fs_sblockactualloc` 0 and
+  `fs_ckhash` 0 (`cmp` of primary and group 0 copy on `e1-mk-v2-64m` and
+  `e1-mk-v1-1g`); ui prints `other_differences none`.
+* growfs volumes (`e1-grow-small-2g`, `-8g`, `-2g-used`, `e1-grow-def-4g`):
+  every copy, new groups included, equals the primary except for the
+  copy-specific `fs_sblockactualloc` (its own offset); `fs_cstotal` is equal
+  too. The UFS1 grow (`e1-grow-o1-small-2g`) differs in `fs_old_time` only.
+* One exception, newfs UFS1 with 65536-byte blocks (`e1-o1-b65536-f8192`):
+  group 0's copy at 65536 has `fs_sblockactualloc` 8192 (the primary's place),
+  not 65536, and its `fs_ocsp` differs. ui reports "problem: group 0
+  superblock copy: fs_sblockactualloc 8192 is neither 65536 nor 0" on a
+  volume fsck calls clean. The writer path that leaves this copy as the
+  primary's is not traced; libufs `sbwrite()` and newfs `initcg()` both set
+  the field per copy.
+
+#### Recovery record
+
+newfs UFS2 writes a 20-byte record (`e1-o2-64m`: bytes 65516 to 65535 hold
+magic 0x19540119, `fs_fsbtodb` 3, `fs_sblkno` 24, `fs_fpg` 4104, `fs_ncg` 4);
+makefs writes none (`e1-mk-v2-64m`: ui "record absent", bytes 0 to 65535 all
+zero); newfs UFS1 writes none. On `e1-o2-64m` and `e6-o2-renewfs` the only
+nonzero bytes below 65536 are the nine nonzero bytes of the record (range
+65516 to 65532). On `e1-o1-64m` and `e1-mk-v1-64m` the nonzero bytes below
+65536 are the primary at 8192 and the copy and structures after it, with none
+below 8192.
+
+#### growfs and the summary area
+
+`e1-grow-small-pre` (7 groups, csaddr 4912 = group 0's `dblkno`, cssize 512)
+grown to 2 GiB (`e1-grow-small-2g`, 222 groups) has csaddr 137576 and cssize
+3584; ui "summary_area csaddr=137576 frags=7 ... group=7" shows the area
+moved to group 7, 4912 fragments past that group's start. The 8 GiB grow (885
+groups) keeps csaddr 137576 with cssize 14336. UFS1 (`e1-grow-o1-small-2g`)
+moves to csaddr 134920. The default-geometry grow (`e1-grow-def-4g`, 4 to 256
+groups) does not move it: csaddr stays 176 and cssize is 4096 (256 * 16
+bytes). fsck exits 0 with no phase errors on the moved case (`202 files, 7
+used, ...` on the used variant) and ui's per-group verdicts are ok. The only
+ui problem on every grown UFS2 volume is the recovery record: its stored
+`fs_ncg` is 7 (or 4 on `e1-grow-def-4g`) against the superblock's 222, 885
+and 256. growfs leaves the record as newfs wrote it and fsck accepts it.
+
+#### 4 TiB sparse image
+
+`e1-o2-4t` (host only; `newfs -O2` on a 4 TiB sparse file, about 100 MB on
+disk) has ncg 6709, fpg 160056, ipg 80128, `fs_size` 1073741824 fragments,
+bsize 32768, fsize 4096, cssize 110592, csaddr 5048 (27 fragments, in group
+0), `fs_cgsize` 32768, `fs_flags` `0x202`, metackhash 7, maxcontig 32,
+sblockloc and actualloc 65536, `fs_sbsize` 4096, `initiblk` 256 in all 6709
+groups and 130004467 free blocks. ui exits 2 with chosen 65536 ufs2, every
+group verdict ok (6709), and "incomplete: 1073741824 fragments and 537578752
+inodes exceed the inspector's limits (268435456 and 134217728); inodes,
+directories and maps are not checked".
+
+### E2 Inodes
+
+Fixtures: `e2-inodes2` (UFS2) and `e2-inodes1` (UFS1), plus `e2-gen2` and
+`e2-gen1`, whose recipes run a ten-line `utimensat(2)` caller from a root
+step. Each file or directory of a fixture is one case.
+
+* Owners: `chown` to 0, 1, 65535, 65536, 65537, 2147483647, 2147483648 and
+  4294967294 stores `di_uid` and `di_gid` unchanged on UFS1 and UFS2
+  (`di_uid=4294967294` in ui). 4294967295 is `(uid_t)-1`, "leave unchanged",
+  and the file stays 0:0.
+* Times, set with `touch -d`, `utimensat` and read raw with `ufsinspect
+  --inode`:
+
+  | Case | UFS2 | UFS1 |
+  | --- | --- | --- |
+  | 1800-06-01 (-5351616000) | stored as is (`di_mtime -5351616000`) | low 32 bits, raw 3238318592 |
+  | 1900 with ns 123456789 | stored, nsec exact | raw 2085978496, nsec exact |
+  | -2^31, -2^31-1 | stored as is | raw 2147483648, 2147483647 |
+  | sec -2 with ns .5 / .999999999 | stored as is, ns exact | raw 4294967294, ns exact |
+  | 2^31 (2038) and 2^32-1 | stored as is | raw as is |
+  | 2^32 (2106) | stored as is | raw 0 (low 32 bits) |
+  | 2200, year 9999 | stored as is | raw low 32 bits (2968526271, 4294197631) |
+  | nanoseconds 1 | stored exactly | stored exactly |
+
+  The kernel refuses no seconds value on either version; UFS1 silently
+  truncates to 32 bits. Seconds equal to -1 cannot be set: `utimensat` with
+  `tv_sec` -1 succeeds but the kernel treats the value as "no change". A
+  `tv_nsec` of 1000000000 or 1999999999 gives EINVAL and -1 is UTIME_NOW, so
+  the kernel never writes nanoseconds outside 0 to 999999999 and no fixture
+  holds one.
+* UFS1 fresh mount: every time later than the present reads back as the
+  present (`e2-inodes1`'s manifest shows 1796360890 for the 2038, 2106, 2200
+  and sec -2 files; nanoseconds are kept, so `x-2_500000000` reads
+  1796360952.5). The live (cached) mount shows the stored value.
+* Birth time exists on UFS2 only (`stat` birth -1 on UFS1). The kernel sets
+  birth to the creation time and lowers it to a modification time set
+  earlier than birth (`t-1900` birth `-2208988800.123456789`; `x0_500000000`
+  birth 0.5); setting a later time never raises it. Birth is not settable
+  directly (`touch` has no `-B`).
+* File flags: each named flag set alone with `chflags` on a UFS2 file gives
+  `di_flags` nodump 0x1, uchg 0x2, uappnd 0x4, opaque 0x8, uunlnk 0x10, usystem
+  0x80, usparse 0x100, uoffline 0x200, ureparse 0x400, uarch 0x800, ureadonly
+  0x1000, uhidden 0x8000, arch (SF_ARCHIVED) 0x10000, schg 0x20000, sappnd
+  0x40000, sunlnk 0x100000. A loop over all 32 bits (`fb-N`, octal numbers)
+  accepts bits 0 to 4, 7 to 12, 15 to 18 and 20; bits 5, 6, 13, 14, 19 and 21
+  to 31 are refused (EOPNOTSUPP, the file keeps 0). SF_SNAPSHOT (0x200000)
+  cannot be set and `chflags 037777777777` is refused as a whole. UFS1 accepts
+  and refuses the identical set (`fb-*` in `e2-inodes1`).
+* Generation numbers look uniformly random on both versions (UFS2 2799065438,
+  1425273850, 1296101063, 868131096; UFS1 1278993320, 1532085582, 3016423195;
+  values above 2^31 occur). A freed and reallocated inode (`e2-gen2`, inode 4,
+  four rounds) gets a new random value each time (1587461618, 256156438,
+  2434486847, 3187656099), never an increment of the old one; UFS1 behaves the
+  same, and directories, FIFOs and symlinks also get random values.
+* Inode check hash: UFS2 inodes carry `di_ckhash` on every allocated inode;
+  every fsck and ui run matches it, including mutated inodes. UFS1 has no
+  such field.
+* `di_blocks` on `e2-inodes2` (fragment 4096, block 32768, so one fragment is
+  8 sectors):
+
+  | File | `di_blocks` | Reading |
+  | --- | ---: | --- |
+  | 1 byte, 4096 bytes | 8 | one fragment |
+  | 32768 bytes | 64 | one block |
+  | 393216 (12 blocks) | 768 | no indirect block |
+  | 393217 | 896 | 768 + data block 64 + indirect block 64 (blocks past the 12th are full blocks) |
+  | `truncate -s 20m` then 3 bytes | 192 | data 64, indirect 64, plus the block holding byte 20m-1 (E3) |
+  | `truncate -s 5g` then 3 bytes | 256 | data 64, double 64, single 64, plus the block holding the last byte |
+  | user attribute 5 bytes, size 0 | 8, `di_extsize` 16, `di_extb[0]` set | the attribute fragment is counted |
+  | attribute of 3000 bytes | 8, `di_extsize` 3016 | same |
+  | 40000 bytes + two attributes | 88 = 80 data + 8 attribute | same |
+
+  UFS1 (`e2-inodes1`) gives the same numbers without attributes (`b13` 896,
+  `bdbl` 256). Symbolic links, FIFOs and inline symlinks have 0; a 512-byte
+  directory has 8 (one 4096 fragment).
+
+### E3 Data
+
+Fixtures: `e3-tails-32k` (32768/4096), `e3-tails-4k512` (4096/512),
+`e3-holes-4k` (4096/512) and `e3-triple-32k` (32768/4096, a 16 GiB sparse
+image built with `md.sh -s 16g -o` directly, because a capture manifest
+would hash a 550 GB file; it has no manifest, `dumpfs` or `fsck.txt`, but
+fsck on a copy exits 0 and ui is clean). All sparse images stay sparse. The
+`ufs2-kinds` fixture of the tool stage (a 300 MB sparse file in double
+indirection, sizes 1 to 393217) is also read.
+
+#### Fragment tail rule
+
+32768/4096 (a fragment is 8 sectors), by `di_blocks`:
+
+| Size | `di_blocks` | Map |
+| ---: | ---: | --- |
+| 4096 | 8 | 1 fragment |
+| 4097 | 16 | 2 fragments |
+| 32767, 32768 | 64, 64 | whole block |
+| 32769 | 72 | block + 1 fragment |
+| 389119, 389120 (12 blocks - 4096 - 1, - 4096) | 760, 760 | 11 blocks + 7 fragments (`lbn=11 frags=193-199`) |
+| 389121 | 768 | 12 whole blocks (tail rounds up to the block) |
+| 393215, 393216 | 768, 768 | 12 whole blocks |
+| 393217 | 896 | 12 blocks + indirect + 1 whole data block (lbn 12 is a full block, never a fragment) |
+
+At 4096/512 (a fragment is 1 sector) sizes 1, 511 and 512 give 1; 513 gives
+2; 4095 and 4096 give 8; 4097 gives 9; 48639 and 48640 give 95; 48641, 49151
+and 49152 give 96; 49153 gives 112 (96 + indirect 8 + data 8); 53248 gives
+112. The tail is a fragment run only while the last block is among the first
+12; the run is the whole fragments the size needs, up to a whole block.
+
+Kernel producer shapes on `e3-tails-32k`: a file built by 420 appends of 1000
+bytes ends with 12 whole blocks, an indirect block and a full block at lbn 12
+(896 sectors), as written whole. `truncate -s 100000` of a 393217-byte file
+leaves `data lbn=0-3 frags=1160-1184` (3 blocks + 1 fragment, 200 sectors);
+`truncate` down to 5 leaves one fragment. `truncate -s 100000` of an empty
+file allocates the block holding the last byte (`hole lbn=0 blocks=3`, `data
+lbn=3`, 8 sectors), so the file is not a pure hole. `truncate -s 40000` of a
+100-byte file followed by one more byte gives lbn 0 as a whole block (8
+fragments) and lbn 1 as 2 fragments (80 sectors).
+
+Extension by `truncate` allocates the block or fragments holding byte size-1
+(`truncate -s 20480` at 4096/512 gives `blocks=8`, `-s 5000` gives 2, with no
+write). A file made by `truncate` alone is therefore not a hole at its end:
+the kernel's last block of a file is always mapped, and holes occur only
+before it.
+
+#### Holes at each indirect level
+
+One-byte writes at one offset per file (`printf x | dd bs=1 seek=N
+conv=notrunc`) leave sparse images. On `e3-holes-4k` (4096/512, nindir 512):
+
+| Offset (lbn) | Map and `di_blocks` |
+| --- | --- |
+| 5 (`h5`, size 20481) | `data lbn=5` one fragment, 1 |
+| 11 | 1 fragment |
+| 12 (`s0`) | single indirect + one full block: 16 |
+| 300, 523 | 16 |
+| 524 (`d0`) | double + single + data: 24 |
+| 524+512*100+7 (`d-far`) | 24; the double block has 99 absent single pointers |
+| 524+512*512-1 (`d-last`) | 24 |
+| 262668 (`t0`, first triple) | triple + double + single + data: 32 |
+| 4.3 GB (`t-far`) | 32 |
+| all four levels in one file (`all`) | `data lbn=0`, `hole lbn=1 blocks=11`, `indirect level=1`, `data lbn=12`, `hole lbn=13 blocks=511`, `indirect level=2`, `indirect level=1`, `data lbn=524`, `hole lbn=525 blocks=262143`, `indirect level=3` (+2 more levels), `data lbn=262668`; 80 |
+
+On `e3-triple-32k` (nindir 4096) the pattern repeats: single indirection
+covers lbn 12 to 4107, double to 16781323, and triple starts at lbn 16781324
+(`tri0`, size 549890424833, blocks 256, three nonzero `di_ib`). `tri-far`
+(lbn 16781324 + 3 * 4096^2 + ...) has blocks 256 and `maxish` (lbn
+4108+4096^3-1, size 2252349704077313) has blocks 256; the kernel, ui and
+fsck (exit 0) accept both, and the image's allocation stays a few hundred
+kilobytes. A hole within the first 12 blocks (`g2`: `hole lbn=0 blocks=11`
+then `data lbn=11`) and between the last direct block and the indirect
+levels is a zero pointer; no kernel code writes a hole as zero-filled blocks.
+UFS1 triple indirection was not run.
+
+### E4 Directories
+
+Fixtures: `e4-names2` and `e4-names1`, `e4-del-a` (every other entry of a
+100-entry directory deleted), `e4-del-b` (UFS2) and `e4-del-b1` (UFS1)
+(entries created and renamed on top), `e4-del-c` (everything deleted),
+`e4-many` (4000 entries with 126-byte names) and `e4-makefs` and
+`e4-makefs1` (makefs `-o version=2` and `-o version=1`). The tool stage's
+`ufs2-kinds` (a 2000-entry directory with 100 deleted, 97792 bytes) is also
+read.
+
+* Names: `e4-names2` and `e4-names1` hold 1-byte names (`a`, `A`, `b`), names
+  with spaces, a trailing space, a leading dash, backslash, newline, tab,
+  control bytes 0x01 and 0x1f, and names of 254 and 255 bytes (a file, a
+  directory, a symlink and a FIFO of each; `record 220 ino=16 reclen=264`,
+  where 264 is 8 + 255 + 1 rounded to 4). A 256-byte name is refused by the
+  kernel. Invalid UTF-8 names (a lone 0xff, an overlong C0 80, a surrogate ED
+  A0 80, a stray continuation 0x80, a truncated F0 90 80, an out-of-range F4
+  90 80 80, the non-characters U+FFFE) and valid UTF-8 (e-acute in NFC and NFD
+  forms, a 4-byte emoji) are all accepted; the kernel neither validates nor
+  normalizes names. A directory `dir\377bad` with a child, and a symlink with
+  an invalid target, also work. fsck and ui accept every name.
+* Many blocks: `e4-many/many` has 4000 entries with 126-byte names (size
+  683008, `di_blocks` 1408, `di_ib[0]` nonzero, so the directory uses single
+  indirection) and 4002 records, none with `ino=0`. The tool stage's `big`
+  shows records of `reclen` 72 (32 plus an absorbed neighbour) and no
+  `ino=0` slots.
+* Records after kernel deletions (`e4-del-a`, directory `co`, entries `e100`
+  to `e199`): entries are 16 bytes (`8 + 4 + 1` rounded to 4); 25 fit in a
+  512-byte chunk after `.` and `..` (12 + 12 bytes). Deleting every odd entry
+  adds each deleted record's length to the previous record (`e100 reclen=32`
+  covers `e100` and `e101`). A chunk's last record can be longer than its need
+  because the next record did not fit and starts the next chunk (`record 472
+  e128 reclen=40`: 16 + 16 deleted + 8 slack to the chunk boundary). The
+  bytes of a deleted record's name are zero afterward, not stale (`e101` at
+  offset 40 to 55 is all zero). fsck and ui accept the result, and all records
+  stay inside their chunks.
+* Creating on top (`e4-del-b`): a new entry takes the first record with
+  enough free tail space and splits it: `z` (a rename of `e102`) at offset 24
+  `reclen=16`, `n0` `reclen=28` after `z`, `n1` `reclen=12` into the slack of
+  a deleted neighbour, and `a-much-longer-name...` (48 bytes) after `n11`. A
+  rename within a directory adds the new name and then deletes the old one
+  (`mv e100 e100-renamed-to-something-longer` leaves the old slot absorbed
+  into the record before it). No record crosses a chunk boundary. UFS1
+  (`e4-del-b1`) gives the same layout.
+* Empty chunks and shrinking (`e4-del-c`): after removing all entries of `co`
+  (2048 bytes, 4 chunks) the directory stays 2048 bytes. Chunk 0 holds `.`
+  (12) and `..` (`reclen=500`); every other chunk is one record with
+  `d_ino=0`, `d_reclen=512`, `d_type=0`, `d_namlen=0` (raw bytes `00 00 00 00
+  00 02 00 00`, zero beyond the length). A reader therefore sees a type-0
+  record with inode 0 for an empty chunk. The directory `shr` (1500 entries,
+  44544 bytes) stays 44544 bytes after 1000 deletions; when its last entry
+  goes it shrinks to 512 bytes (the kernel truncates trailing empty blocks
+  when the directory empties), and one new entry then gives `new` with
+  `reclen=488` after `.` and `..`.
+* Root and nesting: the root's `..` is inode 2 (`record 12 ino=2 name=".."`)
+  on every producer. `.snap` (inode 3, type 4) exists in the root of every
+  newfs volume and not in makefs volumes (`e4-makefs`'s root has `d` and `e`
+  only). Nested directories (`/a/b/c/d/e/f` in the tool stage) pass the
+  parent rule with fsck clean.
+* `d_type`: on newfs volumes with the kernel (UFS1 and UFS2, `e4-names1` and
+  `-2`, `e4-del-*`, `e4-many`, the tool stage's fixtures) root records are type
+  4 (`.`, `..`, `.snap` and directories), 8 (regular files), 1 (FIFO) and 10
+  (symlinks); no type 0 is written on creation. makefs (`e4-makefs`,
+  `e4-makefs1`) writes `.`, `..` and directories as 4, files and hard links as
+  8, FIFOs as 1 and symlinks as 10, and no type 0. The only type-0 record in
+  these fixtures is the kernel's empty chunk above. makefs omits a socket in
+  its source tree (`d/sock` is absent from `e4-makefs`); the kernel writes type
+  12 for one (E5).
+
+### E5 Kinds
+
+Fixtures: `e5-kinds2`, `e5-kinds1` and `e5-whiteout2` (UFS2 only), plus the
+tool stage's `ufs2-kinds` and `ufs1-kinds` (FIFO, `mknod c 13 17`, `mknod b 7
+300` and symlinks of 2, 59, 60, 119, 120 and 1023 bytes).
+
+* FIFOs and sockets: `mkfifo` gives a FIFO (type 1, size 0, `di_blocks` 0). A
+  socket made with `nc -lU sock` (killed after a second) is stored with mode
+  `0140755` and size 0, and its directory entry is type 12.
+* Device numbers: `mknod` takes major and minor numerically. UFS2 stores a
+  64-bit `di_rdev` in `di_db[0..1]` exactly as FreeBSD's `dev_t`. UFS1 stores
+  a 32-bit word in `di_db[0]`. Values on a fresh read-only mount (ui
+  `--inode` `di_db` agrees):
+
+  | `mknod` major minor | UFS2 stored | UFS1 stored (`di_db[0]` as int32) | UFS1 fresh mount rdev |
+  | --- | --- | --- | --- |
+  | 1 2 | 0x102 | 258 | 0x102 |
+  | 255 255 | 0xffff | 65535 | 0xffff |
+  | 256 256 | 0x10100000000 | 0 (major 256 does not fit) | 0x0 |
+  | 4095 0xfffff | 0xfff000fffff | 1048575 (0xfffff) | 0xfffff |
+  | 0x7fffffff 0x7fffffff | 0x7fffffff7fffffff | 2147483647 | 0x7fffffff |
+  | 0xffffff 0xffffff | 0xffffff00ffffff | 16777215 | 0xffffff |
+  | 0x1000000 0 | 0x100000000000000 | 0 | 0x0 |
+  | 0 0x80000000 | 0x80000000 | -2147483648 | 0x80000000 |
+  | 0 0xffffffff | 0xffffff00ff | -65281 | 0xffff00ff |
+
+  The kernel's `mknod` refuses with "major or minor number too large" for
+  major or minor 0xffffffff when the other is zero, major 0x80000000, major
+  0x100000000, minor 0x100000000 and (0xffffffff, 0xffffffff). Numbers above
+  32 bits on UFS1 lose their high bits silently (`cd-256-256` stores 0). For
+  a UFS1 word with bit 31 set, the live (cached) inode right after `mknod`
+  shows a sign-extended rdev (`stat`: `0xffffffff80000000` for `0
+  0x80000000`, `0xffffffffffff00ff` for `0 0xffffffff`), while a fresh mount
+  shows the zero-extended value (`0x80000000`, `0xffff00ff`).
+* Symbolic links: `fs_maxsymlinklen` is 120 on UFS2 and 60 on UFS1. In
+  `e5-kinds2` targets of 117, 118 and 119 bytes are inline (`di_blocks` 0,
+  text in `di_db`); 120, 121, 122, 255 and 1023 occupy one fragment
+  (`di_blocks` 8). In `e5-kinds1` 57, 58 and 59 are inline; 60, 61, 62, 255
+  and 1023 use a fragment. The tool stage agrees (`s-max-1` size 119 blocks
+  0; `s-max` size 120 blocks 8). A 1024-byte target is refused
+  (ENAMETOOLONG); 1023 is the longest. `ln -s '' sl-empty` succeeds on both
+  versions and creates a symlink of size 0 (inode 27, `di_blocks` 0); fsck
+  accepts it and ui reports `unsupported: inode 27: symbolic link target of 0
+  bytes`.
+* Whiteouts (`e5-whiteout2`): made in a root step by `mount_unionfs -o below
+  lower upper`, `rm upper/f` (a file only in `lower`), `rm upper/g; : >upper/g`
+  and `umount upper`, all beneath the mount point. The kernel writes a
+  whiteout as a directory record with `d_ino=1`, `d_type=14` (`record 36
+  ino=1 reclen=12 type=14 name="f"`) and no inode; a later create of `g`
+  replaces the whiteout by a normal record. fsck is clean and ui reports
+  `unsupported: directory 2176 "upper": whiteout "f"` (exit 2), as the design
+  requires. A UFS1 whiteout was not captured (same code path).
+
+### E6 Lazy initialization
+
+Fixtures, all 64 MiB and `mount rw`: `e6-o2-600` (a directory with 600
+empty files), `e6-o2-3000` (3000 empty files in the root), `e6-o2-dirs` (60
+directories with one file each), `e6-o2-600-rm` (the 600 files, then removed),
+`e6-o2-renewfs` (3000 files, `umount`, `newfs -O2` again), `e6-o1-600`,
+`e6-o1-3000` and `e6-o1-over-o2-used` (3000 files on UFS2, then `newfs -O1`);
+the E1 fixtures supply the fresh volumes.
+
+On fresh newfs UFS2 volumes `cg_initediblk` is `MIN(ipg, 2 * INOPB)` in every
+group (`mkfs.c` line 728): 32 at bsize 4096 (INOPB 16), 64 at 8192, 128 at
+16384, 256 at 32768 (`e1-o2-64m`: 256 in each of four groups; the 4 TiB
+volume: 256 in all 6709 groups) and 512 at 65536 (`e1-o2-b65536-f8192`, ipg
+1280). The cap shows where ipg is smaller: `e1-o2-b65536-f65536` (ipg 256),
+`e1-o2-min` and `e1-mk-v2-auto` (ipg 128) hold ipg. makefs v2 writes the
+same value (256 at 32768, 32 at 4096 in `e1-mk-v2-b4096-f512`).
+
+Growth under a rw mount, `initiblk` per group from `dumpfs`:
+
+| fixture | group 0 | group 1 | group 2 | group 3 |
+| --- | ---: | ---: | ---: | ---: |
+| fresh `e1-o2-64m` (ipg 2176) | 256 | 256 | 256 | 256 |
+| `e6-o2-600` (600 files in a new dir, which lands in group 3) | 256 | 256 | 256 | 768 |
+| `e6-o2-3000` (3000 files in the root: 2176 in group 0, the rest in 1) | 2176 | 1024 | 256 | 256 |
+| `e6-o2-dirs` (60 dirs with a file) | 256 | 256 | 256 | 256 |
+| `e6-o2-600-rm` (the 600 files removed) | 256 | 256 | 256 | 768 |
+
+The kernel raises `cg_initediblk` by `INOPB` at a time (128 at 32768-byte
+blocks) when `ipref + INOPB > initediblk` (`ffs_alloc.c` 2174 to 2242),
+capped at `ipg` (group 0 reaches 2176 = ipg). It never lowers it: deleting
+the files leaves 768. ui and fsck agree on `e6-o2-3000` (3002 files, ui
+"initialized 3712 = 2176 + 1024 + 256 + 256", 0 problems) and on the others.
+
+Bytes beyond `initediblk` (group 0's inode table at byte 163840, 256 bytes
+per inode):
+
+* Fresh volume (`e1-o2-64m`): inodes 300 and 2000 (beyond 256) are all zero;
+  inode 10 (inside 256) is all zero but `di_gen`, since newfs writes a random
+  `di_gen` into each of the first `initediblk` inodes (`mkfs.c` 850).
+* `e6-o2-renewfs`: inode 10 is all zero, but inodes 300 and 2000, beyond
+  `initediblk` 256, still hold the old inodes (`a481 0100 ...`, `di_mode`
+  0100644, old times). newfs does not zero the inode table beyond what it
+  initializes. fsck exits 0, ui finds 0 problems and "initialized 1024", and
+  2492 copies of the 8-byte pattern `a481 0100 0000 0000` remain in the
+  image. In `e6-o1-over-o2-used` (UFS1 newfs over the used UFS2) 1232 remain,
+  in regions the UFS1 layout does not overwrite; UFS1 newfs writes its whole
+  inode table (`ipg * 128` bytes of group 0: two nonzero modes after newfs,
+  the same as a fresh UFS1).
+
+UFS1 `cg_initediblk` is 0 in every group of every UFS1 volume: fresh
+`e1-o1-64m`, `e1-o1-1g`, `e1-o1-stale-o2`, used `e6-o1-600`, `e6-o1-3000`,
+`e6-o1-over-o2-used`, makefs `e1-mk-v1-64m` and the 2.2.8 specimen's group 0
+(ui `cg_initediblk 0 cg_niblk 0 cg_old_niblk N`). The inode count lives in
+`cg_old_niblk` (2304 at ipg 2304); newfs initializes every inode of every
+group.
+
+### E7 Live states
+
+Every fixture is `newfs -O2` of a 64 MiB sparse image unless noted; "copy"
+is the capture tool's `copy` step while the volume is mounted rw.
+
+| Fixture | Recipe core | fs_clean | fs_flags | fsck_ffs -n | ufsinspect |
+| --- | --- | --- | --- | --- | --- |
+| e7-su-unclean | `-U`, 200 files + 3 MB file, `copy` | 0 | 0x202 DOSOFTDEP,METACKHASH | clean run, 2 files (the writes were still in the buffer cache) | exit 2, incomplete: not clean |
+| e7-su-load | `-U`, 128m, 100 base files, `sync; sleep 35`, background loop of 4000 mkdir/create/rm/mv, `copy` 1 s in | 0 | 0x202 | clean run, 105 files | exit 2, incomplete only; 0 problems |
+| e7-suj-clean | `-U`, `tunefs -j enable`, umount | 1 | 0x20a DOSOFTDEP,SUJ,METACKHASH | clean | exit 0 |
+| e7-suj-unclean | as above plus 200 files, `copy` | 0 | 0x20a | INCORRECT BLOCK COUNT I=2 (64 should be 8), FREE BLK COUNT(S) WRONG, SUMMARY INFORMATION BAD | exit 1: `unsupported: soft-updates journal on a volume that is not clean (provisional, E7)`, plus problems below |
+| e7-suj-load | as e7-su-load with the journal | 0 | 0x20a | LINK COUNT DIR I=12672 (4 should be 2), FREE BLK COUNT(S) WRONG, BLK(S) MISSING IN BIT MAPS | exit 1, same provisional unsupported line, 12 problems |
+| e7-snap | `-U`, 2 MB file, `mksnap_ffs . .snap/s1`, a later file, `copy` | 0 | 0x202 | FREE BLK COUNT(S) WRONG IN SUPERBLK | exit 1: incomplete (not clean, snapshot inode 5), 2 count problems |
+| e7-snap-clean | same, umount | 1 | 0x202 | clean | exit 2: `incomplete: inode 5 is a snapshot; its claims are not read` |
+| e7-acl-posix | `tunefs -a enable`, mount `acls`, setfacl access and default | 1 | 0x212 DOSOFTDEP,ACLS,METACKHASH | clean | exit 0 |
+| e7-acl-nfs4 | `tunefs -N enable`, mount `nfsv4acls`, setfacl -a | 1 | 0x302 DOSOFTDEP,NFS4ACLS,METACKHASH | clean | exit 0 |
+| e7-extattr | setextattr user (3 attributes, one 3 KiB) and system | 1 | 0x202 | clean | exit 0 |
+| e7-quota, e7-quota-pwd | mount `userquota,groupquota`, empty `quota.user` and `quota.group` | 1 | 0x202 | clean | exit 0 |
+
+The e7 images are 64 or 128 MiB.
+
+* Unclean volumes: a `copy` while mounted yields `fs_clean 0` with flag
+  0x001 not set (`fs_flags` has no FS_UNCLEAN). `fs_unrefs` bytes 864 to 871
+  (the NetBSD log version and type bytes) are zero on every e7 volume, clean
+  or unclean, soft-updates or journaled.
+* A kernel copy lags: with soft updates a `copy` shortly after writes holds
+  almost none of them (`e7-su-unclean` has only the root and `.snap`;
+  `e7-suj-load` has 4 entries after 4100 operations). The loads therefore
+  show a stale base, with bitmaps and counts ahead of or behind the inodes.
+* ui against a read-only kernel mount (`manifest.txt`): `--tree` equals the
+  manifest entry for entry and column for column on `e7-su-load` (105),
+  `e7-suj-load` (4), `e7-su-unclean` (2), `e7-suj-clean` (5), `e7-extattr`,
+  `e7-acl-posix` and `e7-acl-nfs4`. It differs on `e7-snap` (the snapshot
+  file is `unread`, as designed) and on `e7-suj-unclean`, where ui prints 1
+  entry and the kernel mount lists 4, because the root inode's `di_blocks` is
+  64 where the claims give 8 (`problem: inode 2: di_blocks 64, the claims give
+  8`, then `directory 2 "/": not read: the scan found its claims broken`).
+  fsck reports the same count (I=2). The kernel reads the directory; the stale
+  `di_blocks` is the only fault.
+* Soft-updates journal content: `.sujournal` is an ordinary regular file,
+  inode 4, 4194304 bytes, flags 0x120001 (UF_NODUMP, SF_IMMUTABLE,
+  SF_NOUNLINK), mode 0400, listed by the read-only mount and by ui. Its
+  segments are runs of 512-byte blocks that each start with the same 32-byte
+  segment header (`jsr_seq` u64, `jsr_oldest` u64, `jsr_cnt` u16,
+  `jsr_blocks` u16, `jsr_crc` u32, `jsr_time` u32); `jsr_cnt` counts the
+  segment's records, 15 per block. A scan of the three journals (little
+  endian, `jr_op` the first u32 of each 32-byte record) finds 6 records on
+  `e7-suj-clean` (4 add-ref, 2 new-block), 4 on `e7-suj-unclean` (3 add-ref,
+  1 new-block) and 2996 in 5 segments on `e7-suj-load` (1501 add-ref, 100
+  rem-ref, 1395 new-block). Every op is in the design's kind list and none
+  can carry file content; the load run never produced free-block, move or
+  truncate records. A clean unmount leaves records in the journal file
+  (`e7-suj-clean`), so a journal with records is not by itself a
+  not-replayed signal.
+* Snapshot: `fs_snapinum[0]` is 5 and the rest zero. Inode 5 has mode 0100440,
+  gid 5 (operator), `di_flags 0x200000` SF_SNAPSHOT, size 67141632 (a little
+  over the 64 MiB volume size) and `di_blocks 1280`. `di_db` holds addresses
+  for the early blocks, `di_ib[0]` is 200, and the single-indirect block mixes
+  real addresses with markers; ui lists holes and `pointer problem: entry N of
+  indirect block 200 1+8 is not a valid fragment run` for entries whose value
+  is 1 (BLK_NOCOPY), and lists the snapshot as a file with `unread(claims not
+  verified)`, as the design says. A snapshot on a live volume adds count
+  problems that belong to the unclean state, not the snapshot.
+* ACLs: `tunefs -a enable` with mount `acls` sets fs_flags 0x010 (ACLS), and
+  `tunefs -N enable` with `nfsv4acls` sets 0x100 (NFS4ACLS); the observed
+  values 0x212 and 0x302 include 0x200 METACKHASH from newfs and 0x002 soft
+  updates. POSIX.1e ACLs appear in the manifest as `system.posix1e.acl_access`
+  and `system.posix1e.acl_default`, NFSv4 as `system.nfs4.acl` and user
+  attributes as `user.NAME`.
+* Extended-attribute area: on `e7-extattr` and `e7-acl-posix` inode 6529
+  (`/d/x`) has `di_extsize` 3136 and 424, `di_extb[0]` 12490 (one fragment)
+  and `di_blocks` 16; ui lists `attribute_pointer 0 12490 frags=1` and exits
+  0.
+* Quotas: `quotacheck` and `quotaon` refuse a mount point that is not in
+  `/etc/fstab` (`quotaon: $RUN/mnt not found in fstab`) and `md.sh` cannot
+  edit fstab, so the fixtures hold empty `quota.user` and `quota.group` files
+  (mode 0600, size 0) and `fs_flags` shows no quota bit (the mount options
+  leave no superblock mark).
+* gjournal, `fs_flags` 0x001 on a cleanly copied live volume, a snapshot
+  taken under write load and a volume with several snapshots were not
+  produced: `md.sh` cannot attach a gjournal provider or run `gjournal label`,
+  and the kernel sets FS_UNCLEAN only at the mount of a zero `fs_clean`.
+
+### E8 UFS1
+
+Fixtures: `e8-o1-n` (`newfs -O1 -n`), `e8-o1-b8192` (`-b 8192 -f 1024`),
+`e8-o1-su` (`-U`), `e8-o1-b4096-f512`, `e8-mk-v1-b8192` (`makefs -o
+version=1,bsize=8192,fsize=1024 -s 64m`) and `e8-mk-v1-su` (`-o
+version=1,softupdates=1`), with the E1 UFS1 fixtures. Specimens
+(`freebsd-1.0-disc1-flp0.img` and `freebsd-2.2.8-mini-flp0.img`) come from
+the development host's corpus of old FreeBSD ISOs: a scan for the UFS1 magic
+at a superblock-aligned offset finds embedded floppy images (6 in the 1.0
+disc, 2 in the 2.2.8 mini ISO, none in the 5.5 boot-only ISO), and one from
+each is extracted. They are in `$FSIMG_UFS_FIXTURES/e8-specimens/`.
+
+`newfs -O1` and `makefs -o version=1` write, with the same values unless
+noted (`e1-o1-64m`, `e1-mk-v1-64m`, `e8-*`):
+
+| field | newfs -O1 | makefs v1 |
+| --- | --- | --- |
+| `fs_old_cgoffset`, `fs_old_cgmask` | 0, 0xffffffff | same |
+| `fs_old_nspf` | fsize/512 (8 at 4096, 16 at 8192, 2 at 1024) | same |
+| `fs_old_nsect`, `fs_old_npsect`, `fs_old_spc` | all `fpg * nspf` (32832 at fpg 4104) | `fpg * nspf` (131072 at fpg 16384) |
+| `fs_old_ncyl` | ncg | ncg |
+| `fs_old_cpg` | 1 | 1 |
+| `fs_old_cpc` | 0 | 0 |
+| `fs_old_nrpos` | 1 | 1 |
+| `fs_old_rotdelay`, `fs_old_rps` | 0, 60 | 0, 60 |
+| `fs_old_interleave`, `fs_old_trackskew` | 1, 0 | 1, 0 |
+| `fs_old_postblformat`, `fs_old_inodefmt` | 1, 2 | 1, 2 |
+| `fs_old_csaddr`, `fs_old_size`, `fs_old_dsize` | copies of the 64-bit values | same |
+| `fs_old_flags` | 0x80 | 0x80 |
+| `fs_maxsymlinklen`, `fs_contigsumsize` | 60, 16 | 60, 2 |
+| `fs_flags` | 0 (0x2 with `-U`; `-n` changes nothing) | 0 even with `softupdates=1` (`e8-mk-v1-su`) |
+| `fs_sblockloc`, actualloc | 8192, 8192 | 8192, 0 |
+| `cg_initediblk` | 0 | 0 |
+
+`fs_old_cpg` is 1 on every UFS1 newfs and makefs fixture and on the grown
+one: FreeBSD's `newfs` encodes the geometry as one "cylinder" of `fpg`
+fragments. Every UFS1 newfs and makefs fixture passes fsck and ui except the
+two invalid-size fixtures and the b65536 group 0 actualloc finding (E1).
+
+Specimens:
+
+* `freebsd-1.0-disc1-flp0.img` (1228800 bytes, from ISO offset 8980480): raw
+  `fs_sblockloc` 0 and `fs_old_flags` 0 (the compat step sets 8192 and 0x80),
+  bsize 4096, fsize 512, ncg 1, `fs_old_inodefmt` 0 (4.2BSD),
+  `fs_maxsymlinklen` 0, `fs_old_nrpos` 8, `fs_old_rps` 5, `fs_old_rotdelay` 4,
+  `fs_old_cpc` 4, `fs_old_nsect` 15, `fs_old_npsect` 15, `fs_old_spc` 30,
+  `fs_old_ncyl` 80, `fs_old_cpg` 80, `fs_old_cgoffset` 16, `fs_old_cgmask`
+  0xfffffffe, `fs_minfree` 0, `fs_optim` 1, not clean. FreeBSD 16 fsck lists
+  eight fatal failures (maxsymlinklen, inodefmt, rotdelay, rps, cpc, nrpos,
+  nsect != spc, npsect != spc) and finds no alternate superblock. ui:
+  "unsupported: fs_old_inodefmt 0: the 4.2BSD inode format", "problem:
+  superblock: fs_old_nrpos 8 is not 1", "the superblock geometry is
+  unusable".
+* `freebsd-2.2.8-mini-flp0.img` (1474560 bytes, ISO offset 87572480): raw
+  `fs_sblockloc` 0, `fs_old_flags` 0, bsize 4096, fsize 512, ncg 1,
+  `fs_old_inodefmt` 2, `fs_maxsymlinklen` 60, `fs_contigsumsize` 15,
+  `fs_maxcontig` 15, `fs_old_cpg` 9, `fs_old_ncyl` 1, fpg 25920 (= 9 * spc
+  2880), `fs_old_cgoffset` 2880, `fs_old_cgmask` 0xffffffff, `fs_old_nrpos`
+  1, `fs_old_rps` 5, `fs_old_rotdelay` 0, clean. fsck reports one
+  non-critical failure ("fs_old_rps (5) != 60", ignored; "Success, using
+  standard superblock with non-critical errors"). The group 0 copy at 16384
+  has actualloc 0 and differs from the primary in `fs_old_time`,
+  `fs_old_cstotal`, `fs_fsmnt`, `fs_ocsp`, `fs_cstotal` and `fs_time`;
+  `cg_initediblk` is 0; ui reports only the two non-critical rps problems.
+* Group 0's copy of a 4.2-era superblock sits at 16384, 8192 bytes after the
+  primary (sblkno 16 fragments at fsize 512 plus the primary's own 8192).
+
+NetBSD and OpenBSD UFS1 specimens are E9's.
+
+### E9 Foreign producers
+
+No NetBSD guest or VM is available on the development hosts, so E9 uses
+`kusumi/makefs`, the FreeBSD `makefs(8)` ported to Linux, built from source
+in a Linux container (see [kusumi/makefs](#kusumimakefs)) and run in the Linux
+check VM with `-T 1700000000` over a small tree (a hello file, a 100 KB
+random file, a nested directory, a short and a 100-byte symbolic link, an
+empty file). Its `-o` list is the FreeBSD one (bsize, fsize, density,
+minfree, maxbpg, avgfilesize, avgfpdir, extent, maxbpcg, version,
+optimization, label, softupdates); there is no NetBSD extended-attribute,
+WAPBL or quota option and no way to write `0x19012038`. Each fixture's
+`recipe.txt` has its command line. The images are 8 MiB (4 MiB for the small
+one).
+
+| Fixture | Options | Identity | ufsinspect | fsck_ffs -n |
+| --- | --- | --- | --- | --- |
+| e9-ufs1-le | `version=1` | magic 0x11954 at 8192, UFS1 | exit 0, no problems | "UPDATE FILESYSTEM TO TRACK DIRECTORY DEPTH? no", else clean |
+| e9-ufs1-be | `-B be version=1` | magic as stored 0x54190100, `ufs1-big-endian` | exit 2, `unsupported: ufs1-big-endian superblock at 8192` | "UFS superblock failed due to endian mismatch ... I/O error reading a usable superblock" |
+| e9-ufs2-le | `version=2` | magic 0x19540119 at 65536 | exit 0 | same directory-depth question, else clean |
+| e9-ufs2-be | `-B be version=2` | magic as stored 0x19015419, `ufs2-big-endian` | exit 2, `unsupported: ufs2-big-endian superblock at 65536` | endian-mismatch refusal as above |
+| e9-ufs2-su | `version=2,softupdates=1` | UFS2 | exit 0, fs_flags 0x2 DOSOFTDEP | same |
+| e9-ufs2-label | `version=2,label=E9LABEL` | UFS2 | exit 0 | same |
+| e9-ufs1-small | `version=1,bsize=4096,fsize=512` | UFS1 | exit 0 | same |
+
+* Big-endian volumes are recognized by the swapped magic in both versions
+  and refused by name by ui, as the design says. ui's candidate list shows an
+  unrelated nonzero word at 262144 on `e9-ufs1-be` (0x84680b1b, file data,
+  `no magic`) and no other candidate. The magic bytes of a UFS1 big-endian
+  volume are `54 19 01 00` (0x00011954 stored big-endian).
+* makefs UFS2 writes `fs_flags` 0x0 or 0x2, never METACKHASH (0x200). ui
+  prints `fs_ckhash stored=0x0 ... kept=no`, a valid hash-less volume.
+  `fs_clean` is 1, `fs_unrefs` bytes 864 to 871 are zero and the volume label
+  sits in `fs_volname`.
+* Every makefs image lacks directory depth tracking (`di_dirdepth` zero), the
+  one line fsck reports as a question; the volume is otherwise clean.
+* FreeBSD `makefs` is not a NetBSD producer, so none of these shows the byte
+  NetBSD or OpenBSD leaves in `fs_clean`, a NetBSD log flag 0x100 with bytes
+  864 and 865, quota flag 0x200 with a word at 904, the `LABL` word at 7168,
+  or rotational-layout tables.
+
+### E10 Writer probes
+
+The writer's qualification record fills this section.
+
+### E11 Scale
+
+All on the FreeBSD host. ui timings are with `/usr/bin/time -l`.
+
+| Fixture | Shape | ncg | fsck_ffs -n | ufsinspect | time | peak RSS |
+| --- | --- | --- | --- | --- | --- | --- |
+| e11-big5g | 8g sparse, `-b 32768 -f 4096`, one file of 6144004096 bytes (a byte at 5 GiB, a data block at 6144000000) | 4 | clean | `--summary` exit 0 | 1.0 s | 40 MB |
+| e11-big5g | same, `--tree` | | | exit 0, entry `/big file 6144004096 ... unhashed(6144004096 bytes)` | 1.0 s | 39 MB |
+| e11-dir100k | 2g, default newfs, `jot -w f 100000 1 \| xargs touch` in `/d` | 4 | clean, 100003 files | `--summary` exit 0 | 7.0 s | 93 MB |
+| e11-dir100k | same, `--tree` (100003 entries, equal to the manifest count) | | | exit 0 | 12.2 s | 239 MB |
+| e11-groups | 64g, default newfs | 105 (625 MB each, 80128 inodes) | clean | exit 0 | 7.6 s | 71 MB |
+| e11-groups4k | 64g, `newfs -O2 -U -b 4096 -f 512` | 7082 (9.25 MB each, 9488 inodes) | clean | `--summary` exit 0, 7082 group sections | 73 s | 77 MB |
+
+* Files past 4 GiB: the big file's inode has `di_size 6144004096`, `di_db`
+  all zero, `di_ib 0 5072 0` (double indirect only) and the block map `hole
+  lbn=0 blocks=4108 / indirect level=2 / ... data lbn=163839-163840` and
+  `data lbn=187500`. The kernel writes it, FreeBSD's read-only mount reports
+  it (manifest SHA-256 088945c4...), fsck is clean and ui maps it with no
+  problem. 5 GiB at 32 KiB blocks needs only the double level; triple
+  indirection is E3's.
+* A 100000-entry directory is clean in fsck; ui reads every entry and
+  `--tree` equals the kernel manifest in count. Memory grows with the tree
+  (93 MB summary, 239 MB tree) and time stays under 13 s.
+* Many groups: a default newfs of 64 GiB gives only 105 groups. Thousands
+  need 4 KiB blocks with 512-byte fragments (7082 groups on 64 GiB, so 2000
+  groups are reached at about 18 GiB). Run time is 73 s for 7082 groups,
+  linear in groups, with memory near 77 MB.
+* Limits: ui's `MAX_CLAIM_FRAGS` (2^28), `MAX_INODES` (2^27) and `MAX_DEPTH`
+  (4096) were not reached and no `incomplete` line appears. The 64 GiB
+  512-byte-fragment volume has 2^27 fragments and 6.7e7 inodes, so a 128 GiB
+  volume of that geometry would exceed `MAX_CLAIM_FRAGS`. The 4 TiB volume of
+  E1 does exceed the limits and ui reports it incomplete.
+* No FreeBSD release VM image was found on the development host or the
+  FreeBSD host, so none was examined.
+* The capture tool hashes a whole sparse image in Ruby, about five minutes
+  per 64 GiB.
 
 ## Evidence answers
 
-Each evidence question of the plan with its answer and fixtures, or its open
-status and what it blocks.
+Each evidence question of [the plan](ufs-plan.md#evidence-questions) with its
+answer and fixtures, or its open status and what it blocks. An open item
+leaves the design's stated safe default in force.
+
+### E1 Superblock locations and hashes
+
+Answered. newfs and makefs write the UFS2 primary at 65536 and the UFS1
+primary at 8192, with `fs_sblockloc` 65536 and 8192 equal to the place on
+every fixture; makefs `fs_sblockactualloc` is 0 on the primary and the
+copies, newfs's is the copy's own byte offset. The only stale case FreeBSD
+skips is the UFS1 first backup at 65536 on a 65536-byte-block volume (ENOENT,
+retry at 8192); a different-type newfs wipes only the old magic, and
+`FS_BAD_MAGIC` aborts with EINVAL (source only). Hashes: UFS2 newfs sets
+`fs_flags` bit `0x200` and `fs_metackhash` `0x7`, UFS1 and makefs set none;
+the superblock hash is CRC-32C, seed `~0`, no final inversion, over
+`fs_sbsize` bytes with `fs_ckhash` zeroed. Backup copies differ from the
+primary in the fields listed under E1 and nowhere else. Fixtures: every E1
+fixture, `e6-o2-*`, `e8-*`.
+
+### E2 Inodes
+
+Answered. Owners to 4294967294 round-trip, with 4294967295 meaning "no
+change"; UFS2 stores any 64-bit time and UFS1 the low 32 bits, and a fresh
+UFS1 read shows times later than the present as the present; the kernel never
+writes nanoseconds outside 0 to 999999999; `di_gen` is random and re-randomized
+on reuse; UFS2 carries `di_ckhash` on every inode; `di_blocks` counts data,
+indirect and extended-attribute fragments in sectors. Fixtures: `e2-inodes2`,
+`e2-inodes1`, `e2-gen2`, `e2-gen1`.
+
+### E3 Data
+
+Answered. A file's tail is a fragment run only while its last block is among
+the first 12; later blocks are always whole. Holes occur only before the last
+block of a file and are zero pointers at every level, and sparse images
+reach triple indirection and the 2^51-byte range on UFS2. UFS1 triple
+indirection was not run. Fixtures: `e3-tails-32k`, `e3-tails-4k512`,
+`e3-holes-4k`, `e3-triple-32k`.
+
+### E4 Directories
+
+Answered. Kernel deletions merge a record into its predecessor and zero the
+name bytes; an emptied chunk is one record of inode 0, length 512, type 0, and
+an emptied directory shrinks to one chunk; `d_type` is never 0 on a record
+with a nonzero inode on any producer; names of 1 to 255 bytes are stored
+without validation. Makefs-written devices are not covered (no source tree can
+hold a device without root, and no spec file was run), so that sub-case
+rests on the design's default. Fixtures: `e4-names2`, `e4-names1`,
+`e4-del-a`, `e4-del-b`, `e4-del-b1`, `e4-del-c`, `e4-many`, `e4-makefs`,
+`e4-makefs1`.
+
+### E5 Kinds
+
+Answered. UFS2 stores `di_rdev` as FreeBSD's `dev_t`; UFS1 stores a 32-bit
+word that a fresh read zero-extends. The inline symbolic-link limit is 120
+bytes on UFS2 and 60 on UFS1; 1023 bytes is the longest target, and the
+kernel creates an empty target that fsimg refuses. Whiteouts are records of
+`d_ino=1`, `d_type=14` (UFS2 only; UFS1 not captured). Sockets are mode
+`0140755` with type 12. Fixtures: `e5-kinds2`, `e5-kinds1`, `e5-whiteout2`.
+
+### E6 Lazy initialization
+
+Answered. A fresh newfs UFS2 volume has `cg_initediblk` of `MIN(ipg, 2 *
+INOPB)` in every group; the kernel raises it by `INOPB` per allocation step
+up to `ipg` and never lowers it; bytes beyond it are not zeroed by newfs and
+can be stale on a re-newfs'd volume; UFS1 never uses the field. Fixtures:
+`e1-o2-64m`, `e6-o2-600`, `e6-o2-3000`, `e6-o2-renewfs`, `e6-o1-*`.
+
+### E7 Live states
+
+Partly answered. Answered: unclean, soft-updates, journaled, snapshot, ACL
+and extended-attribute volumes (fixtures `e7-su-*`, `e7-suj-*`, `e7-snap*`,
+`e7-acl-*`, `e7-extattr`), including the journal record kinds, the SUJ,
+ACLS and NFS4ACLS flags and the snapshot inode. Open: quota volumes with quotas
+enabled (`quotacheck` and `quotaon` need an fstab entry the capture tool
+cannot supply; only empty quota files exist), gjournal (no provider can be
+attached), a snapshot taken under write load and a volume with several
+snapshots. They block the quota-file and gjournal confirmations of stages 3
+and 5; the design's defaults (quota files as plain files, a not-clean
+gjournal volume refused, a clean one read) apply.
+
+### E8 UFS1
+
+Answered. The UFS1 fields newfs and makefs write are in the E8 table;
+`cg_initediblk` is 0; the claim equals the place after the compat step for
+both old specimens (raw 0); `fs_old_cpg` is 1 for newfs and makefs, 9 for the
+2.2.8 specimen and 80 for the 1.0 specimen. NetBSD and OpenBSD UFS1 specimens
+belong to E9. Fixtures: `e8-*`, `e1-o1-*`, `e1-mk-v1-*` and the two
+specimens.
+
+### E9 Foreign producers
+
+Partly answered. Answered: big-endian identity of UFS1 and UFS2 (the swapped
+magic), refused by name by ui and by FreeBSD fsck, and clean reads of
+`kusumi/makefs` version 1 and 2 output (`e9-*`). Open: NetBSD's `fs_clean`
+byte at clean unmount, the log version byte at 864, the quota magic at 904,
+the `LABL` check, `0x19012038` extended-attribute images, WAPBL and whether
+current NetBSD formatters write rotational-layout UFS1 tables; no NetBSD guest
+exists and `kusumi/makefs` has no option for them. This blocks the
+foreign-producers text and the NetBSD volume-state sentence of the design; its
+stated defaults (refuse a volume with flag 0x100 when byte 864 or 865 is
+nonzero, otherwise stay not clean) apply.
+
+### E10 Writer probes
+
+Open. The writer's qualification record fills it; it blocks stages 6 and 7.
+
+### E11 Scale
+
+Partly answered. Answered: files past 4 GiB (`e11-big5g`), a 100000-entry
+directory (`e11-dir100k`), thousands of groups (`e11-groups4k`, 7082) and
+ui's time and memory on each. Open: a volume of 2 TiB or more (the host ran
+a 64 GiB stand-in and the 4 TiB sparse `e1-o2-4t` of E1, which ui reports
+incomplete) and whole-volume memory at 100000 groups or more; they block
+stage 5's memory budget, which falls back to the design's bounds.
+
+## Design discrepancies
+
+Contradictions between the evidence above and
+[the format design](../specs/design-ufs.md), stated as findings for the
+design revision. Line numbers are the design's at the time of the
+experiments.
+
+1. Lines 603 to 605 (a newfs copy's "totals, time and hash differ from the
+   primary's"): the time does not differ. On every newfs fixture the copies
+   equal the primary in `fs_time`, `fs_clean` and `fs_flags`; the differing
+   fields are `fs_cstotal` (`fs_old_cstotal` on UFS1), `fs_sblockactualloc`
+   and `fs_ckhash`, and after a mount and use also `fs_fsmnt` and
+   `fs_mtime`. Fixtures `e1-o2-64m`, `e1-o1-64m`, `e6-o2-3000`.
+2. Lines 1247 to 1249 (a copy's `fs_sblockactualloc` "is its own offset or
+   zero"): group 0's copy of a UFS1 volume with 65536-byte blocks holds 8192
+   (`e1-o1-b65536-f8192`, ui "neither 65536 nor 0"). The rule rejects a
+   volume newfs writes and fsck accepts. That copy is also the one
+   `readsuper()` skips with ENOENT.
+3. Lines 1253 to 1255 (a UFS2 recovery record "must equal the primary's four
+   values"): after growfs the record keeps the old `fs_ncg` (7 against 222 and
+   885, and 4 against 256) while fsck is clean (`e1-grow-small-2g`, `-8g`,
+   `e1-grow-def-4g`). The rule rejects valid grown volumes; the check should
+   cover the three fields growfs does not change, or be dropped.
+4. Lines 1251 to 1253 (the backup comparison list, provisional E1 and E7): the
+   sets under E1 answer it. growfs copies equal the primary in all fields
+   other than the layout, and makefs copies are byte identical.
+5. Line 1471 (bytes 0 to 65535 zero except the 20-byte recovery record):
+   holds for fresh newfs UFS2 and makefs v2 output. On a UFS2 newfs over a
+   UFS1 volume bytes 8192 to 9551 keep 104 nonzero bytes of the old
+   superblock (`e1-o2-stale-o1`). Only the writer's output is bound by the
+   line, so the line stands; an oracle on a re-newfs'd volume does not satisfy
+   it.
+6. Line 1465 (`fs_flags` `0x200` alone): newfs -O2 sets `0x202` by default (soft
+   updates on). `fs_metackhash` 7 and `fs_old_flags` 0x80 are confirmed. The
+   writer's choice differs from the oracle default; this is a decision, not a
+   fault.
+7. Lines 248 to 250 (`fs_maxcontig` provisional, E1): confirmed as 1048576 /
+   bsize on newfs (256, 128, 64, 32, 16). makefs writes 2, 16 and 8 at the
+   sizes shown, and its volumes pass fsck, so a check can flag only a value
+   above its bound.
+8. Line 1724 (tests "from the minimum size"): newfs writes a volume FreeBSD
+   refuses (UFS1 at 224 KiB, `e1-o1-224k-invalid`) and valid minimum volumes
+   (`e1-o1-min` 256 KiB, `e1-o2-min` 320 KiB) that fsck reports as having
+   missing blocks in the bit maps and ui as a `cg_clustersum` disagreement.
+   The tests need an explicit minimum, and verification of a one-group volume
+   of that size cannot be required to pass if it must agree with fsck on
+   newfs output. `makefs -o version=1` with no `-s` also writes an invalid
+   volume (`e1-mk-v1-auto-invalid`).
+9. Lines 837 and 838 (`fs_old_cpg` range 1 to fpg, provisional E8 and E9):
+   confirmed (newfs 1, makefs 1, 2.2.8 9, 1.0 80). The 2.2.8 specimen shows
+   `fs_old_cpg * spc` (25920) exceeding `fs_size`, so `fpg` may exceed the
+   volume's fragments in a single-group volume.
+10. Lines 404 to 410 (UFS1 claim equals place, provisional E8 and E9):
+    confirmed for every newfs and makefs UFS1 fixture and, after the compat
+    step, for the old specimens, whose raw `fs_sblockloc` is 0. The equality
+    for those specimens depends on step 2 of the open order (lines 561 to
+    564): `ffs_oldfscompat_read` fills the claim when the old-flags bit is
+    clear.
+11. Lines 1300 to 1303 (a grown volume whose summary area lies outside group
+    0, provisional E1): confirmed. fsck reports the 2 GiB and 8 GiB grown
+    volumes consistent and ui verifies every group; the only ui problem is
+    item 3.
+12. Lines 715 to 717 (UFS1 rotational-layout tables refused through the
+    position count): confirmed by the 1.0 specimen (`fs_old_nrpos` 8, FreeBSD
+    fatal "fs_old_nrpos (8) != 1").
+13. Lines 1102 to 1105 (the UFS1 device word "is read as unsigned ... differs
+    from FreeBSD, whose own read widens the word as a signed value"): a freshly
+    mounted UFS1 volume reports `0x80000000` and `0xffff00ff` for the words
+    stored as -2147483648 and -65281, so FreeBSD's read from disk zero-extends.
+    Only a live inode created by `mknod` in the same mount shows the
+    sign-extended value. The statement does not hold for a volume read from
+    disk; fsimg's policy matches FreeBSD's disk read (`e5-kinds1`).
+14. Lines 1089 and 1090 ("E5 records whether FreeBSD creates an empty
+    target"): FreeBSD creates one on both versions and fsck accepts it. The
+    `FSIMG_EUNSUPPORTED` answer stands and the sentence can name the result
+    (`e5-kinds2`, `e5-kinds1`).
+15. Lines 968 to 970 (out-of-range nanoseconds, "E2 records whether any
+    kernel or formatter writes such a value"): the kernel refuses them with
+    EINVAL, so no producer here writes one and the clamping clause has no
+    producer (`e2-inodes2`).
+16. Lines 1186 to 1188 (provisional E4, type 0): no producer writes type 0 on
+    a record with a nonzero inode. The only type-0 record is the kernel's
+    empty chunk (`d_ino=0`, `d_reclen=512`, `d_namlen=0`), so the chunk rules
+    must allow `d_ino=0` and `d_namlen=0` records of any length
+    (`e4-del-c`).
+17. Directory shrinking (the design is silent): the kernel keeps a directory's
+    size when entries are deleted and shrinks it to one chunk when the last
+    entry goes (`e4-del-c`, `shr`). Not a contradiction; the design can state
+    it.
+18. Lines 746 and 748 (an unclean volume is read "normally ... with every
+    validation check"): ui stops at the root directory of `e7-suj-unclean`
+    because inode 2's `di_blocks` is 64 where the claims give 8, while the
+    kernel lists the directory and fsck calls the count fixable (INCORRECT
+    BLOCK COUNT I=2). On a volume that is not clean a `di_blocks`
+    disagreement, a count a live kernel updates lazily, must not stop the
+    directory read; the Inodes section needs to say which counts are findings
+    only on a not-clean volume.
+19. Line 748 and the paragraph at lines 776 to 785 (the not-clean journal row,
+    provisional and `unsupported` until E7): E7 confirms the record kinds and,
+    on `e7-suj-load`, the listing equality. A clean unmount keeps journal
+    records (`e7-suj-clean`), so records alone mark nothing. The row can be
+    confirmed once item 18 is resolved.
+20. Line 748 (`info` "reports a journal not replayed"): no field separates a
+    replayed from a not-replayed journal on a clean volume; only `fs_clean` 0
+    with flag 0x008 marks it, so the wording needs `fs_clean` 0 as the
+    signal.
+21. Lines 674 to 685 (NetBSD log bytes 864 and 865): not contradicted. E7
+    confirms FreeBSD volumes keep bytes 864 to 871 zero, clean and unclean,
+    with soft updates, journal, snapshot, ACL and quota options; the NetBSD
+    side has no specimen (E9).

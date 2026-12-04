@@ -222,17 +222,17 @@ designs carry the answers themselves.
 
 | Question | Evidence | Consumer | Status |
 | --- | --- | --- | --- |
-| Superblock locations real producers use; `fs_sblockloc` for UFS1 and UFS2; the stale-superblock cases FreeBSD skips; check-hash defaults and the exact superblock hash range; which backup-superblock fields equal the primary's | E1 | Stages 3, 4, 6 | Open |
-| Inode time encodings at the limits; `di_gen` and the inode check hash; `di_blocks` accounting with indirect and extended-attribute blocks | E2 | Stages 3, 4 | Open |
-| The fragment-tail rule at every boundary; holes at every indirect level; files using triple indirection | E3 | Stages 3, 4 | Open |
-| Directory block layout after kernel deletions; `d_type` on every producer; the record-length rules `fsck_ffs` enforces | E4 | Stages 3, 4 | Open |
-| Device-number encoding; the inline symbolic-link boundary; whiteout entries | E5 | Stage 3 | Open |
-| `cg_initediblk` on fresh and used volumes; the bytes beyond it | E6 | Stages 3, 4, 6 | Open |
-| Unclean, soft-updates, journaled and snapshot volumes from a live kernel; extended attributes and ACLs; quota files; gjournal | E7 | Stages 3, 5 | Open |
-| UFS1 from `newfs -O1`, `makefs` and old FreeBSD releases; rotational-layout fields | E8 | Stages 3, 4 | Open |
-| NetBSD and `kusumi/makefs` FFS volumes; big-endian identity; WAPBL flags | E9 | Stages 3, 5 | Open |
-| Kernel and `fsck_ffs` acceptance of the writer's choices; an unlabelled `0xA5` slice; which fields `fsck_ffs` recomputes | E10 | Stages 6, 7 | Open |
-| Files beyond 4 GiB, 100000-entry directories, thousands of groups | E11 | Stage 5 | Open |
+| Superblock locations real producers use; `fs_sblockloc` for UFS1 and UFS2; the stale-superblock cases FreeBSD skips; check-hash defaults and the exact superblock hash range; which backup-superblock fields equal the primary's | E1 | Stages 3, 4, 6 | [Answered](ufs-research.md#evidence-answers) |
+| Inode time encodings at the limits; `di_gen` and the inode check hash; `di_blocks` accounting with indirect and extended-attribute blocks | E2 | Stages 3, 4 | [Answered](ufs-research.md#evidence-answers) |
+| The fragment-tail rule at every boundary; holes at every indirect level; files using triple indirection | E3 | Stages 3, 4 | [Answered](ufs-research.md#evidence-answers) |
+| Directory block layout after kernel deletions; `d_type` on every producer; the record-length rules `fsck_ffs` enforces | E4 | Stages 3, 4 | [Answered](ufs-research.md#evidence-answers) |
+| Device-number encoding; the inline symbolic-link boundary; whiteout entries | E5 | Stage 3 | [Answered](ufs-research.md#evidence-answers) |
+| `cg_initediblk` on fresh and used volumes; the bytes beyond it | E6 | Stages 3, 4, 6 | [Answered](ufs-research.md#evidence-answers) |
+| Unclean, soft-updates, journaled and snapshot volumes from a live kernel; extended attributes and ACLs; quota files; gjournal | E7 | Stages 3, 5 | [Partly answered](ufs-research.md#evidence-answers) |
+| UFS1 from `newfs -O1`, `makefs` and old FreeBSD releases; rotational-layout fields | E8 | Stages 3, 4 | [Answered](ufs-research.md#evidence-answers) |
+| NetBSD and `kusumi/makefs` FFS volumes; big-endian identity; WAPBL flags | E9 | Stages 3, 5 | [Partly answered](ufs-research.md#evidence-answers) |
+| Kernel and `fsck_ffs` acceptance of the writer's choices; an unlabelled `0xA5` slice; which fields `fsck_ffs` recomputes | E10 | Stages 6, 7 | [Open](ufs-research.md#evidence-answers) |
+| Files beyond 4 GiB, 100000-entry directories, thousands of groups | E11 | Stage 5 | [Partly answered](ufs-research.md#evidence-answers) |
 
 ## Work packages
 
