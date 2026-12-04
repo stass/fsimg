@@ -194,7 +194,7 @@ manifest lines from a read-only mount through the Linux `ufs` driver in the
 colima VM below, so a record's `ro.txt` and its output compare with `diff`.
 It feeds `tools/ufs/qualify-linux-vm.sh` to the VM's shell, which attaches
 the image with `losetup -r` (`-P` for a partition), mounts it with
-`-t ufs -o ro,ufstype=ufs2`, and runs the mount, the listing and the
+`-t ufs -o ro,nosuid,nodev,noexec,ufstype=ufs2`, and runs the mount, the listing and the
 release under the VM user's passwordless `sudo -n`; a release step that
 fails fails the run. The privileged `find` walks the mount itself and
 hashes each regular file through `-exec` on the path it reached, so no
@@ -1166,7 +1166,8 @@ All on the FreeBSD host. ui timings are with `/usr/bin/time -l`.
   `data lbn=187500`. The kernel writes it, FreeBSD's read-only mount reports
   it (manifest SHA-256 088945c4...), fsck is clean and ui maps it with no
   problem. 5 GiB at 32 KiB blocks needs only the double level; triple
-  indirection is E3's.
+  indirection is E3's and, for the writer, the `triple` output's
+  ([fsimg writer output](#fsimg-writer-output)).
 * A 100000-entry directory is clean in fsck; ui reads every entry and
   `--tree` equals the kernel manifest in count. Memory grows with the tree
   (93 MB summary, 239 MB tree) and time stays under 13 s.
@@ -1229,8 +1230,8 @@ compressed with gzip, xz and zstd. The rest:
 
 ## fsimg writer output
 
-Every output below is written by fsimg's UFS2 writer. The dir100k and
-groups outputs come from a build of revision `5f4ab694`, which registers
+Every output below is written by fsimg's UFS2 writer. The dir100k, groups
+and triple outputs come from a build of revision `5f4ab694`, which registers
 the writer; the others come from a build of revision `88a684a6` whose only
 change put the then unregistered writer descriptor in the registry. The
 writer's sources (`lib/formats/ufs/write-*.c`) are the same in both. The writer runs on the FreeBSD
@@ -1247,8 +1248,9 @@ column is `tools/ufs/qualify-linux.sh` in the colima VM (kernel
 coreutils 9.4) on a copy of the same image, whose manifest is compared with
 the record's `ro.txt` by `diff`: "same" is no difference. Each record also
 holds that run's manifest (`linux.txt`), the difference (`linux-diff.txt`)
-and its errors (`linux-err.txt`). The dir100k and groups images, whose
-holes a copy into the macOS home would fill, are instead streamed into the
+and its errors (`linux-err.txt`). Three images are too large for a copy
+into the macOS home: dir100k and groups, whose holes the copy would fill,
+and triple, 1.05 GiB of allocated data. They are instead streamed into the
 VM's own disk (`gzip -c` on the host, `gunzip -c | dd conv=sparse` in the
 VM, the SHA-256 checked against the record) and listed by running
 `tools/ufs/qualify-linux-vm.sh` there directly, which is what
@@ -1270,6 +1272,11 @@ The trees:
   KiB, and a small file, all sparse on the host.
 * **large**: a 5 GiB sparse file with data at 0, across 2^32 and at its end,
   and a small file.
+* **triple**: `big`, 1084228584 bytes (1034 MiB and 1000 bytes) of random
+  data, and a small file. At 4096-byte blocks triple indirection starts at
+  byte 1075888128, past 12 direct, 512 single and 512 * 512 double
+  indirect blocks, so the last 2037 of `big`'s 264705 blocks lie beneath
+  the triple indirect pointer.
 * **every**: files of 0, 1, 4096, 32768, 40000 and 1048576 bytes; modes
   0600, 4755 and 2755; directories of modes 0700, 0711 and 1777; a UTF-8
   name and a name with a space; modification times in 1970 and in 2100;
@@ -1286,7 +1293,8 @@ Outputs are bare `ufs2` unless named `-gpt` (`ufs2/gpt`). Host trees are
 written with `-p`; the pair outputs add `-o block=B -o cluster=F` to the
 small tree, and the groups output, E11's many groups, writes the small tree
 with `-o block=4096 -o cluster=512 -s 25769803776`, a 24 GiB volume of
-512-byte fragments whose group count the notes below give. The fsck column
+512-byte fragments whose group count the notes below give. The triple
+output writes its tree with `-o block=4096 -o cluster=4096`. The fsck column
 gives `fsck_ffs -n -f`'s summary of used and
 free fragments as written, and the fsck after column the used fragments
 after the read-write cycle.
@@ -1314,6 +1322,7 @@ kinds, sizes, SHA-256 sums and link targets.
 | dir100k | 818806784 | 100002 | 401 used, 193142 free | pass | pass | pass, 404 used | pass / pass | same |
 | sparse | 22282240 | 5 | 5146 used, 13 free | pass | pass | pass, 1108 used | pass / pass | same |
 | large | 5555453952 | 3 | 1311050 used, 21 free | pass | pass | pass, 68 used | pass / pass | not run |
+| triple | 1123000320 | 3 | 265227 used, 0 free | pass | pass | pass, 69 used | pass / pass | same |
 | every | 1613824 | 25 | 300 used, 21 free | pass | pass | pass, 102 used | pass / pass | same |
 | 512/4096 | 2396160 | 8 | 3236 used, 19 free | pass | pass | pass, 678 used | pass / pass | same |
 | 1024/4096 | 2052096 | 8 | 1620 used, 7 free | pass | pass | pass, 342 used | pass / pass | same |
@@ -1342,11 +1351,11 @@ kinds, sizes, SHA-256 sums and link targets.
 | every-gpt | 2679296 disk | 25 | 300 used, 21 free | pass | pass | pass, 102 used | pass / pass | same |
 
 The pair rows name fragment/block sizes; the writer's default, used by every
-other row but groups, is 4096/32768. In every record `fsck_ffs` prints only its
-headings and summary and exits 0, before and after the cycle, and fsimg
-verifies the image after the cycle and lists exactly its entries. The
-kernel mounts every volume read-only and read-write, the GPT ones through
-the partition GEOM finds on the `md` unit.
+other row but groups and triple, is 4096/32768. In every record `fsck_ffs`
+prints only its headings and summary and exits 0, before and after the
+cycle, and fsimg verifies the image after the cycle and lists exactly its
+entries. The kernel mounts every volume read-only and read-write, the GPT
+ones through the partition GEOM finds on the `md` unit.
 
 What the record shows beyond pass and fail:
 
@@ -1364,6 +1373,15 @@ What the record shows beyond pass and fail:
   inodes set the size. The groups volume has 2656 cylinder groups (`dumpfs`:
   `ncg 2656`, `fpg 18952`, `ipg 9488`) and allocates 14 MiB of its 24 GiB on
   the host.
+* **Triple indirection.** In the triple image `fsdb -r`'s `blocks` for `big`
+  (inode 3) shows the third-level indirect block at block 272126, over
+  logical blocks 262668 to 264704, and `dumpfs` gives `nindir 512` and
+  `ncg 23`. `fsck_ffs` accepts the pointer tree, and FreeBSD's read-only mount
+  and Linux both give `big` its source SHA-256, so both kernels read the
+  data beneath the triple indirect pointer as written. fsimg's own checks
+  run after the read-write cycle has removed `big`, so this record does not
+  show fsimg reading it. The writer sizes the volume to its contents:
+  `fsck_ffs` finds no free fragment.
 * **No holes.** The writer stores no holes (see the design's emitted
   profile): the sparse tree's 20 MiB of files take 5146 fragments, and the
   large file allocates all of its 5 GiB.
@@ -1504,10 +1522,12 @@ recomputes.
 
 Partly answered. Answered: files past 4 GiB (`e11-big5g`), a 100000-entry
 directory (`e11-dir100k`), thousands of groups (`e11-groups4k`, 7082) and
-ui's time and memory on each. Open: a volume of 2 TiB or more (the host ran
-a 64 GiB stand-in and the 4 TiB sparse `e1-o2-4t` of E1, which ui reports
-incomplete) and whole-volume memory at 100000 groups or more; they block
-stage 5's memory budget, which falls back to the design's bounds.
+ui's time and memory on each; the writer's output qualifies with a file past
+4 GiB, triple indirection, a 100000-entry directory and 2656 groups ([fsimg
+writer output](#fsimg-writer-output)). Open: a volume of 2 TiB or more (the
+host ran a 64 GiB stand-in and the 4 TiB sparse `e1-o2-4t` of E1, which ui
+reports incomplete) and whole-volume memory at 100000 groups or more; they
+block stage 5's memory budget, which falls back to the design's bounds.
 
 ## Design discrepancies
 
