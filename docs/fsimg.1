@@ -1875,7 +1875,9 @@ An unchecked stream is read but never written.
 .El
 .Pp
 Import accepts regular files, directories and symbolic links, hierarchy,
-content and representable timestamps.
+content and the representable modification, access and creation times.
+A host's change time is not imported; a format that stores one gives an
+entry its modification time.
 A symbolic link is recorded with its target, which is never followed; a target
 longer than 1024 bytes fails the import, and planning fails for a target
 longer than the selected format stores, 1023 bytes for QNX4, QNX6, HFS Plus and
