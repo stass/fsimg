@@ -58,6 +58,7 @@ though with the data start fixed it only moves reserved padding.
 | EROFS | Block size over the writer's accepted sizes, 4096 first | The writer's one layout and its profile settings; the image is exactly its plan |
 | UDF | Nothing: the block is the sector, and the block count is already the smallest that fits | The 2048-byte default block, the fixed volume layout around the partition, the space bitmap's size |
 | ISO 9660 | Nothing: the image is exactly its descriptors, path tables, directories, continuation region and data | The 2048-byte block and the writer's one layout |
+| UFS2 | Bytes per inode, when unset: the largest fragment multiple that still gives the catalog its inodes | Block and fragment sizes, the `newfs` group geometry, the writer's one layout |
 
 The FAT type minimum is what makes the image the requested variant and is
 not a dimension. The exFAT recommended cluster count is a guidance value, so
@@ -152,6 +153,17 @@ minimization returns the same image. Unlike ImageFS it accepts a
 `volume_bytes` at least that size and a multiple of 2048, padding with
 zero blocks the volume counts, since a padded volume is legal and some
 media want it; `min_free_bytes` is refused with `FSIMG_EINVAL`.
+
+For UFS2 a candidate volume size costs one run of the geometry derivation
+and no pass over the catalog, and automatic sizing raises the candidate
+until the inodes and the data fit, as the
+[UFS design](design-ufs.md#settings-and-sizing) states. Minimization adds
+one dimension, the bytes per inode when the caller left it unset: at each
+candidate size it takes the largest fragment multiple at which the
+derivation still gives the catalog its inodes, found by a bisection of at
+most 31 further derivations, as the
+[driver design](design-ufs-driver.md#planning) states. The block and
+fragment sizes stay the defaults or the caller's choice.
 
 Planning work grows by the number of candidates evaluated, never by a
 second traversal of the catalog: each candidate geometry evaluated charges

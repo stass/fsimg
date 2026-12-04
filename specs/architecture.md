@@ -696,10 +696,11 @@ inodes located by arithmetic and, in UFS2, initialized lazily, files mapped
 through direct and three levels of indirect fragment addresses with holes
 and fragment tails, and directories of 512-byte chunks. fsimg reuses
 self-contained FreeBSD computations under their notice where their exact
-behaviour is the rule, and writes the rest itself. Unclean volumes are read
-and never certified, no journal is replayed, snapshot content and foreign
-features such as big-endian volumes and NetBSD's write-ahead log are
-refused by name. The [UFS driver design](design-ufs-driver.md) gives
+behaviour is the rule, and writes the rest itself. Volumes that are not
+clean are read and never certified, except that a volume under gjournal is
+refused; no journal is replayed; snapshot content and foreign features such
+as big-endian volumes and NetBSD's write-ahead log are refused by name.
+The [UFS driver design](design-ufs-driver.md) gives
 geometry, inode fetch and block mapping one owner each, prevents directory
 cycles with the parent rule, and verifies as `fsck_ffs` does with sorted
 scratch streams instead of whole-volume tables. The writer emits one

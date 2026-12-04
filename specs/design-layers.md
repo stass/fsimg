@@ -59,7 +59,7 @@ An image is a stack with three slots in fixed order, each at most once:
 
 | Slot | Kind | Names |
 | --- | --- | --- |
-| 1 | Filesystem | `fat12`, `fat16`, `fat32`, `exfat`, `qnx6`, `qnx4`, `ifs`, `hfsplus`, `hfsx`, `apfs`, `erofs`, `udf`, `iso9660`; reserved: `hfs` (classic HFS) |
+| 1 | Filesystem | `fat12`, `fat16`, `fat32`, `exfat`, `qnx6`, `qnx4`, `ifs`, `hfsplus`, `hfsx`, `apfs`, `erofs`, `udf`, `iso9660`, `ufs1`, `ufs2`; reserved: `hfs` (classic HFS) |
 | 2 | Scheme | `gpt`, `mbr`, `apm` (read only) |
 | 3 | Container | `dmg`, `vhd`, `simg`, `ifsboot`, `hbcifs` |
 
@@ -1028,6 +1028,8 @@ One table serves `type=` on write, the Type selector on read, compose and
 | `hfsplus`, `hfsx` | as `hfs` | 0xAF | `Apple_HFS`, `Apple_HFSX` respectively | as `hfs` | HFS Plus and HFSX by convention |
 | `qnx6` | `CEF5A9AD-73BC-4601-89F3-CDEEEEE321A1` | 0xB2 | none | `QNX6 Power-Safe` | QNX6 Power-Safe; 0xB1 and 0xB3 accepted on read |
 | `qnx4` | none | 0x4D | none | none | QNX4 POSIX volume; 0x4E and 0x4F, the secondary and tertiary volumes, accepted on read |
+| `freebsd-ufs` | `516E7CB6-6ECF-11D6-8FF8-00022D09712B` | 0xA5 | none | `FreeBSD UFS` | FreeBSD UFS |
+| `ufs1`, `ufs2` | as `freebsd-ufs` | 0xA5 | none | as `freebsd-ufs` | UFS by FreeBSD convention |
 
 The default GPT names are the ones `sgdisk` assigns, so a disk fsimg writes
 lists like one it made. A GPT type that is not in the table is reported as
@@ -1045,6 +1047,17 @@ type with no MBR byte cannot be requested on an MBR disk. A filesystem with no
 GPT type has no `gpt:type` default: QNX4 predates GPT and no published list
 registers a GUID for it, so `qnx4/gpt` without `gpt:type=` is `FSIMG_EINVAL`
 naming the key rather than an identity no other tool recognises.
+
+The `freebsd-ufs` GUID is the one FreeBSD's GPT header defines for a UFS
+partition (`GPT_ENT_TYPE_FREEBSD_UFS` in `sys/sys/disk/gpt.h`). 0xA5 marks a
+FreeBSD slice, which normally holds a BSD disklabel that divides it into
+partitions. fsimg does not interpret the label: on read a 0xA5 slice is
+probed as a volume, which finds a filesystem that starts where the slice
+starts ([UFS schemes](design-ufs.md#schemes)). Writing a UFS volume
+directly into a 0xA5 slice, with no label, is provisional: experiment E10
+of the [UFS design](design-ufs.md#partition-type) mounts such a disk on
+FreeBSD, and until it does a `ufs2` volume written into an MBR partition is
+`FSIMG_EUNSUPPORTED`.
 
 ## Resource bounds
 
@@ -1216,7 +1229,10 @@ epoch as a little-endian 64-bit value, one role byte (1 disk, 2 partition,
 3 VHD, 4 DMG segment, 5 APFS volume, which the
 [APFS writer](design-apfs.md#settings-and-identities) borrows for its
 volume UUID, 6 EROFS volume, which the
-[EROFS writer](design-erofs.md#settings-and-sizing) borrows likewise), one byte holding the partition's 1-based slot
+[EROFS writer](design-erofs.md#settings-and-sizing) borrows likewise,
+7 UFS volume, which the
+[UFS writer](design-ufs.md#settings-and-sizing) borrows for the two words
+of its filesystem identifier), one byte holding the partition's 1-based slot
 (zero for every other role) and six zero bytes; then
 the version nibble replaces the high nibble of byte 6 with 4 and the
 variant bits replace the top two bits of byte 8 with `10`, so tools accept
@@ -1224,8 +1240,9 @@ the GUID as well-formed. That value is then encoded as each format stores
 GUIDs: GPT in its mixed byte order, VHD and DMG in text byte order. The MBR
 disk identifier is the low 32 bits of the epoch. Two reproducible images at
 the same epoch therefore share identifiers. Two such images attached to one
-host collide: Linux `by-partuuid` links name only one of them, and Windows
-takes a disk with a duplicate signature offline. The plan and `i` print every
+host collide: Linux `by-partuuid` links name only one of them, Windows
+takes a disk with a duplicate signature offline, and two UFS volumes share
+one FreeBSD `/dev/ufsid` name. The plan and `i` print every
 derived value, and a build that attaches such images side by side sets them
 explicitly. The derivation stays the default because a reproducible build
 must not fail for an option its non-reproducible twin never needed, and a

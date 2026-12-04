@@ -373,15 +373,16 @@ a byte-swapped magic, a big-endian volume, is recognized and unsupported,
 and the magic `newfs` writes until it finishes is a corrupt claim. Geometry,
 the closed flag and check-hash tables, cylinder groups, inodes, block maps
 and directories are validation. Volumes that are not clean are read and
-never certified; no journal is replayed; snapshot content and foreign
-features are refused by name. File hard links are delivered as separate
+never certified, except that a volume under gjournal is refused; no journal
+is replayed; snapshot content and foreign features are refused by name. File
+hard links are delivered as separate
 entries, extended-attribute areas mark their entries as carrying extra
 data, and the reader declares the portable name profile. The
 [driver design](design-ufs-driver.md) defines the code.
 
 The writer builds one deterministic, clean UFS2 layout without soft updates
-or a journal. `fsck_ffs` and FreeBSD kernel mounts, each compared with the
-source, gate the writer capability.
+or a journal. `fsck_ffs` reporting no inconsistency and FreeBSD kernel
+mounts compared with the source gate the writer capability.
 
 ## UDF
 
