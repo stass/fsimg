@@ -42,15 +42,17 @@
 # root shell (ON_UNIT below) that first opens /dev/UNIT, then checks with
 # "mdconfig -lv" that UNIT is backed by the copy, and runs the command while
 # it still holds the unit open. An open md unit cannot be detached without
-# force, so the unit checked is the unit acted on; md.sh's own detach is
-# forced, and only when nothing but that open uses the unit (DETACH below).
+# force, so the unit checked is the unit acted on. md.sh's own detach holds
+# nothing, so it is a plain one the kernel refuses while the unit is in use
+# (DETACH below).
 # md.sh picks UNIT before attaching (the first unused number from 100 + PID
 # mod 900 up, clear of the low numbers mdconfig hands out and usually of
 # other md.sh runs), so it knows its unit even when an interrupt ends the
 # attach; a number taken meanwhile fails the attach and the run. Only
 # another root process detaching the unit between two steps and attaching
 # another file under its number could make a check open a device that is
-# not md.sh's, and the check then refuses it.
+# not md.sh's, and the check then refuses it; between DETACH's check and
+# its detach, the same reuse would detach that other, idle unit.
 #
 # Reach. No option or step takes a device name. Tool-step arguments may not
 # contain "/", and newfs, tunefs and growfs each take exactly one operand,
@@ -120,24 +122,26 @@ fi
 "$@" 3<&-
 exit'
 
-# DETACH UNIT, run under ON_UNIT: detach UNIT when ON_UNIT's descriptor is
-# its only user. ON_UNIT holds the unit open so that the unit detached is the
-# unit checked; that makes a plain detach fail as busy, and a forced one
-# would also take the unit from a mount, swap or GEOM consumer under any
-# name, such as /dev/ufs/LABEL. So DETACH forces the detach only when the
-# provider's access mode is r1w0e0, ON_UNIT's one read-only open. GEOM
-# tasting a unit after a writer closes it raises the mode for a moment, so
-# DETACH reads it again a second later before it refuses.
+# DETACH UNIT COPY: detach UNIT if it is backed by COPY. Unlike ON_UNIT it
+# holds no descriptor, so the detach is a plain one and the kernel refuses
+# it while anything uses the unit: a mount, swap or GEOM consumer under any
+# name, such as /dev/ufs/LABEL. GEOM tasting a unit after a writer closes it
+# keeps it busy for a moment, so DETACH tries once more a second later.
 DETACH='
-only_ours() {
-	mode=$(geom md list "$1" | sed -n "s/^ *Mode: //p") &&
-	    [ "$mode" = r1w0e0 ]
-}
-if ! only_ours "$1" && ! { sleep 1; only_ours "$1"; }; then
-	echo "md.sh: $1 is in use (mode $mode)" >&2
+unit=$1 copy=$2
+cd / || exit 1
+line=$(mdconfig -lv -u "$unit") || exit 1
+IFS=$(printf "\t") read -r name type size file label <<EOF
+$line
+EOF
+if [ "$name" != "$unit" ] || [ "$type" != vnode ] || [ "$file" != "$copy" ]
+then
+	echo "md.sh: $unit is not backed by $copy" >&2
 	exit 1
 fi
-exec mdconfig -d -o force -u "$1"'
+mdconfig -d -u "$unit" 2>/dev/null && exit
+sleep 1
+exec mdconfig -d -u "$unit"'
 
 ROOT_STEP='cd -- "$1" && exec /bin/sh -euc "$2"'
 RECORD_TREE='cd -- "$1" && exec find -s . -exec /bin/sh -c "$2" sh {} +'
@@ -314,8 +318,9 @@ attach() {
 }
 
 detach() {
-	priv_as "/sbin/mdconfig -d -o force -u $unit" /bin/sh -c "$DETACH" \
-	    sh "$unit"
+	warn "+ /sbin/mdconfig -d -u $unit"
+	sudo -n /usr/bin/env -i PATH="$ROOT_PATH" HOME=/root \
+	    /bin/sh -c "$DETACH" sh "$unit" "$copy"
 }
 
 check_args() {

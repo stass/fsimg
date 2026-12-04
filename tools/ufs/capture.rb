@@ -288,31 +288,21 @@ module UfsCapture
   end
 
   # Spawns md.sh and reaps it as one lifecycle. From before the spawn until
-  # md.sh has exited, SIGINT, SIGTERM and SIGHUP are caught and passed on to
-  # md.sh, which then releases its unit; once it is reaped capture.rb shows
-  # what md.sh reported (a unit or mount it could not release, above all)
-  # and only then raises the first signal, which removes the fixture
-  # directory. A root step that hangs therefore holds capture.rb too; the
-  # operator kills the step.
+  # md.sh has exited, SIGINT, SIGTERM and SIGHUP are caught and only noted;
+  # the wait loop passes the first one on to md.sh, which then releases its
+  # unit. The loop sends it before polling, while md.sh is at worst an
+  # unreaped zombie, so its number cannot belong to another process yet.
+  # Once md.sh is reaped capture.rb shows what md.sh reported (a unit or
+  # mount it could not release, above all) and only then raises the first
+  # signal, which removes the fixture directory. A root step that hangs
+  # therefore holds capture.rb too; the operator kills the step.
   def run_md(args, chdir:, steps_file:, log:)
     caught = nil
-    pid = nil
-    forward = lambda do |name|
-      caught ||= name
-      Process.kill(name, pid) if pid
-    rescue Errno::ESRCH
-      nil # md.sh has exited; the wait reaps it
-    end
-    saved = STOP_SIGNALS.to_h { |name| [name, trap(name) { forward.(name) }] }
+    saved = STOP_SIGNALS.to_h { |name| [name, trap(name) { caught ||= name }] }
     begin
       pid = Process.spawn({ "TMPDIR" => "/tmp" }, "sh", MD_SH, *args, chdir:, in: steps_file,
                           %i[out err] => [log, "w"])
-      # A signal caught before pid was set has not reached md.sh. One caught
-      # since is sent twice, which is harmless: md.sh ignores signals once
-      # its trap runs.
-      forward.(caught) if caught
-      status = Process.wait2(pid).last
-      pid = nil # reaped: its number may belong to another process now
+      status = reap(pid) { caught }
     ensure
       saved.each { |name, handler| trap(name, handler) }
     end
@@ -320,6 +310,22 @@ module UfsCapture
 
     show_log(log)
     raise caught == "INT" ? Interrupt : SignalException.new(caught)
+  end
+
+  # Waits for PID, polling, and sends it the signal the block names once
+  # the block names one.
+  def reap(pid)
+    sent = nil
+    loop do
+      if (name = yield) && !sent
+        Process.kill(name, pid)
+        sent = name
+      end
+      done = Process.wait2(pid, Process::WNOHANG)
+      return done.last if done
+
+      sleep 0.1
+    end
   end
 
   # Best effort: the terminal that sent a SIGHUP may be gone.
