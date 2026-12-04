@@ -10,6 +10,7 @@
 
 #include "freebsd/import.h"
 #include "fsimg.h"
+#include "reader.h"
 
 /*
  * UFS1 and UFS2, the Berkeley Fast File System. Every integer is
@@ -47,6 +48,25 @@
 /* The UFS2 inode's check hash. */
 #define	UFS2_INODE_BYTES		256u
 #define	UFS2_INODE_CKHASH_OFFSET	244u
+#define	UFS1_INODE_BYTES		128u
+
+/*
+ * An inode's fifteen pointer words: twelve direct pointers, then the
+ * single, double and triple indirect pointers. fs.h's UFS_NDADDR and
+ * UFS_NIADDR, which geometry.c asserts these equal.
+ */
+#define	UFS_DIRECT_POINTERS		12u
+#define	UFS_INDIRECT_LEVELS		3u
+#define	UFS_INODE_POINTERS		15u
+
+/* The root directory's inode number. */
+#define	UFS_ROOT_INODE			2u
+
+/* The file flag that marks a snapshot, SF_SNAPSHOT. */
+#define	UFS_FLAG_SNAPSHOT		UINT32_C(0x00200000)
+
+/* The most bytes an inline symbolic link's target can hold: 15 * 8. */
+#define	UFS_INLINE_TARGET_MAX		120u
 
 /* The check hashes fsimg verifies, the bits of ufs_features_t.ckhash. */
 #define	UFS_CKHASH_SUPER		UINT32_C(0x01)
@@ -166,6 +186,7 @@ typedef struct ufs_geometry {
 	uint32_t	 inode_size;
 	uint32_t	 nindir;
 	uint32_t	 cgsize;
+	uint32_t	 maxsymlinklen;	/* a link below this size is inline */
 	ufs_version_t	 version;
 } ufs_geometry_t;
 
@@ -187,6 +208,110 @@ typedef struct ufs_run {
 	uint32_t	 frags;
 } ufs_run_t;
 
+/*
+ * What an inode's fifteen pointer words hold, chosen once when it is
+ * loaded: block addresses (a regular file, a directory, a mapped symbolic
+ * link), an inline link's target, a device number, a snapshot's words, or
+ * nothing (a FIFO or a socket). Only UFS_FORM_BLOCKS reaches the mapper.
+ */
+typedef enum ufs_form {
+	UFS_FORM_NONE,
+	UFS_FORM_BLOCKS,
+	UFS_FORM_INLINE,
+	UFS_FORM_DEVICE,
+	UFS_FORM_SNAPSHOT
+} ufs_form_t;
+
+/* A stored time: seconds since 1970 and the stored nanoseconds. */
+typedef struct ufs_stamp {
+	int64_t		 sec;
+	int32_t		 nsec;
+} ufs_stamp_t;
+
+/*
+ * One decoded inode of either version. ufs_inode_decode() fills every
+ * field but form and area from the stored bytes; ufs_inode_check() applies
+ * the field rules, chooses the form and fills area in it: addr for
+ * UFS_FORM_BLOCKS and UFS_FORM_SNAPSHOT (UFS1 words widened with their
+ * sign), target for UFS_FORM_INLINE, whose length is size, device for
+ * UFS_FORM_DEVICE, and nothing for UFS_FORM_NONE. created is the UFS2
+ * birth time; has_created is false on UFS1. mode is the stored mode word,
+ * type bits included.
+ */
+typedef struct ufs_inode {
+	ufs_ino_t	 number;
+	uint64_t	 size;
+	uint64_t	 blocks;	/* in 512-byte units, as stored */
+	ufs_stamp_t	 accessed;
+	ufs_stamp_t	 modified;
+	ufs_stamp_t	 changed;
+	ufs_stamp_t	 created;
+	int64_t		 ext_addr[2];	/* UFS2 attribute-area pointers */
+	union {
+		int64_t		 addr[UFS_INODE_POINTERS];
+		unsigned char	 target[UFS_INLINE_TARGET_MAX];
+		uint64_t	 device;
+	} area;
+	uint32_t	 uid;
+	uint32_t	 gid;
+	uint32_t	 flags;
+	uint32_t	 ext_size;	/* UFS2 attribute-area bytes */
+	uint32_t	 nlink;
+	uint16_t	 mode;
+	fsimg_entry_kind_t kind;
+	ufs_form_t	 form;
+	bool		 has_created;
+} ufs_inode_t;
+
+/*
+ * What ufs_map() returns: blocks logical blocks from first, either a hole
+ * or stored in the fragment run run, whose frags count the tail rule's
+ * fragments of the last block. Every block of a run is proved by
+ * ufs_run_check().
+ */
+typedef struct ufs_extent {
+	ufs_lblk_t	 first;
+	uint64_t	 blocks;
+	ufs_run_t	 run;	/* zero for a hole */
+	bool		 hole;
+} ufs_extent_t;
+
+/*
+ * A reader window: one block-sized buffer charged to the context, keyed
+ * by the fragment address of the bytes it holds. keyed is set only after
+ * those bytes were read in full and passed their checks.
+ */
+typedef struct ufs_window {
+	unsigned char	*bytes;
+	ufs_frag_t	 key;
+	bool		 keyed;
+} ufs_window_t;
+
+/*
+ * The reader's state, fixed at open but for the windows and the last
+ * group consulted. sb is the validated superblock geometry points at.
+ * group holds the fields of the header in group_block, valid while
+ * group_block is keyed. indirect[k] holds the indirect block at depth k + 1
+ * of the last descent.
+ */
+typedef struct fsimg_ufs_reader {
+	struct fs	*sb;
+	ufs_geometry_t	 geometry;
+	ufs_features_t	 features;
+	ufs_group_t	 group;
+	ufs_window_t	 group_block;
+	ufs_window_t	 inode_block;
+	ufs_window_t	 indirect[UFS_INDIRECT_LEVELS];
+	uint32_t	 snapshots;	/* entries of fs_snapinum before its first 0 */
+} fsimg_ufs_reader_t;
+
+/*
+ * A run ufs_map_walk() reports: a data run, or, with indirect set, an
+ * indirect block the walk entered.
+ */
+typedef fsimg_status_t (*ufs_visit_t)(fsimg_reader_t *reader, void *arg,
+    const ufs_run_t *run, bool indirect, fsimg_error_t *error);
+
 /* codec.c */
 extern const size_t ufs_super_struct_bytes;
 void		ufs_super_decode(const unsigned char *, struct fs *);
@@ -194,15 +319,25 @@ void		ufs_cg_decode(const unsigned char *, struct cg *);
 bool		ufs_super_hash(const unsigned char *, size_t, uint32_t *);
 bool		ufs_cg_hash(const unsigned char *, size_t, uint32_t *);
 bool		ufs_inode_hash(const unsigned char *, uint32_t *);
+void		ufs_inode_decode(ufs_version_t, const unsigned char *,
+		    ufs_inode_t *);
+void		ufs_inode_area_decode(ufs_version_t, const unsigned char *,
+		    ufs_inode_t *);
+int64_t		ufs_pointer_load(ufs_version_t, const unsigned char *,
+		    uint32_t);
 
 /* super.c */
 bool		ufs_super_candidate(const unsigned char *, size_t,
+		    ufs_candidate_t *);
+bool		ufs_super_candidate_at(const unsigned char *, size_t, uint64_t,
 		    ufs_candidate_t *);
 uint64_t	ufs_super_assumed_location(const unsigned char *, size_t,
 		    ufs_version_t);
 bool		ufs_super_apple_label(const unsigned char *, size_t);
 fsimg_status_t	ufs_super_parse(const ufs_super_request_t *, struct fs *,
 		    ufs_features_t *, const char **);
+void		ufs_super_report(const struct fs *, const ufs_features_t *,
+		    uint32_t, fsimg_volume_info_t *);
 
 /* geometry.c */
 fsimg_status_t	ufs_geometry_init(ufs_geometry_t *, const struct fs *,
@@ -221,6 +356,8 @@ fsimg_status_t	ufs_inode_locate(const ufs_geometry_t *, ufs_ino_t,
 		    ufs_voff_t *, const char **);
 uint32_t	ufs_inode_group(const ufs_geometry_t *, ufs_ino_t);
 uint32_t	ufs_inode_index(const ufs_geometry_t *, ufs_ino_t);
+ufs_frag_t	ufs_inode_block(const ufs_geometry_t *, ufs_ino_t);
+uint32_t	ufs_inode_slot(const ufs_geometry_t *, ufs_ino_t);
 fsimg_status_t	ufs_run_check(const ufs_geometry_t *, int64_t, uint32_t,
 		    ufs_run_t *, const char **);
 ufs_lblk_t	ufs_lblk_of(const ufs_geometry_t *, ufs_foff_t);
@@ -234,5 +371,25 @@ fsimg_status_t	ufs_group_layout(const struct fs *, ufs_cg_layout_t *,
 fsimg_status_t	ufs_group_check(const ufs_geometry_t *, uint32_t,
 		    const unsigned char *, size_t, uint32_t, ufs_group_t *,
 		    const char **);
+
+/* read.c */
+extern const fsimg_reader_ops_t fsimg_ufs_reader_ops;
+fsimg_ufs_reader_t *ufs_state(const fsimg_reader_t *);
+fsimg_status_t	ufs_reject(fsimg_error_t *, fsimg_status_t, const char *);
+fsimg_status_t	ufs_read(fsimg_reader_t *, ufs_frag_t, void *, size_t,
+		    const char *, fsimg_error_t *);
+
+/* inode.c */
+fsimg_status_t	ufs_inode_check(const ufs_geometry_t *, const ufs_features_t *,
+		    ufs_ino_t, const unsigned char *, ufs_inode_t *,
+		    const char **);
+fsimg_status_t	ufs_inode_load(fsimg_reader_t *, ufs_ino_t, ufs_inode_t *,
+		    fsimg_error_t *);
+
+/* map.c */
+fsimg_status_t	ufs_map(fsimg_reader_t *, const ufs_inode_t *, ufs_lblk_t,
+		    ufs_extent_t *, fsimg_error_t *);
+fsimg_status_t	ufs_map_walk(fsimg_reader_t *, const ufs_inode_t *,
+		    ufs_visit_t, void *, uint64_t *, fsimg_error_t *);
 
 #endif /* !FSIMG_UFS_H */

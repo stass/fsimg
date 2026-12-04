@@ -6,8 +6,9 @@
  * Pure codecs between stored UFS bytes and decoded structures. Every
  * integer is little-endian at a fixed offset; the imported structures are
  * containers of named fields and are never laid over the bytes. The caller
- * proves the span before decoding: UFS_SUPER_BYTES for a superblock and
- * UFS_CG_HEADER_BYTES for a group header.
+ * proves the span before decoding: UFS_SUPER_BYTES for a superblock,
+ * UFS_CG_HEADER_BYTES for a group header, the version's inode size for an
+ * inode and a whole block for an indirect block.
  */
 
 #include "config.h"
@@ -26,6 +27,8 @@ static int16_t	load_s16(const unsigned char *);
 static int32_t	load_s32(const unsigned char *);
 static int64_t	load_s64(const unsigned char *);
 static bool	hash_without(const unsigned char *, size_t, size_t, uint32_t *);
+static ufs_stamp_t stamp1(const unsigned char *, size_t, size_t);
+static ufs_stamp_t stamp2(const unsigned char *, size_t, size_t);
 
 const size_t ufs_super_struct_bytes = sizeof(struct fs);
 
@@ -36,7 +39,8 @@ _Static_assert(UFS_SUPER_BYTES == UFS_SBLOCK_BYTES &&
     UFS_SUPER_AT_FLOPPY == SBLOCK_FLOPPY,
     "ufs.h superblock constants agree with fs.h");
 _Static_assert(UFS_CG_HEADER_BYTES == UFS_CG_BYTES &&
-    UFS2_INODE_BYTES == UFS2_DINODE_BYTES,
+    UFS2_INODE_BYTES == UFS2_DINODE_BYTES &&
+    UFS1_INODE_BYTES == UFS1_DINODE_BYTES,
     "ufs.h structure sizes agree with fs.h");
 _Static_assert(UFS_SNAPSHOTS_MAX == FSMAXSNAP,
     "ufs.h snapshot count agrees with fs.h");
@@ -266,4 +270,107 @@ ufs_inode_hash(const unsigned char *bytes, uint32_t *out)
 {
 	return (hash_without(bytes, UFS2_INODE_BYTES, UFS2_INODE_CKHASH_OFFSET,
 	    out));
+}
+
+/* Where each version keeps its inode's fifteen pointer words. */
+#define	UFS2_POINTERS_OFFSET	112u
+#define	UFS1_POINTERS_OFFSET	40u
+
+static ufs_stamp_t
+stamp2(const unsigned char *raw, size_t sec, size_t nsec)
+{
+	return ((ufs_stamp_t){ .sec = load_s64(raw + sec),
+	    .nsec = load_s32(raw + nsec) });
+}
+
+/* A UFS1 second count is unsigned 32-bit: 1970 to 2106. */
+static ufs_stamp_t
+stamp1(const unsigned char *raw, size_t sec, size_t nsec)
+{
+	return ((ufs_stamp_t){ .sec = (int64_t)fsimg_load_le32(raw + sec),
+	    .nsec = load_s32(raw + nsec) });
+}
+
+/*
+ * Decode the stored fields of one inode, UFS2_INODE_BYTES or
+ * UFS1_INODE_BYTES of raw, into out: everything but the pointer area,
+ * which ufs_inode_area_decode() fills once the form is chosen. number,
+ * kind and form are the caller's and are left zero.
+ */
+void
+ufs_inode_decode(ufs_version_t version, const unsigned char *raw,
+    ufs_inode_t *out)
+{
+	bzero(out, sizeof(*out));
+	out->mode = fsimg_load_le16(raw);
+	out->nlink = fsimg_load_le16(raw + 2);
+	if (version == UFS_VERSION_2) {
+		out->uid = fsimg_load_le32(raw + 4);
+		out->gid = fsimg_load_le32(raw + 8);
+		out->size = fsimg_load_le64(raw + 16);
+		out->blocks = fsimg_load_le64(raw + 24);
+		out->accessed = stamp2(raw, 32, 68);
+		out->modified = stamp2(raw, 40, 64);
+		out->changed = stamp2(raw, 48, 72);
+		out->created = stamp2(raw, 56, 76);
+		out->has_created = true;
+		out->flags = fsimg_load_le32(raw + 88);
+		out->ext_size = fsimg_load_le32(raw + 92);
+		out->ext_addr[0] = load_s64(raw + 96);
+		out->ext_addr[1] = load_s64(raw + 104);
+	} else {
+		out->size = fsimg_load_le64(raw + 8);
+		out->accessed = stamp1(raw, 16, 20);
+		out->modified = stamp1(raw, 24, 28);
+		out->changed = stamp1(raw, 32, 36);
+		out->flags = fsimg_load_le32(raw + 100);
+		out->blocks = fsimg_load_le32(raw + 104);
+		out->uid = fsimg_load_le32(raw + 112);
+		out->gid = fsimg_load_le32(raw + 116);
+	}
+}
+
+/*
+ * Fill out->area from raw's pointer words in the form out->form names: the
+ * fifteen words as 64-bit addresses, a UFS1 word widened with its sign so
+ * that a negative pointer stays negative; the first out->size bytes of the
+ * area as an inline target, which the caller has bounded by the version's
+ * area; or the first word as a device number, a UFS1 word read unsigned.
+ */
+void
+ufs_inode_area_decode(ufs_version_t version, const unsigned char *raw,
+    ufs_inode_t *out)
+{
+	const unsigned char *words = raw + (version == UFS_VERSION_2 ?
+	    UFS2_POINTERS_OFFSET : UFS1_POINTERS_OFFSET);
+
+	switch (out->form) {
+	case UFS_FORM_BLOCKS:
+	case UFS_FORM_SNAPSHOT:
+		for (uint32_t i = 0; i < UFS_INODE_POINTERS; i++)
+			out->area.addr[i] = ufs_pointer_load(version, words, i);
+		break;
+	case UFS_FORM_INLINE:
+		bcopy(words, out->area.target, (size_t)out->size);
+		break;
+	case UFS_FORM_DEVICE:
+		out->area.device = version == UFS_VERSION_2 ?
+		    fsimg_load_le64(words) : fsimg_load_le32(words);
+		break;
+	case UFS_FORM_NONE:
+		break;
+	}
+}
+
+/*
+ * Pointer slot of an array of block pointers, the inode's or an indirect
+ * block's: 8 bytes on UFS2, 4 on UFS1, widened with its sign.
+ */
+int64_t
+ufs_pointer_load(ufs_version_t version, const unsigned char *array,
+    uint32_t slot)
+{
+	if (version == UFS_VERSION_2)
+		return (load_s64(array + (size_t)slot * 8));
+	return ((int64_t)load_s32(array + (size_t)slot * 4));
 }

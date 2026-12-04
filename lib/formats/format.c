@@ -21,7 +21,8 @@ static const fsimg_format_t *const formats[] = {
 	&fsimg_iso9660_format,
 	&fsimg_hfsplus_format,
 	&fsimg_erofs_format,
-	&fsimg_apfs_format
+	&fsimg_apfs_format,
+	&fsimg_ufs_format
 };
 
 #define FORMAT_COUNT	(sizeof(formats) / sizeof(formats[0]))

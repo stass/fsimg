@@ -16,13 +16,18 @@
 
 #include "config.h"
 
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
 
 #include "freebsd/fs.h"
 #include "fsimg-endian.h"
 #include "ufs.h"
+#include "unicode.h"
 
 /* Every magic the probe recognizes, as the little-endian word it reads. */
 #define	MAGIC_UFS2		UINT32_C(0x19540119)
@@ -162,6 +167,18 @@ ufs_super_candidate(const unsigned char *prefix, size_t length,
 		if (candidate_at(prefix, length, probe_order[i], out))
 			return (true);
 	return (false);
+}
+
+/*
+ * The candidate at location alone, when it stands: what an assumed
+ * identity's chosen home holds, so a refused magic there is refused by
+ * name whatever the other homes hold.
+ */
+bool
+ufs_super_candidate_at(const unsigned char *prefix, size_t length,
+    uint64_t location, ufs_candidate_t *out)
+{
+	return (candidate_at(prefix, length, location, out));
 }
 
 /*
@@ -408,4 +425,282 @@ ufs_super_parse(const ufs_super_request_t *req, struct fs *sb,
 		return (status);
 	*features = f;
 	return (FSIMG_OK);
+}
+
+/* A bit of a stored word and its name in the volume information. */
+typedef struct ufs_bit_name {
+	uint32_t	 bit;
+	const char	*name;
+} ufs_bit_name_t;
+
+static const ufs_bit_name_t flag_names[] = {
+	{ FS_UNCLEAN, "unclean" },
+	{ FS_DOSOFTDEP, "soft-updates" },
+	{ FS_NEEDSFSCK, "needs-fsck" },
+	{ FS_SUJ, "journal" },
+	{ FS_ACLS, "acls" },
+	{ FS_MULTILABEL, "multilabel" },
+	{ FS_GJOURNAL, "gjournal" },
+	{ FS_FLAGS_UPDATED, "flags-updated" },
+	{ FS_NFS4ACLS, "nfsv4-acls" },
+	{ FS_METACKHASH, "metadata-hashes" },
+	{ FS_TRIM, "trim" }
+};
+
+static const ufs_bit_name_t ckhash_names[] = {
+	{ CK_SUPERBLOCK, "superblock" },
+	{ CK_CYLGRP, "cylinder-group" },
+	{ CK_INODE, "inode" },
+	{ CK_INDIR, "indirect" },
+	{ CK_DIR, "directory" }
+};
+
+static const ufs_bit_name_t finding_names[] = {
+	{ UFS_FINDING_OLD_INODEFMT, "fs_old_inodefmt" },
+	{ UFS_FINDING_OLD_ROTDELAY, "fs_old_rotdelay" },
+	{ UFS_FINDING_OLD_RPS, "fs_old_rps" },
+	{ UFS_FINDING_OLD_NSPF, "fs_old_nspf" },
+	{ UFS_FINDING_OLD_INTERLEAVE, "fs_old_interleave" },
+	{ UFS_FINDING_OLD_TRACKSKEW, "fs_old_trackskew" },
+	{ UFS_FINDING_OLD_CPC, "fs_old_cpc" },
+	{ UFS_FINDING_OLD_POSTBLFORMAT, "fs_old_postblformat" },
+	{ UFS_FINDING_OLD_NSECT, "fs_old_nsect" },
+	{ UFS_FINDING_OLD_NPSECT, "fs_old_npsect" },
+	{ UFS_FINDING_METASPACE, "fs_metaspace" },
+	{ UFS_FINDING_MINFREE, "fs_minfree" },
+	{ UFS_FINDING_MAXFILESIZE, "fs_maxfilesize" },
+	{ UFS_FINDING_MAXCONTIG, "fs_maxcontig" }
+};
+
+#define	NAMES(table)	(table), sizeof(table) / sizeof((table)[0])
+
+/* The details, in this order. */
+enum {
+	DETAIL_BLOCK_BYTES,
+	DETAIL_GROUPS,
+	DETAIL_GROUP_FRAGS,
+	DETAIL_GROUP_INODES,
+	DETAIL_FREE_BLOCKS,
+	DETAIL_FREE_FRAGS,
+	DETAIL_FREE_INODES,
+	DETAIL_DIRECTORIES,
+	DETAIL_FLAGS,
+	DETAIL_METACKHASH,
+	DETAIL_ID0,
+	DETAIL_ID1,
+	DETAIL_SNAPSHOTS,
+	DETAIL_COUNT
+};
+
+_Static_assert(DETAIL_COUNT <= FSIMG_VOLUME_DETAILS_MAX,
+    "the UFS details fit the volume information");
+_Static_assert(4 * MAXVOLLEN < sizeof(((fsimg_volume_text_t *)NULL)->value),
+    "an escaped volume name fits a text value");
+
+static void	bits_text(const ufs_bit_name_t *, size_t, uint32_t, char *,
+		    size_t);
+static void	bytes_escape(const unsigned char *, size_t, char *, size_t);
+static bool	label_printable(const unsigned char *, size_t);
+static void	piece_add(char *, size_t, const char *);
+static uint64_t	stored_count(int64_t);
+static size_t	stored_length(const unsigned char *, size_t);
+static void	text_add(fsimg_volume_info_t *, const char *, const char *);
+
+/*
+ * A stored total as a detail. The free block and fragment totals are not
+ * range-checked at open, and a negative one, which only verification
+ * judges, is reported as 0 rather than as a count near 2^64.
+ */
+static uint64_t
+stored_count(int64_t value)
+{
+	return (value < 0 ? 0 : (uint64_t)value);
+}
+
+/* The length of a NUL-padded stored text: up to its first NUL. */
+static size_t
+stored_length(const unsigned char *bytes, size_t size)
+{
+	const unsigned char *nul = memchr(bytes, 0, size);
+
+	return (nul == NULL ? size : (size_t)(nul - bytes));
+}
+
+/* Valid UTF-8 with no C0 or C1 control character. */
+static bool
+label_printable(const unsigned char *bytes, size_t length)
+{
+	size_t units;
+
+	if (length == 0 || fsimg_utf8_to_utf16((const char *)bytes, length,
+	    NULL, 0, &units, NULL) != FSIMG_OK)
+		return (false);
+	for (size_t i = 0; i < length; i++) {
+		if (bytes[i] < 0x20 || bytes[i] == 0x7f ||
+		    (bytes[i] == 0xc2 && i + 1 < length &&
+		    bytes[i + 1] >= 0x80 && bytes[i + 1] < 0xa0))
+			return (false);
+	}
+	return (true);
+}
+
+/*
+ * Stored bytes in printable ASCII: a printable byte as itself, a
+ * backslash doubled and any other byte as \xHH. It stops before a byte
+ * whose rendering would not fit, so out always ends in whole units.
+ */
+static void
+bytes_escape(const unsigned char *bytes, size_t length, char *out,
+    size_t size)
+{
+	size_t used = 0;
+
+	out[0] = '\0';
+	for (size_t i = 0; i < length && used + 4 < size; i++) {
+		if (bytes[i] == '\\')
+			used += (size_t)snprintf(out + used, size - used, "\\\\");
+		else if (bytes[i] >= 0x20 && bytes[i] < 0x7f)
+			used += (size_t)snprintf(out + used, size - used, "%c",
+			    bytes[i]);
+		else
+			used += (size_t)snprintf(out + used, size - used,
+			    "\\x%02x", bytes[i]);
+	}
+}
+
+/* Append piece to the list in out, after a space, only when it fits whole. */
+static void
+piece_add(char *out, size_t size, const char *piece)
+{
+	size_t used = strlen(out), need = strlen(piece) + (used != 0);
+
+	if (used + need < size)
+		snprintf(out + used, size - used, "%s%s", used == 0 ? "" : " ",
+		    piece);
+}
+
+/*
+ * The names of word's bits in table, then any other bit in hex; a name
+ * that does not fit whole is left out.
+ */
+static void
+bits_text(const ufs_bit_name_t *table, size_t count, uint32_t word,
+    char *out, size_t size)
+{
+	char other[16];
+	uint32_t named = 0;
+
+	out[0] = '\0';
+	for (size_t i = 0; i < count; i++) {
+		named |= table[i].bit;
+		if ((word & table[i].bit) != 0)
+			piece_add(out, size, table[i].name);
+	}
+	if ((word & ~named) != 0) {
+		snprintf(other, sizeof(other), "0x%08" PRIx32, word & ~named);
+		piece_add(out, size, other);
+	}
+}
+
+/* Append one named text; an empty value is not reported. */
+static void
+text_add(fsimg_volume_info_t *info, const char *name, const char *value)
+{
+	fsimg_volume_text_t *text;
+
+	if (value[0] == '\0' || info->text_count >= FSIMG_VOLUME_TEXTS_MAX)
+		return;
+	text = &info->texts[info->text_count++];
+	snprintf(text->name, sizeof(text->name), "%s", name);
+	snprintf(text->value, sizeof(text->value), "%s", value);
+}
+
+/*
+ * The volume information of a validated superblock and its feature
+ * decision, beyond the sizes open sets: format and profile, the label
+ * when it is printable and otherwise its bytes escaped as a text, the
+ * stored state, the last mount point escaped, the geometry, the stored
+ * totals and the identifier words as details, and as texts the state with
+ * the flags behind it, the flag and check-hash words by name, the fields a
+ * non-critical finding replaced, and the two times. snapshots is the
+ * length of the snapshot list. The stored free counts are details only:
+ * FSIMG_VOLUME_FREE is for a verification that checked them.
+ */
+void
+ufs_super_report(const struct fs *sb, const ufs_features_t *f,
+    uint32_t snapshots, fsimg_volume_info_t *info)
+{
+	static const char *const detail_names[DETAIL_COUNT] = {
+		[DETAIL_BLOCK_BYTES] = "block_bytes",
+		[DETAIL_GROUPS] = "groups",
+		[DETAIL_GROUP_FRAGS] = "group_frags",
+		[DETAIL_GROUP_INODES] = "group_inodes",
+		[DETAIL_FREE_BLOCKS] = "free_blocks",
+		[DETAIL_FREE_FRAGS] = "free_frags",
+		[DETAIL_FREE_INODES] = "free_inodes",
+		[DETAIL_DIRECTORIES] = "directories",
+		[DETAIL_FLAGS] = "flags",
+		[DETAIL_METACKHASH] = "metackhash",
+		[DETAIL_ID0] = "id0",
+		[DETAIL_ID1] = "id1",
+		[DETAIL_SNAPSHOTS] = "snapshots"
+	};
+	const uint64_t detail_values[DETAIL_COUNT] = {
+		[DETAIL_BLOCK_BYTES] = (uint64_t)sb->fs_bsize,
+		[DETAIL_GROUPS] = sb->fs_ncg,
+		[DETAIL_GROUP_FRAGS] = (uint64_t)sb->fs_fpg,
+		[DETAIL_GROUP_INODES] = sb->fs_ipg,
+		[DETAIL_FREE_BLOCKS] = stored_count(sb->fs_cstotal.cs_nbfree),
+		[DETAIL_FREE_FRAGS] = stored_count(sb->fs_cstotal.cs_nffree),
+		[DETAIL_FREE_INODES] = stored_count(sb->fs_cstotal.cs_nifree),
+		[DETAIL_DIRECTORIES] = stored_count(sb->fs_cstotal.cs_ndir),
+		[DETAIL_FLAGS] = (uint32_t)sb->fs_flags,
+		[DETAIL_METACKHASH] = sb->fs_metackhash,
+		[DETAIL_ID0] = (uint32_t)sb->fs_id[0],
+		[DETAIL_ID1] = (uint32_t)sb->fs_id[1],
+		[DETAIL_SNAPSHOTS] = snapshots
+	};
+	char text[sizeof(((fsimg_volume_text_t *)NULL)->value)];
+	size_t length;
+
+	strcpy(info->format, f->version == UFS_VERSION_2 ? "ufs2" : "ufs1");
+	strcpy(info->profile, f->version == UFS_VERSION_2 ? "UFS2" : "UFS1");
+	info->valid |= FSIMG_VOLUME_GEOMETRY | FSIMG_VOLUME_MOUNTPOINT;
+	info->clean = f->clean;
+	info->io_error = false;
+	info->time_basis = FSIMG_TIME_UTC;
+	info->scope = FSIMG_VALIDATION_HEADER;
+
+	length = stored_length(sb->fs_volname, sizeof(sb->fs_volname));
+	if (label_printable(sb->fs_volname, length)) {
+		info->valid |= FSIMG_VOLUME_LABEL;
+		bcopy(sb->fs_volname, info->label, length);
+	} else if (length != 0) {
+		bytes_escape(sb->fs_volname, length, text, sizeof(text));
+		text_add(info, "volume_name", text);
+	}
+	bytes_escape(sb->fs_fsmnt, stored_length(sb->fs_fsmnt,
+	    sizeof(sb->fs_fsmnt)), info->mountpoint, sizeof(info->mountpoint));
+
+	for (unsigned i = 0; i < DETAIL_COUNT; i++) {
+		strcpy(info->details[i].name, detail_names[i]);
+		info->details[i].value = detail_values[i];
+	}
+	info->detail_count = DETAIL_COUNT;
+
+	snprintf(text, sizeof(text), "%s%s", f->clean ? "clean" : "not clean",
+	    f->journal_unreplayed ? ", soft-updates journal not replayed" :
+	    "");
+	text_add(info, "state", text);
+	bits_text(NAMES(flag_names), (uint32_t)sb->fs_flags, text,
+	    sizeof(text));
+	text_add(info, "flag_names", text);
+	bits_text(NAMES(ckhash_names), sb->fs_metackhash, text, sizeof(text));
+	text_add(info, "metackhash_names", text);
+	bits_text(NAMES(finding_names), f->findings, text, sizeof(text));
+	text_add(info, "replaced_fields", text);
+	snprintf(text, sizeof(text), "%" PRId64, sb->fs_time);
+	text_add(info, "written", text);
+	snprintf(text, sizeof(text), "%" PRId64, sb->fs_mtime);
+	text_add(info, "mounted", text);
 }

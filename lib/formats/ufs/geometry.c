@@ -24,6 +24,12 @@
 #include "internal.h"
 #include "ufs.h"
 
+_Static_assert(UFS_DIRECT_POINTERS == UFS_NDADDR &&
+    UFS_INDIRECT_LEVELS == UFS_NIADDR &&
+    UFS_INODE_POINTERS == UFS_NDADDR + UFS_NIADDR,
+    "ufs.h's pointer counts are fs.h's");
+
+static bool	data_starts_inside(const ufs_geometry_t *);
 static uint64_t	file_size_limit(const struct fs *);
 
 /*
@@ -50,10 +56,44 @@ file_size_limit(const struct fs *sb)
 }
 
 /*
+ * Whether every group's first data fragment, the UFS1 stagger included,
+ * lies within the group: at most fs_fpg fragments from its start, and in
+ * the last group at most fs_size. Then every inode table lies inside the
+ * volume and the fragment counts the run check derives from cgdmin() are
+ * never negative. The stagger of group c is fs_old_cgoffset times
+ * (c & ~fs_old_cgmask), at most the smaller of c and ~fs_old_cgmask, so
+ * the full groups are bounded together by the largest group index below
+ * the last; that bound is exact for the masks of low bits that producers
+ * write. The validation has held fs_old_cgoffset * ~fs_old_cgmask to
+ * fs_fpg, so nothing here overflows.
+ */
+static bool
+data_starts_inside(const ufs_geometry_t *g)
+{
+	const struct fs *sb = g->sb;
+	uint32_t last = g->ncg - 1;
+	uint64_t stagger = 0, index;
+
+	if (last > 0) {
+		if (g->version == UFS_VERSION_1 && sb->fs_old_cgoffset > 0) {
+			index = (uint64_t)(uint32_t)~sb->fs_old_cgmask;
+			if (index > last - 1)
+				index = last - 1;
+			stagger = (uint64_t)sb->fs_old_cgoffset * index;
+		}
+		if ((uint64_t)sb->fs_dblkno + stagger > g->fpg)
+			return (false);
+	}
+	return (ufs_group_data(g, last) - ufs_group_base(g, last) <=
+	    ufs_group_frags(g, last));
+}
+
+/*
  * Derive the geometry of sb, which must have passed ufs_super_parse(). The
  * group header offsets are derived and bounded here, once; a volume whose
- * maps do not fit a group header, or whose declared length does not fit 64
- * bits, is FSIMG_ECORRUPT. g is written only on success.
+ * maps do not fit a group header, whose data area starts past a group's
+ * end, or whose declared length does not fit 64 bits, is FSIMG_ECORRUPT.
+ * g is written only on success.
  */
 fsimg_status_t
 ufs_geometry_init(ufs_geometry_t *g, const struct fs *sb, const char **what)
@@ -80,12 +120,17 @@ ufs_geometry_init(ufs_geometry_t *g, const struct fs *sb, const char **what)
 	out.inopb = sb->fs_inopb;
 	out.nindir = (uint32_t)sb->fs_nindir;
 	out.cgsize = (uint32_t)sb->fs_cgsize;
+	out.maxsymlinklen = (uint32_t)sb->fs_maxsymlinklen;
 	out.inode_size = out.version == UFS_VERSION_2 ? UFS2_DINODE_BYTES :
 	    UFS1_DINODE_BYTES;
 	out.inodes = (uint64_t)out.ipg * out.ncg;
 	out.max_file_size = file_size_limit(sb);
 	if (!fsimg_mul_u64(out.fs_size, out.fsize, &out.volume_bytes)) {
 		*what = "fs_size * fs_fsize";
+		return (FSIMG_ECORRUPT);
+	}
+	if (!data_starts_inside(&out)) {
+		*what = "group data area past the group's end";
 		return (FSIMG_ECORRUPT);
 	}
 	*g = out;
@@ -199,6 +244,22 @@ uint32_t
 ufs_inode_index(const ufs_geometry_t *g, ufs_ino_t ino)
 {
 	return ((uint32_t)(ino % g->ipg));
+}
+
+/*
+ * The fragment address of the inode-table block holding inode ino, which
+ * ufs_inode_locate() has accepted, and the inode's slot in that block.
+ */
+ufs_frag_t
+ufs_inode_block(const ufs_geometry_t *g, ufs_ino_t ino)
+{
+	return ((ufs_frag_t)ino_to_fsba(g->sb, ino));
+}
+
+uint32_t
+ufs_inode_slot(const ufs_geometry_t *g, ufs_ino_t ino)
+{
+	return ((uint32_t)ino_to_fsbo(g->sb, ino));
 }
 
 /*

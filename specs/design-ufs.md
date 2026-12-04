@@ -485,6 +485,10 @@ after the claimed location plus 8192 bytes, `cblkno` follows the
 superblock's 8192 bytes rounded up to a block, `iblkno` is one block later
 and `dblkno` follows the inode blocks. At 32768-byte blocks and 4096-byte
 fragments a UFS2 volume has `sblkno` 24, `cblkno` 32 and `iblkno` 40.
+Open also requires each group's first data fragment, `cgdmin(c)` with the
+UFS1 stagger, to lie within the group: at most `fpg` fragments past its
+start, and in the last group at most `fs_size`, so every inode table lies
+inside the volume; a volume that breaks it is `FSIMG_ECORRUPT`.
 
 In every group but the first, the fragments before `sblkno` are ordinary
 data space. In group 0 they are the boot area and the superblock. The
