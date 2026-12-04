@@ -560,6 +560,12 @@ Worth doing first if cheap (not blocking):
   offending inode in this finding, as the allocation scan and reference
   join do.
 
+* [Low] **Content-failure naming lacks boundary tests** (`test/common.c`):
+  `test_content_failure_names_the_current_entry` does not show that an
+  error already carrying a path and its truncation flag keeps them, that a
+  salvage-plan failure is named by the reader rather than the extractor's
+  fallback, or that verification findings stay unnamed by it.
+
 * [Low] **Directory key scratch lives on the stack** (`lib/read/directory.c`):
   `fsimg_directory_admit`, `fsimg_walk_match` and `prepare_level` hold
   `fsimg_directory_keys_t` and key-record buffers sized by the 4096-byte

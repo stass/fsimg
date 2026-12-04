@@ -631,8 +631,9 @@ fsimg_status_t
 fsimg_reader_fail_content(fsimg_reader_t *reader, fsimg_status_t status,
     fsimg_error_t *error)
 {
-	return (fsimg_reader_abort(reader,
-	    fsimg_reader_name_entry(reader, status, error)));
+	/* Naming reads the entry, which the abort releases. */
+	status = fsimg_reader_name_entry(reader, status, error);
+	return (fsimg_reader_abort(reader, status));
 }
 
 /*
@@ -655,8 +656,9 @@ fsimg_reader_charge_file(fsimg_reader_t *reader, fsimg_error_t *error)
 	size_t count;
 	fsimg_status_t probe, status;
 
-	status = fsimg_reader_name_entry(reader, fsimg_session_charge(
-	    &reader->session, 0, reader->entry.size, 1, error), error);
+	status = fsimg_session_charge(&reader->session, 0, reader->entry.size, 1,
+	    error);
+	status = fsimg_reader_name_entry(reader, status, error);
 	if (status != FSIMG_ELIMIT || reader->info.missing_bytes == 0 ||
 	    reader->initialized == 0)
 		return (status);
