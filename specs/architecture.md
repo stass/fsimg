@@ -709,6 +709,19 @@ scratch streams instead of whole-volume tables. The writer emits one
 deterministic, clean UFS2 layout, and `fsck_ffs` with FreeBSD kernel
 mounts gates it.
 
+The [littlefs design](design-littlefs.md) defines version 2 of the
+filesystem microcontrollers keep on flash: metadata in pairs of blocks, each
+a log of CRC-sealed commits of which the last valid one is the state;
+directories as chains of pairs, all threaded into one list; files inline or
+as backward skip lists; and no allocation map. A volume a power loss
+interrupted is read as the reference implementation reads it, with the
+source of an unfinished move hidden, and is never certified. The
+[littlefs driver design](design-littlefs-driver.md) loads every pair through
+one bounded log replay, and walks the list once at open, because only the
+whole list shows that a move is unfinished. The writer emits one
+deterministic layout in disk version 2.0, and the reference implementation
+mounting, modifying and remounting its output gates it.
+
 The [UDF design](design-udf.md) defines the Universal Disk Format, revisions
 1.02 to 2.60: recognition at 32 KiB, anchors, redundant volume descriptor
 sequences, partition maps translating three address spaces, file entries

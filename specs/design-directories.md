@@ -157,7 +157,10 @@ not charge the same entry again, and it cannot exceed a limit that admission
 already enforced. Decoding, cache misses, and sorting consume work units in the
 ordinary way. The first advance into a wide directory can therefore do work
 proportional to its width, but opening the volume stays bounded and no
-whole-volume tree is materialized.
+whole-volume tree is materialized. littlefs is the exception to the first:
+only all of a volume's directory blocks together show that a move is
+unfinished, so its [open](design-littlefs-driver.md#probe-and-open) reads
+each of them once, holding one at a time.
 
 ## Omitted names
 

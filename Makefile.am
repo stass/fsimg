@@ -554,7 +554,7 @@ EXTRA_DIST = LICENSE README.md NEWS SECURITY.md TODO.md \
 	build-aux/build-fatcat.sh build-aux/fatcat-freebsd.patch \
 	build-aux/build-cdrtools.sh build-aux/build-hfsfuse.sh \
 	build-aux/build-erofs-utils.sh docs/erofs-research.md \
-	docs/ufs-research.md \
+	docs/ufs-research.md docs/littlefs-research.md \
 	build-aux/build-apfs-oracles.sh docs/apfs-research.md \
 	build-aux/build-msan-zlib.sh \
 	build-aux/linux-check.sh build-aux/linux-check/Dockerfile \
@@ -589,6 +589,7 @@ EXTRA_DIST = LICENSE README.md NEWS SECURITY.md TODO.md \
 	specs/design-apfs.md specs/design-apfs-driver.md \
 	specs/design-erofs.md specs/design-erofs-driver.md \
 	specs/design-ufs.md specs/design-ufs-driver.md \
+	specs/design-littlefs.md specs/design-littlefs-driver.md \
 	specs/design-codecs.md specs/design-compression-libs.md \
 	specs/design-udf.md specs/design-udf-driver.md \
 	specs/design-iso9660.md specs/design-iso9660-driver.md \
