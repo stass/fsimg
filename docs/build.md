@@ -693,6 +693,23 @@ reaching single and double indirection, a hard link, inline and
 block-mapped symbolic links and, for UFS2, an extended attribute; each
 passes complete payload verification first.
 
+`fuzz/littlefs.c` reads each input through the automatic probe, forced, and
+forced with an assumed identity: it lists the tree, reads every file
+sequentially in 4 KiB steps within a 16 MiB budget per open, and runs payload
+verification, under the UFS target's resource limits and cleanup accounting.
+Each input that needs it runs again with the CRC of every commit in every
+block recomputed by the harness's own code, under the block size a superblock
+in the input records, so mutations reach the tags and data the CRCs cover.
+Forward CRCs stay as they are, since a wrong one marks a pair torn without
+stopping the reader. It runs with a 1 MiB input ceiling and a ten-second
+per-input timeout. `test-littlefs-seeds --seed DIRECTORY` writes five 32 KiB
+volumes of 512-byte blocks: `v2.0.seed` and `v2.1.seed` with a superblock
+chain, a directory over several pairs, inline files, a skip-list file and an
+attribute; `commits.seed`, whose directory log inserts and removes entries
+over several commits; `move.seed` with an unfinished move; and
+`moved-super.seed`, whose first pair holds only a tail to the pair that has
+the superblock.
+
 `fuzz/hfsplus.c` exercises automatic probing and forced HFS Plus and HFSX
 opens, directory traversal, component lookup, bounded file content and the
 name codecs under finite resource limits. `test-hfsplus --seed FILE` and
@@ -811,7 +828,7 @@ The exact standalone commands from the top of a separate build directory are:
 
 ```sh
 make test-fat test-exfat test-qnx6 test-erofs test-qnx4 test-hfsplus \
-    test-apfs test-ufs test-ifs test-codec \
+    test-apfs test-ufs test-littlefs-seeds test-ifs test-codec \
     test-protocol test-layers test-containers test-compression test-mtree
 MAKE=make sh ../build-aux/fuzz.sh
 ```
@@ -822,7 +839,8 @@ instrumented library through `build-aux/sanitize.sh fuzz` and compiles the
 harnesses into `sanitizer-fuzz/` from the same read-only source copy.
 
 The target's `fuzz-corpus/`, `exfat-fuzz-corpus/`, `qnx6-fuzz-corpus/`,
-`erofs-fuzz-corpus/`, `ufs-fuzz-corpus/`, `qnx4-fuzz-corpus/`,
+`erofs-fuzz-corpus/`, `ufs-fuzz-corpus/`, `littlefs-fuzz-corpus/`,
+`qnx4-fuzz-corpus/`,
 `hfsplus-fuzz-corpus/`, `apfs-fuzz-corpus/`,
 `ifs-fuzz-corpus/`,
 `codec-fuzz-corpus/`,

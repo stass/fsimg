@@ -6,7 +6,7 @@
 #
 # Run from the top of a configured build directory holding test-fat,
 # test-exfat, test-qnx6, test-erofs, test-qnx4, test-hfsplus, test-apfs, test-ifs,
-# test-iso9660, test-ufs,
+# test-iso9660, test-ufs, test-littlefs-seeds,
 # test-codec, test-lzfse, test-protocol, test-layers, test-containers, test-compression,
 # test-hbcifs, test-mtree, test-ifsboot and test/spec.sh, which write the
 # seeds, with MAKE naming
@@ -157,6 +157,25 @@ if test ! -f "$ufs_corpus/ufs1.seed" || test ! -f "$ufs_corpus/ufs2.seed"; then
     ./test-ufs --seed "$ufs_corpus"
 fi
 run_fuzzer "$work_dir/fuzz-ufs" "$ufs_corpus" 1048576 10
+
+# littlefs seeds cover both disk versions, inline and skip-list files,
+# split directories, a superblock chain, attributes, a log of several
+# commits, an unfinished move and a superblock that left the first pair. The
+# harness repairs commit CRCs with its own code, so it needs no driver header.
+compile_fuzzer -std=c11 -O1 -g -fno-omit-frame-pointer \
+    -fsanitize=fuzzer,address,undefined -fsanitize-address-use-after-scope \
+    -I"$source_dir/include" -I"$source_dir/compat" -I"$source_dir/lib/core" \
+    "$source_dir/fuzz/littlefs.c" "$fuzz_library" $codec_libs -o "$work_dir/fuzz-littlefs"
+littlefs_corpus=littlefs-fuzz-corpus
+mkdir -p "$littlefs_corpus"
+if test ! -f "$littlefs_corpus/v2.0.seed" ||
+    test ! -f "$littlefs_corpus/v2.1.seed" ||
+    test ! -f "$littlefs_corpus/commits.seed" ||
+    test ! -f "$littlefs_corpus/move.seed" ||
+    test ! -f "$littlefs_corpus/moved-super.seed"; then
+    ./test-littlefs-seeds --seed "$littlefs_corpus"
+fi
+run_fuzzer "$work_dir/fuzz-littlefs" "$littlefs_corpus" 1048576 10
 
 # HFS Plus uses exact input volumes and both advertised variants. Private
 # headers expose the name codecs and component lookup used by selection.

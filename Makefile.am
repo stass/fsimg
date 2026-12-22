@@ -253,7 +253,7 @@ test_programs = test-core test-endian test-endian-unsigned-char \
 # Fixture generators support integration tests; they are not tests.
 check_PROGRAMS = $(test_programs) layers-compose hfsplus-marks hfsplus-write-gen \
 	test-iso9660-scale test-hfsplus-scale test-apfs-scale test-iso9660-write-scale \
-	test-erofs-scale
+	test-erofs-scale test-littlefs-seeds
 QUICK_TESTS = $(test_programs) test/ufs-integration.sh test/littlefs-integration.sh test/hfsplus-integration.sh \
 	test/erofsdump.sh test/erofs-integration.sh \
 	test/ufsinspect.sh \
@@ -473,6 +473,8 @@ test_hfsplus_scale_LDADD = libfsimg.la
 test_apfs_scale_SOURCES = test/apfs-scale.c test/apfs-gen.c test/apfs-gen.h \
 	test/test.h test/scale.h
 test_apfs_scale_LDADD = libfsimg-core.la $(ZLIB_LIBS)
+test_littlefs_seeds_SOURCES = test/littlefs-seeds.c test/littlefs-gen.c \
+	test/littlefs-gen.h test/test.h
 test_iso9660_write_scale_SOURCES = test/iso9660-write-scale.c test/test.h test/scale.h
 test_iso9660_write_scale_LDADD = libfsimg.la
 test_ifs_SOURCES = test/ifs.c test/test.h test/probe.h test/scale.h
@@ -653,7 +655,7 @@ EXTRA_DIST = LICENSE README.md NEWS SECURITY.md TODO.md \
 	test/qnx4-integration.sh.in test/layers-integration.sh.in \
 	test/containers-integration.sh.in test/compression-integration.sh.in \
 	test/codec-integration.sh.in fuzz/fat.c fuzz/exfat.c fuzz/qnx6.c fuzz/erofs.c fuzz/qnx4.c fuzz/hfsplus.c \
-	fuzz/apfs.c fuzz/ufs.c \
+	fuzz/apfs.c fuzz/ufs.c fuzz/littlefs.c \
 	fuzz/protocol.c fuzz/image.c fuzz/container.c fuzz/plist.c fuzz/compression.c \
 	fuzz/mtree.c fuzz/codec.c fuzz/bzip2.c fuzz/lzfse.c fuzz/ifs.c fuzz/iso9660.c \
 	fuzz/iso9660-susp.c \
@@ -847,14 +849,14 @@ check-scale: test-meta-sort test-catalog test-fat test-fat-write test-exfat-scal
 	    test $$result = 0 -o $$result = 77 || exit 1; \
 	done
 check-fuzz: test-fat test-exfat test-qnx6 test-erofs test-qnx4 test-hfsplus test-apfs \
-	    test-ufs test-ifs \
+	    test-ufs test-littlefs-seeds test-ifs \
 	    test-iso9660 test-codec test-lzfse \
 	    test-protocol test-layers test-containers test-compression \
 	    test-hbcifs test-mtree test-ifsboot test/spec.sh
 	+@$(am__make_dryrun) || \
 	    $(SANITIZE_ENV) $(SHELL) $(top_srcdir)/build-aux/fuzz.sh
 check-fuzz-extended: test-fat test-exfat test-qnx6 test-erofs test-qnx4 test-hfsplus \
-	    test-apfs test-ufs test-ifs \
+	    test-apfs test-ufs test-littlefs-seeds test-ifs \
 	    test-iso9660 \
 	    test-codec test-lzfse test-protocol test-layers test-containers \
 	    test-compression test-hbcifs test-mtree test-ifsboot test/spec.sh
@@ -947,7 +949,7 @@ clean-local:
 # Fuzz corpora persist across clean so later runs reuse their mutations.
 distclean-local:
 	-rm -rf fuzz-corpus exfat-fuzz-corpus qnx6-fuzz-corpus erofs-fuzz-corpus qnx4-fuzz-corpus \
-	    ufs-fuzz-corpus \
+	    ufs-fuzz-corpus littlefs-fuzz-corpus \
 	    hfsplus-fuzz-corpus apfs-fuzz-corpus protocol-fuzz-corpus image-fuzz-corpus container-fuzz-corpus \
 	    plist-fuzz-corpus gzip-fuzz-corpus zstd-fuzz-corpus xz-fuzz-corpus mtree-fuzz-corpus \
 	    codec-fuzz-corpus bzip2-fuzz-corpus ifs-fuzz-corpus iso9660-fuzz-corpus \
