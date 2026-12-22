@@ -616,6 +616,9 @@ EXTRA_DIST = LICENSE README.md NEWS SECURITY.md TODO.md \
 	tools/hfsplus/qualify.rb \
 	tools/erofs/capture.rb tools/erofs/erofsdump.rb tools/erofs/head2-bit.rb \
 	tools/erofs/manifest.rb tools/erofs/qualify.sh \
+	tools/littlefs/build.sh tools/littlefs/capture.rb \
+	tools/littlefs/lfsdump.rb tools/littlefs/lfsref.c \
+	tools/littlefs/qualify.rb \
 	tools/ufs/capture.rb tools/ufs/md.sh tools/ufs/qualify.rb \
 	tools/ufs/qualify-linux.sh tools/ufs/qualify-linux-vm.sh tools/ufs/ufsinspect.rb \
 	tools/apfs/apfsdump.rb \
