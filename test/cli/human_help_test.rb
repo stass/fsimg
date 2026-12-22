@@ -97,6 +97,7 @@ class CliTest < Minitest::Test
       apfs     yes   yes    yes
       ufs1     yes   no     yes
       ufs2     yes   yes    yes
+      littlefs  yes   yes    yes
 
       Layer    Kind         Read  Write  Verify  Codecs           Settings
       gpt      scheme       yes   yes    yes     -                sector,disk,type,name,disk-guid,guid

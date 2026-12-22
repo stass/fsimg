@@ -19,6 +19,8 @@ states in its own design how it honors the contract below; a format without
 the bit refuses a non-empty list through the common applicability check. The
 FAT12/16/32 writer carries the bit; its construction is in the
 [FAT writer design](design-fat-writer.md#fixed-placement).
+littlefs does not support it: a skip-list file has pointers inside its blocks
+and is never one run of its own bytes.
 
 ## The contract
 

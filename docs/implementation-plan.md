@@ -678,7 +678,15 @@ Linux, a reader and fsck-equivalent verifier for UFS1 and UFS2 including
 volumes a live system left unclean, and a UFS2 writer registered only after
 `fsck_ffs` and FreeBSD kernel mounts qualify its output.
 
-UDF follows its own [plan](udf-plan.md): confirmation of the designs
+littlefs follows the [format design](../specs/design-littlefs.md), the
+[driver design](../specs/design-littlefs-driver.md) and the
+[research record](littlefs-research.md): a reader and verifier for disk
+versions 2.0 and 2.1 including interrupted volumes, and a writer of disk
+version 2.0 registered only after the reference implementation qualifies its
+output.
+
+UDF follows
+ its own [plan](udf-plan.md): confirmation of the designs
 against ECMA-167 and TR/112 and an oracle corpus, the format-neutral content
 and emission additions, a reader and verifier for physical partitions and
 ISO 9660 bridges, then metadata partitions, then a UDF 2.01 writer

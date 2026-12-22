@@ -201,7 +201,8 @@ a name fills the slot of its kind and `-` marks the next slot empty, so
 `fat32/-/dmg` spells `fat32/dmg` out and `fat32/-/-` is a bare volume. A
 repeated kind or misordered name is a syntax error, not a guess. Filesystem
 names are `fat12`, `fat16`, `fat32`, `exfat`, `qnx6`, `qnx4`, `ifs`,
-`hfsplus`, `hfsx`, `apfs`, `udf`, `iso9660` and `erofs`.
+`hfsplus`, `hfsx`, `apfs`, `udf`, `iso9660`, `erofs`, `ufs1`, `ufs2` and
+`littlefs`.
 
 `-F` is required for `c`, and its stack must begin with a filesystem name:
 `-F gpt` creates nothing and is a syntax error. On reading, a named slot is
@@ -336,6 +337,9 @@ rules. Every other format refuses them unless at their library defaults:
 `compression=none` and `metabox=none` pass, while `addressing=` is refused
 whenever given, since the library's default is zero, as `level=` is for
 ISO 9660. The worker job carries each as eight bytes.
+littlefs takes `inline=bytes`, the largest file stored in metadata, and
+`cluster=` as its block size; the
+[littlefs design](design-littlefs.md#settings-and-sizing) states their rules.
 A qualified key targets one layer: `-o gpt:type=esp`,
 `-o gpt:name=EFI`, `-o dmg:compress=none`, `-o gzip:level=9`. A qualifier
 naming a layer absent from the stack, or a compression not selected, fails;

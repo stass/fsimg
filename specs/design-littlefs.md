@@ -128,7 +128,7 @@ trailing zero bits of `n`, for `n > 0`.
 ### Identity
 
 The first tag of a superblock block is always the superblock's name tag, so
-a current or previous block of the pair at blocks 0 and 1 holds [SPEC]:
+a block of the pair at blocks 0 and 1 normally holds [SPEC]:
 
 | Offset | Bytes | Meaning |
 | --- | --- | --- |
@@ -140,27 +140,33 @@ These twelve bytes at offset 4 are the **signature** the probe looks for.
 The identity check is the name `littlefs`. The tag before it, and
 everything else, is validation.
 
-The probe claims a volume in one of three ways:
+The probe claims a volume in one of four ways:
 
 1. The signature is in block 0.
-2. Bytes 4 to 15 of block 0 are all `FF`, bytes 510 and 511 are not the boot
-   signature `55 AA`, and the signature is at offset `2^k + 4` for some
-   `2^k` from 128 to 65536. Rewriting the first pair erases one of its
-   blocks first, and a power loss before the new commit is programmed
-   leaves block 0 blank, or with a revision count alone, and the volume
-   whole in block 1 (observed for the blank). The boot signature marks a
+2. Bytes 4 to 15 of block 0 are the first bytes of the signature, possibly
+   none, and then `FF`, bytes 510 and 511 are not the boot signature `55
+   AA`, and for some `2^k` from 128 to 65536 the block there has the
+   signature or the sealed hard tail of the third way. Rewriting the first
+   pair erases one of its blocks first, and a power loss before the new
+   commit is programmed leaves block 0 blank or cut inside its first bytes,
+   and the volume whole in block 1 (observed). The boot signature marks a
    partitioned disk, whose boot code may begin with any bytes and whose
    littlefs partition may start at a power of two; such a disk is not a bare
    volume.
-3. The version 1 superblock: the entry type byte `2E` at offset 16 and
+3. The first tag of block 0 is a hard tail and the first commit's CRC holds.
+   The CRC makes this as strong as the name: it is the first pair of a volume
+   whose superblock [was moved out of it](#superblock-chain-and-root).
+4. The version 1 superblock: the entry type byte `2E` at offset 16 and
    `littlefs` at offset 40 [LFS]. The claim is `FSIMG_EUNSUPPORTED`,
    "littlefs version 1".
 
-The probe prefix is 65552 bytes. The probe does not find a volume whose
-block 0 is blank and larger than 65536 bytes or of a size that is not a
-power of two, or whose block 0 was left half erased with other bytes at 4
-to 15. The state lasts from a power loss to the device's next write to the
-pair. Naming the format does not help, since its probe still runs.
+The probe prefix is 65600 bytes. The probe does not find a volume whose
+block 0 is cut there and larger than 65536 bytes or of a size that is
+not a power of two, whose block 0 was left half erased with other bytes
+at 4 to 15, or whose moved-superblock tail was cut while it was
+rewritten. The state lasts from a power loss to the device's next write
+to the pair. Naming the format does not help, since its probe still
+runs.
 
 An [assumed identity](design-formats.md#format-descriptors-and-profiles)
 (`--force`) runs no probe, so the discovery below also opens those of these
@@ -185,18 +191,24 @@ check, and its first commit's CRC holds.
 1. When block 0 qualifies, scanned with the end of the volume as its bound,
    `B` is the size its commit records.
 2. Otherwise, whatever block 0 holds, `B` is the smallest power of two, from
-   128 to `2^30` and below the volume length, for which the block at offset
-   `B` qualifies, scanned with `B` as its bound, and records `B` itself. The
-   bound keeps the cost of all candidates below twice the largest.
+   128 to `2^30` and below the volume length, for which either holds:
+   * the block at offset `B` qualifies, scanned with `B` as its bound, and
+     records `B` itself;
+   * with blocks of `B` bytes the first pair holds no entry and has a hard
+     tail to a pair whose superblock entry records `B` itself.
+
+   Each candidate reads blocks of its own size, which keeps the cost of all
+   of them in proportion to the largest.
 3. Otherwise the volume is `FSIMG_ECORRUPT`: "no valid superblock".
 
-Every later scan is bounded by `B`. The commit used here is only a means to
+A volume of the second form whose block size is not a power of two is not
+found. Every later scan is bounded by `B`. The commit used here is only a means to
 `B`; every other value comes from the current state of the pair.
 
 ### The superblock
 
-The superblock entry has id 0, type `0x0FF` and a 24-byte configuration
-[SPEC]:
+The superblock entry has id 0, type `0FF` and a 24-byte configuration,
+stored as its inline content, tag `201` [SPEC]:
 
 | Offset | Field | Rule |
 | --- | --- | --- |
@@ -221,19 +233,32 @@ new pair behind it: the old pair keeps only the superblock entry, with a
 hard tail to the new pair, which holds a copy of the superblock entry
 followed by the root's files. This can repeat [LFS].
 
-The **chain** is the run of pairs from the start of the list that hold a
-superblock entry, and the last of them is the root's first pair. Rules:
+Releases 2.0.0 to 2.5.1 move the superblock entry along with the root
+instead, once the first pair has been rewritten `block_cycles` times, 500 by
+default. The pair at blocks 0 and 1 then holds a hard tail and no entry, and
+its older block keeps the signature only until its own next rewrite
+(observed). Those releases and v2.11.3 mount such a volume, since they look
+for the superblock along the list.
 
-* Each pair of the chain has its superblock entry at id 0.
+The **chain** is the run of pairs from the start of the list that hold a
+superblock entry, preceded or not by a first pair that holds no entry and has
+a hard tail. The last of them is the root's first pair. Rules:
+
+* Each pair of the chain has its superblock entry at id 0, except such a
+  first pair.
 * Each pair of the chain before the last holds no other entry and has a
   hard tail.
 * Every configuration of the chain agrees on the major version and the
   block size. The other values are taken from the root's copy, the one the
-  reference rewrites when it upgrades or grows a volume [LFS].
+  reference rewrites when it upgrades or grows a volume [LFS]. The reference
+  also refuses a copy whose maximum is above an earlier one's, a check of its
+  own compiled limits that fsimg does not repeat.
 * `N` is therefore known only at the end of the chain, and an earlier copy
   may hold a smaller one while its tail leads into the space growth added.
   Until the list has been walked, addresses are bounded by the blocks the
-  input holds; then every address on the list must be below `N`.
+  input holds; then every address on the list must be below `N`. The
+  reference compares the first copy's `N` with the device instead and refuses
+  such a volume (observed); reading it is fsimg policy.
 * A superblock entry anywhere else is `FSIMG_ECORRUPT`.
 
 ## Metadata pairs
@@ -286,7 +311,9 @@ block. The tag before the first is `FFFFFFFF` [SPEC].
 Any other type inside a valid commit is `FSIMG_EUNSUPPORTED` naming the
 type. A data length other than the stated one is `FSIMG_ECORRUPT`; only an
 attribute may have length `3FF`. A commit CRC's length is from 4 to 1022; any
-other makes the commit invalid.
+other makes the commit invalid. The reference reads every type from `500` to
+`57F` as a commit CRC and writes only these two; accepting the two is fsimg
+policy.
 
 ### The commit scan
 
@@ -317,14 +344,18 @@ The block's state is the effect of its valid commits. Tags after the last
 valid commit have no effect.
 
 The scan is **finished** when it ended by rule 1 directly after a valid
-commit, and **torn** in every other case. A cut commit usually leaves some
+commit, or when that commit has no forward CRC and every byte after it holds
+one value, and **torn** in every other case. The second form is release 2.0.0,
+whose padding length overflows its field when the program size is above 1022
+bytes, so erased bytes in the middle of the padding read as a tag (observed). A cut commit usually leaves some
 whole tags followed by erased bytes, which end the scan by rule 1 as well,
 so the rule alone proves nothing: what matters is that no tag was read after
 the last valid CRC.
 
-A forward CRC in the last valid commit records the CRC of the bytes that
-followed it when it was written. When those bytes no longer match, or would
-pass the block's end, the scan is torn.
+A forward CRC in the last valid commit records a length and the CRC, from
+the initial value, of that many bytes from the commit's end, its padding
+included in the commit, as they were when it was written. When those bytes no
+longer match, or would pass the block's end, the scan is torn.
 
 ### The unwritten tail
 
@@ -353,6 +384,8 @@ gives the pair's entries:
   one (observed).
 * A structure or an attribute applies to an existing entry. A later
   structure replaces an earlier one of any type.
+* The id of a tail, a state delta, a forward CRC or a commit CRC has no
+  meaning and is not checked.
 * A tail replaces any earlier tail. Global state deltas do not accumulate
   within a pair: the last one stands [LFS].
 
@@ -361,8 +394,9 @@ all commits are applied:
 
 * an entry without a name or without a structure;
 * a directory whose structure is not `200`, or a file whose structure is;
-* a name of length 0, longer than the name maximum, or holding NUL or `/`,
-  the superblock entry's fixed name excepted;
+* a name of length 0, longer than the name maximum, holding NUL or `/`, or
+  equal to `.` or `..`, which the reference resolves and never stores, the
+  superblock entry's fixed name excepted;
 * a file of either structure whose size is above the volume's file maximum,
   or a skip list that needs more blocks than `N`.
 
@@ -377,17 +411,19 @@ A directory is the entries of its first pair followed by those of each pair
 its hard tails reach. A soft tail or no tail ends it. The root's superblock
 entry is not listed.
 
-Names are ordered by unsigned bytes, a proper prefix first, strictly
-increasing through the whole directory [LFS]. The reference finds names by
-that order, so a volume that breaks it has files a device cannot open.
+Names are ordered by unsigned bytes, strictly increasing through the whole
+directory, and a name that is a proper prefix of another comes **after** it:
+`ab` precedes `a` [LFS] (observed). This is the order of the names with a
+terminator above every byte value, not the usual string order. The reference
+stops looking in a pair at the first name past the one it wants, so a volume
+in another order has files a device cannot open (observed).
 Reading does not depend on the order and reports a repeated name through
 the [common namespace rule](design-directories.md#namespace); verification
 requires the order.
 
 Names are bytes with no declared encoding. The driver declares the portable
-name profile, so a name that is not strict UTF-8, holds a control byte or
-`7F`, or is `.` or `..`, is
-[omitted](design-directories.md#omitted-names) and counted. Comparison is
+name profile, so a name that is not strict UTF-8, or holds a control byte or
+`7F`, is [omitted](design-directories.md#omitted-names) and counted. Comparison is
 exact.
 
 A pair belongs to one directory. Every pair the walk enters claims both of
@@ -440,6 +476,8 @@ bytes: a little-endian word and a pair [LFS].
 | 30 to 20 | `000`: no move. `4FF`: a move is unfinished. Any other value is `FSIMG_ECORRUPT` |
 | 19 to 10 | The id of the move's source |
 | 9 to 0 | Zero on the volume |
+
+Without a move the pair has no meaning.
 
 A volume is **interrupted** when any of these holds:
 
@@ -496,7 +534,7 @@ block's pointers. Rules beyond those reading applies:
 * **Sizes.** Every attribute in a valid commit is within the volume's
   attribute maximum. Reading does not check this, since it delivers none.
 * **State.** With bit 31 clear, an unfinished move names an entry that
-  exists. The low ten bits of the state word are zero.
+  exists and is not the superblock's. The low ten bits of the state word are zero.
 
 The predecessor block of each pair is not judged: it legitimately holds an
 older state, or the remains of whatever used the block before. Padding and
@@ -534,7 +572,8 @@ blocks; the overlap itself is then refused.
 
 User attributes have no standard meaning [SPEC]. Some firmware keeps a
 modification time in one, under a kind and an encoding of its own choosing;
-fsimg does not guess at it.
+fsimg does not guess at it. An attribute set on the root directory is stored
+on the superblock entry, which is no listed entry, and is not reported.
 
 Volume information reports the disk version, block size, block count, the
 three maxima, the number of pairs, the length of the superblock chain, and
@@ -571,7 +610,8 @@ other block.
 
 ### Directory pairs
 
-A directory's children, in name order, fill its pairs in turn. Entry `e`
+A directory's children, in [littlefs's name order](#directories), fill its
+pairs in turn. Entry `e`
 takes `s(e) = 4 + name length + 4 + data length` bytes, where the data is 8
 bytes for a directory or a skip list and the content for an inline file. The
 root's superblock entry takes 40 and counts as an entry. A pair takes the
@@ -644,7 +684,8 @@ a volume that declares a larger one [LFS]; the manual page says so.
 | `littlefs_inline_bytes` | The largest file stored inline: from 0 to the smaller of 1022 and `B / 8`, the largest a device itself would write [LFS]; 0, the default, stores every nonempty file in blocks |
 | `volume_bytes` | 0, or a multiple of the block size that holds the plan |
 | `min_free_bytes` | Free blocks beyond the plan, rounded up to a block |
-| `sector_bytes`, `label`, `volume_uuid`, inode capacity | The format has none: a nonzero value is `FSIMG_EINVAL` |
+| `sector_bytes` | 0 or the block size, the unit a volume that fills a partition is rounded to |
+| `label`, `volume_uuid`, inode capacity | The format has none: a value is refused by the common checks |
 
 An empty file is always stored inline, as the reference stores it.
 
@@ -658,12 +699,11 @@ is normally given its partition's exact size; the manual page says so, and
 that a volume with no free block cannot take new files.
 
 **Inline default.** Storing small files inline saves a block each, 4096
-bytes at the default size. The default is off because release 2.0.0
-mishandles an inline file larger than the device's cache (observed), and the
-volume cannot record the cache size. Releases 2.5.1 and 2.11.3 handle such
-files correctly (observed). The manual page says that `inline=` must not
-exceed the cache of a device with an old release, and names the first
-release E5 finds safe; if E5 cannot run, it names 2.5.1.
+bytes at the default size. The default is off because releases 2.0.0 to
+2.0.4 crash on an inline file larger than the device's cache (observed), and
+the volume cannot record the cache size. Releases from 2.0.5 on read and
+append to such files correctly (observed). The manual page says that
+`inline=` must not exceed the cache of a device with an older release.
 
 [Fixed placement](design-placement.md) is not offered: a skip-list file has
 pointers inside its blocks and is never one run of its own bytes.
@@ -675,7 +715,7 @@ with the capability they describe.
 
 | Document | Entry |
 | --- | --- |
-| [Formats](design-formats.md) | Public name `littlefs`, one descriptor, a 65552-byte probe prefix, the [identity](#identity) above |
+| [Formats](design-formats.md) | Public name `littlefs`, one descriptor, a 65600-byte probe prefix, the [identity](#identity) above |
 | [Layers](design-layers.md) | Slot 1 name `littlefs`. No partition type: no registered GPT type or MBR byte denotes littlefs, so a scheme needs an explicit `type=`, as for QNX4 |
 | [Directories](design-directories.md#omitted-names) | Declares the portable name profile |
 | [Settings](design-settings.md) | `littlefs_inline_bytes`, key `inline`, littlefs only; `cluster=` is the block size |
@@ -709,18 +749,18 @@ the rule under test.
 
 | Family | Valid witnesses | Seeded failures |
 | --- | --- | --- |
-| Identity | A volume of each block size from 128 to 131072; block 0 blank, and blank after a revision count, with the volume in block 1; under an assumed identity, another 8-byte name; a volume inside GPT with an explicit type and inside a compressed layer | No signature; each signature byte changed; a partitioned disk whose littlefs partition starts at 4096 or 65536, with boot code of zeros and of `FF`, which must not be claimed as a bare volume; version 1 |
+| Identity | A volume of each block size from 128 to 131072; block 0 blank, and cut after each byte of its first 16, with the volume in block 1; under an assumed identity, another 8-byte name; a volume inside GPT with an explicit type and inside a compressed layer | No signature; each signature byte changed; a partitioned disk whose littlefs partition starts at 4096 or 65536, with boot code of zeros and of `FF`, which must not be claimed as a bare volume; version 1 |
 | Block size | A superblock whose configuration follows another entry's name tag; block 0 torn inside its first commit | Block 1 recording another size than its own offset; a size of 0, 64 and one above the volume |
-| Superblock | Disk versions 2.0 and 2.1; a chain of one and of three pairs; zero maxima; a name maximum of 1; a grown volume whose root lies past the first copy's count; a volume padded past `N * B` | Versions 1.7, 2.2 and 3.0; each field outside its rule; a chain pair with a file; copies with different block sizes; a superblock entry in a directory; a volume cut short; an inline file above the file maximum |
+| Superblock | Disk versions 2.0 and 2.1; a chain of one and of three pairs; a first pair with only a hard tail, with either block current and with one still holding the signature; zero maxima; a name maximum of 1; a grown volume whose root lies past the first copy's count; a volume padded past `N * B` | Versions 1.7, 2.2 and 3.0; each field outside its rule; a chain pair with a file; copies with different block sizes; a superblock entry in a directory; a volume cut short; an inline file above the file maximum |
 | Pair choice | Each block current; revisions `FFFFFFFF` and 0; the newer block torn, blank or random; equal revisions and a difference of `2^31` with different content, which read as the first address and verify as incomplete | Both blocks without a valid commit; a pair naming one block twice; an address at `N` |
 | Commit scan | Padding of 0 bytes to 1018; a log that ends exactly at the block's end; commits of both CRC types; a forward CRC that holds; a checksum taken from a reference volume | A CRC off by one bit in the only commit; a tag whose data passes the block; an unknown tag type; a data length off by one for each type |
-| Entries | Inserting and deleting at the first, middle and last id; names in descending id order; 1023 entries; an attribute set, replaced and removed | A create past the count; a delete at the count; a structure before its name; an entry with no structure; a directory with file content; an empty name; names with NUL and `/` |
-| Directories | 1- and 255-byte names; 100000 entries over many pairs; deep trees; an empty directory; names outside UTF-8, omitted and counted | A repeated name; a directory naming its ancestor; two entries naming one directory; a hard tail back into its own directory |
+| Entries | Inserting and deleting at the first, middle and last id; names in descending id order; 1023 entries; an attribute set, replaced and removed | A create past the count; a delete at the count; a structure before its name; an entry with no structure; a directory with file content; an empty name; names with NUL and `/`; `.` and `..` |
+| Directories | 1- and 255-byte names; names each a prefix of the next, over several pairs; 100000 entries over many pairs; deep trees; an empty directory; names outside UTF-8, omitted and counted | A repeated name; a directory naming its ancestor; two entries naming one directory; a hard tail back into its own directory |
 | Content | Inline files of 0, 1 and 1022 bytes; skip lists of 1 byte, and one byte each side of the capacity of 1, 2, 3, 4, 5, 8, 9, 16 and 17 blocks; random reads against sequential ones | An address at `N` and at 0; a size above the maximum; a wrong pointer at each level, which verification refuses |
 | Volume state | Every image of E4, each listing what the reference lists after its next write | A move naming a missing entry; an unknown move type; a list that loops |
 | Verification | Every clean image completes; every interrupted one is incomplete naming its reason | Two files sharing a block; a file in a pair's block; a directory missing from the list; a list pair missing from the tree; names out of order; a file whose blocks exceed the volume |
 | Torn commits | A log of three commits, on versions 2.0 and 2.1 | Each read as the state before the damage, with verification incomplete naming the pair: a data bit of the second commit flipped; bit 31 of the last commit's first tag flipped; the last commit cut after each whole tag, with `FF` after it; whole tags running to the block's end with no CRC. The bit 31 case is repeated in a pair of the superblock chain before the root |
-| Writer | Empty, small, deep, wide and large trees at every block size and several inline limits; byte identity across source order, budget and scratch; every unwritten byte of a pair `FF` and every free byte zero | Every setting out of range; a name of 256 bytes; a file one byte too large; a size one block too small, naming the size that fits; a source changed between planning and emission |
+| Writer | Empty, small, deep, wide and large trees at every block size and several inline limits; names each a prefix of the next, over several pairs, every one of which the reference opens by name; byte identity across source order, budget and scratch; every unwritten byte of a pair `FF` and every free byte zero | Every setting out of range; a name of 256 bytes; a file one byte too large; a size one block too small, naming the size that fits; a source changed between planning and emission |
 
 Oracles, in order of authority:
 

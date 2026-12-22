@@ -35,7 +35,8 @@ class CliTest < Minitest::Test
         "erofs",
         "apfs",
         "ufs1",
-        "ufs2"
+        "ufs2",
+        "littlefs"
       ].to_set,
       formats.keys.to_set
     )

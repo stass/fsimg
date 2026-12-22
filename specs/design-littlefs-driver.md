@@ -39,7 +39,7 @@ shared mistake does not hide in a round trip.
 
 ## Reading a pair
 
-**Central construction.** `littlefs_pair_load(reader, pair, out)` is the
+**Central construction.** `littlefs_pair_load(reader, pair)` is the
 only path from two block addresses to entries. Open, directory preparation
 and verification all call it, so every rule of
 [metadata pairs](design-littlefs.md#metadata-pairs) holds for each of them.
@@ -54,6 +54,10 @@ It runs in two passes over the log, forwards:
    apply each to the pair table. When it finishes, check that every entry
    is complete.
 
+The volume's own limits, its maxima and block count, are a separate check,
+`littlefs_table_limits()`, which the list walk and `prepare` run on each
+loaded pair: the root's first pair is itself loaded to learn them.
+
 While verification runs, every load also checks the
 [unwritten tail](design-littlefs.md#the-unwritten-tail) after the scan. The
 check belongs to the loader, not to verification's steps, so no pair they
@@ -67,7 +71,7 @@ The pair table is fixed-size:
 
 | Part | Size |
 | --- | --- |
-| 1023 slots: name position, length and type; structure type, length and position; a 256-bit set of live attribute kinds | 48 bytes each |
+| 1023 slots: name position, length and type; structure type and value; a 256-bit set of live attribute kinds | 52 bytes each |
 | The order: slot numbers by id, 16 bits each | 2 KiB |
 | Tail, tail kind, state delta, current block, how the scan ended, the longest attribute met | Fields |
 
@@ -85,15 +89,19 @@ read.
 
 ## Probe and open
 
-The probe implements the three cases of [identity](design-littlefs.md#identity)
-on its prefix and allocates nothing. It does not scan a commit: a match
-says only that the signature is there, and open decides the rest.
+The probe implements the four cases of [identity](design-littlefs.md#identity)
+on its prefix and allocates nothing. It checks one commit's CRC, that of a
+first pair whose superblock was moved, since only the CRC tells it from other
+data. A match says only that the volume's start is there, and open decides the
+rest.
 
 Open runs in a fixed order:
 
 1. **Block size.** [Discovery](design-littlefs.md#block-size-discovery):
    the scan of the first commit in `log.c`, at block 0 and then, whatever
-   block 0 holds, at each power of two.
+   block 0 holds, at each power of two. A candidate of the moved-superblock
+   form is judged by loading its two pairs with the loader below, whose
+   refusals only rule the candidate out.
 2. **Identity.** The name in the block that qualified passes through
    `fsimg_reader_identity()`. Discovery compares names only while no
    identity is assumed, so an assumed one reaches this step with a wrong
@@ -103,7 +111,8 @@ Open runs in a fixed order:
    chain](design-littlefs.md#superblock-chain-and-root) rules, XOR its
    state delta, and count it torn when the loader says so. The loader's
    address bound is the blocks the input holds until the root's copy of the
-   configuration gives `N`; the walk keeps the highest address it met,
+   configuration gives `N`, which is final only when the chain ends; the walk
+   keeps the highest address it met,
    which must then be below `N`. The walk ends at the list's end or, past
    half the blocks present, as corrupt; a loop therefore needs no detection
    of its own.
@@ -136,7 +145,7 @@ claimed bitset covers those blocks, and the list is held to half of them.
 | Held for the reader's life | Size |
 | --- | --- |
 | Geometry, maxima, the root's address, the state, the reasons | Fields |
-| The pair table and the log window | 56 KiB |
+| The pair table and the log window | 58 KiB |
 | Claimed blocks | A paged bitset, one bit per block present |
 | The search path: file block indexes and addresses, with the head it belongs to | 64 entries |
 
@@ -161,7 +170,8 @@ root, and loads one pair after another along its hard tails. For each pair:
 An admitted record holds the kind, the extra-data mark and one of: a pair;
 the head and size of a skip list; the position and length of inline
 content. These are all a later step needs, so `replay` loads no pair: it
-decodes the record, checks its ranges again and fills the entry. Listing a
+decodes the record, holds the sizes to their limits again and fills the
+entry; an address is held to the volume where it is followed. Listing a
 directory of any width loads each of its pairs once.
 
 `keys` and `key` use the raw name through the common portable-profile
@@ -184,8 +194,10 @@ starts from the last kept block that is not below it, after dropping those
 that are. Every kept block's address was read from the file's own pointers,
 so any of them is a correct start, and the path is only a shortcut: it
 cannot change which block is found. A sequential read then follows one
-pointer per block. The longest path holds 49 blocks and the array 64. The
-path is dropped when the head differs or an entry ends.
+pointer per block. A plain search passes at most 49 blocks and the array holds
+64; reading backwards adds a block to the path each time, so a full path is
+cut back to the head and the search starts over. The path is dropped when the
+head differs or an entry ends.
 
 Each address is checked against `N` before it is followed. File block
 indexes strictly decrease along a search, so no cycle in the pointers can
@@ -237,7 +249,8 @@ verification as corrupt after at most one volume's worth of payload.
 | `inline=` | `littlefs_inline_bytes` | The largest inline file |
 | `-s` | `volume_bytes` | 0 or an exact size |
 | `--free-space` | `min_free_bytes` | Free blocks beyond the plan |
-| `-L`, `uuid=`, `sector=`, `inodes=` | | Refused: the format has none |
+| `sector=` | `sector_bytes` | 0 or the block size, which validation resolves it to |
+| `-L`, `uuid=`, `inodes=` | | Refused: the format has none |
 
 `inline=` is a format-specific row of the
 [settings catalogue](design-settings.md), refused by every other format.
@@ -248,11 +261,15 @@ page says that for littlefs it is the device's block size.
 
 **Central construction.** The [layout](design-littlefs.md#layout) makes
 every address a function of a pair's number or a file's first data block.
-The packer, `littlefs_pack_next()`, is the one place that decides which
-entries share a pair. It reads a directory's children from the catalog's
-child stream, which groups children by directory in ID order and sorts them
-by name bytes, the order the format needs. Planning runs it to count pairs
-and emission runs it again to fill them, so the two cannot disagree.
+The packer, `littlefs_pack_pair()` and `littlefs_pack_entry()`, is the one
+place that decides which entries share a pair; emission refuses a commit whose
+length differs from what the packer counted. The catalog's child stream groups children by directory
+in ID order but puts a name before those it is a prefix of, the opposite of
+[littlefs's order](design-littlefs.md#directories), so planning first sorts
+the children by parent and `littlefs_name_compare()`, the comparison
+verification uses, into a stream of its own. The packer reads that stream.
+Planning runs it to count pairs and emission runs it again to fill them, so
+the two cannot disagree.
 
 Rows live in a scratch-backed paged array indexed by catalog ID and hold,
 for a directory, its first pair's number and, for a file, its first block
@@ -260,7 +277,7 @@ counted from the start of the file area and its block count.
 
 1. **Settings.** Fix the block size and the inline limit.
 2. **Directories.** For each directory in ID order, run the packer over its
-   children and record its first pair. The pass consumes the child stream
+   children and record its first pair. The pass consumes the sorted children
    once and ends with the pair count `P`. A name above 255 bytes is refused
    here.
 3. **Files.** For each file above the inline limit, in ID order, compute its
@@ -301,7 +318,7 @@ format stores no time and no identifier.
 ## Concurrency and failure
 
 The driver starts no thread and shares no mutable state. The geometry and
-the volume state are immutable after open. The pair table, the window and
+the volume state are immutable after open: a later list walk gathers its own. The pair table, the window and
 the search path are replaced by the operation that needs them, and a failed
 operation leaves each valid or empty. Verification owns its streams and
 releases them on every exit. A failed planning pass or emission step fails
@@ -323,7 +340,7 @@ Diagnostics quote at most one bounded, escaped name.
 | Listing | Open's | The walker's directory stack; the claimed bitset | Each pair of each directory entered, once |
 | Content | Open's | None | One pointer per block read in sequence, at most 48 per random read; data by common delivery |
 | Verification | Open's, 25 expected addresses, one previous name, the sort's buffers | Claims, two pair streams | The list twice, each directory pair once, one pointer array per file block, payload once when requested |
-| Planning | The array's cache | One row per entry | None |
+| Planning | The array's cache; the sort's buffers | One row and one sorted child record per entry | None |
 | Emission | The commit buffer, at most 318 KiB; the transfer buffer | None | Each pair block once, each file block's pointers once, payload once |
 
 No bound depends on the volume's size, the block size, a file's size or a

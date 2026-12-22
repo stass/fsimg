@@ -351,6 +351,21 @@ test_capability_records(void)
 			CHECK(info.max_name_utf16_units == 255);
 			continue;
 		}
+		if (strcmp(info.name, "littlefs") == 0) {
+			/* The format stores names, sizes and content alone. */
+			CHECK(info.capabilities == (FSIMG_CAP_READ |
+			    FSIMG_CAP_WRITE | FSIMG_CAP_VERIFY));
+			CHECK(info.entry_kinds == (FSIMG_ENTRY_FILE |
+			    FSIMG_ENTRY_DIRECTORY));
+			CHECK(info.metadata_fields == 0);
+			CHECK(info.write_allocation_unit_size_mask ==
+			    0x7ffe00u);
+			CHECK(info.write_settings == FSIMG_SETTING_LITTLEFS);
+			CHECK(info.max_file_bytes == INT32_MAX);
+			CHECK(info.max_label_bytes == 0);
+			CHECK(info.max_link_target_bytes == 0);
+			continue;
+		}
 		CHECK(info.entry_kinds == (FSIMG_ENTRY_FILE | FSIMG_ENTRY_DIRECTORY));
 		CHECK(info.metadata_fields == (FSIMG_META_CREATED |
 		    FSIMG_META_MODIFIED | FSIMG_META_ACCESSED | FSIMG_META_ATTRIBUTES));
@@ -359,7 +374,7 @@ test_capability_records(void)
 		else
 			CHECK(info.max_label_bytes == 11);
 	}
-	CHECK(count == 14);
+	CHECK(count == 15);
 }
 
 static void

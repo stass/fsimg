@@ -35,8 +35,8 @@ resources, and [emission](design-emission.md); a driver does not acquire host
 descriptors or allocate outside its context.
 
 The public names are `fat12`, `fat16`, `fat32`, `exfat`, `qnx6`, `qnx4`,
-`ifs`, `hfsplus`, `hfsx`, `apfs`, `erofs`, `udf`, `iso9660`, `ufs1` and
-`ufs2`. FAT12,
+`ifs`, `hfsplus`, `hfsx`, `apfs`, `erofs`, `udf`, `iso9660`, `ufs1`,
+`ufs2` and `littlefs`. FAT12,
 FAT16, and FAT32 share one descriptor and driver; opening selects the variant
 from the validated cluster count. HFS Plus and HFSX share one descriptor
 likewise, and the volume signature selects the variant; so do UFS1 and
@@ -389,6 +389,22 @@ data, and the reader declares the portable name profile. The
 The writer builds one deterministic, clean UFS2 layout without soft updates
 or a journal. `fsck_ffs` reporting no inconsistency and FreeBSD kernel
 mounts compared with the source gate the writer capability.
+
+## littlefs
+
+The [littlefs design](design-littlefs.md) defines version 2 of the little
+filesystem under the public name `littlefs`, one descriptor with a
+65600-byte probe prefix. The probe's identity signature is the superblock
+name `littlefs` behind its tag, in block 0, or in block 1 when block 0 is
+blank; the [identity rules](design-littlefs.md#identity) also claim a moved
+superblock and recognize version 1 to refuse it. The block size is
+discovered from the superblock, not stored at a fixed offset. A volume a
+power loss interrupted is read and never certified, nothing is repaired,
+and the reader declares the portable name profile. The
+[driver design](design-littlefs-driver.md) defines the code.
+
+The writer builds one deterministic disk version 2.0 layout. Qualification
+against the reference implementation gates the writer capability.
 
 ## UDF
 

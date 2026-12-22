@@ -316,6 +316,21 @@ the 3.2 floor; the other GCC container installs the distribution's Ruby. Both
 run the CLI suite and skip the specification tests when their locked gems
 are absent.
 
+`test-littlefs`, `test-littlefs-verify` and `test-littlefs-write` cover the
+reader, the verifier and the writer on volumes of `test/littlefs-gen.c`, which
+shares no code with the driver; `test-littlefs-faults` sweeps allocation, I/O
+and cancellation failures. `test/littlefs-integration.sh` extracts each volume
+below the directory `FSIMG_LITTLEFS_FIXTURES` names and compares names, sizes
+and content with the reference library's listing; without the variable it is
+skipped. Fixtures and the writer's qualification need a littlefs source tree:
+
+```sh
+sh tools/littlefs/build.sh LITTLEFS_SOURCE REF        # makes REF/lfsref
+ruby tools/littlefs/capture.rb capture REF/lfsref FIXTURES/VERSION
+FSIMG_LITTLEFS_FIXTURES=FIXTURES make check TESTS=test/littlefs-integration.sh
+ruby tools/littlefs/qualify.rb --fsimg ./fsimg REF/lfsref [REF2/lfsref ...]
+```
+
 The UFS specification model lives under `test/spec/lib/fsimg_spec/ufs/`,
 with its self-tests in `test/spec/suite/ufs/`. It covers the `ufs1` and
 `ufs2` reader capabilities through information and listing, and exercises

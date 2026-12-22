@@ -992,6 +992,12 @@ typedef struct fsimg_write_options {
 	 */
 	uint32_t	 ufs_block_bytes;
 	uint32_t	 ufs_bytes_per_inode;
+	/* FSIMG_SETTING_LITTLEFS: the largest littlefs file stored inside its
+	 * directory's metadata instead of blocks of its own, at most 1022 bytes
+	 * and an eighth of the block size, which allocation_unit_bytes states.
+	 * Zero, the default, stores only empty files there.
+	 */
+	uint32_t	 littlefs_inline_bytes;
 	/* FSIMG_SETTING_CASE_SENSITIVE: the volume's name comparison, the APFS
 	 * volume personality; false, the default, compares names
 	 * case-insensitively.
@@ -1318,6 +1324,8 @@ typedef struct fsimg_volume_info {
 #define FSIMG_SETTING_CASE_SENSITIVE 0x4000u
 /* ufs_block_bytes and ufs_bytes_per_inode. */
 #define FSIMG_SETTING_UFS 0x8000u
+/* littlefs_inline_bytes. */
+#define FSIMG_SETTING_LITTLEFS 0x10000u
 
 typedef struct fsimg_format_info {
 	char		 name[16];

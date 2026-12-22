@@ -62,6 +62,7 @@ though with the data start fixed it only moves reserved padding.
 | UDF | Nothing: the block is the sector, and the block count is already the smallest that fits | The 2048-byte default block, the fixed volume layout around the partition, the space bitmap's size |
 | ISO 9660 | Nothing: the image is exactly its descriptors, path tables, directories, continuation region and data | The 2048-byte block and the writer's one layout |
 | UFS2 | Bytes per inode, when unset: a fragment multiple that gives the catalog its inodes while the next does not, found by bisection | Block and fragment sizes, the `newfs` group geometry, the writer's one layout |
+| littlefs | Nothing: the volume is exactly its plan, and minimization returns the default volume | The block size, which is the device's |
 
 The FAT type minimum is what makes the image the requested variant and is
 not a dimension. The exFAT recommended cluster count is a guidance value, so

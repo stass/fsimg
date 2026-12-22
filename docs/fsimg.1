@@ -49,8 +49,8 @@
 .Nm
 reads and creates FAT12, FAT16, FAT32, ordinary one-FAT exFAT, classic
 QNX6 Power-Safe and QNX4 volumes, HFS Plus and HFSX volumes, QNX ImageFS images,
-ISO 9660 images and EROFS volumes, reads and creates APFS containers and
-UFS2 volumes, and reads UFS1 volumes.
+ISO 9660 images and EROFS volumes, reads and creates APFS containers,
+UFS2 volumes and littlefs version 2 volumes, and reads UFS1 volumes.
 EROFS reading covers chunk-based files and files, directories and
 symbolic links compressed with LZ4 or
 DEFLATE, and with MicroLZMA or Zstandard when the build has liblzma 5.4 or
@@ -216,6 +216,41 @@ or
 leaves.
 .Nm Ns 's
 qualification of the writer does not cover volumes changed this way.
+littlefs reading covers version 2, disk versions 2.0 and 2.1; version 1 is
+recognized and refused.
+A volume a power loss interrupted lists and extracts,
+.Cm i
+reports it as not clean, and its verification is incomplete.
+On media that are never erased, such as SD cards, a healthy disk version 2.0
+volume can verify as incomplete too.
+Damage to the revision count of a metadata pair silently shows the
+directory's previous state, which verification cannot see: a completed
+verification says that the state littlefs would mount is sound, not that it
+is the last one written.
+User attributes only mark their entry as carrying extra data, and attributes
+on the root directory are not reported.
+A volume with a damaged pair on its metadata list does not open.
+A created littlefs volume is disk version 2.0, which every version 2 release
+mounts and later ones upgrade on their first write.
+.Fl o Ar cluster=
+is its block size, which must be the device's: a power of two from 512 to
+4194304, default 4096.
+.Fl s
+should be the exact size of the device's partition, since a device compares
+the block count with its configuration, and a volume with no free block
+takes no new files.
+A device built with a smaller name, file or attribute limit than the
+littlefs defaults refuses to mount the volume.
+The format stores no times, owners or modes, has no label or UUID, stores
+hard links as separate files, and refuses symbolic links and other kinds,
+names longer than 255 bytes and files larger than 2^31-1 bytes.
+littlefs has no partition type, so inside GPT or MBR one must be named with
+.Ar gpt:type=
+or
+.Ar mbr:type= ,
+as for QNX4, and fixed placement
+.Pq Fl o Ar place=
+is refused.
 FAT volumes with more than two FAT copies are reported as unsupported.
 It requires no root privileges, mounts, kernel filesystem driver or external
 filesystem utility.
@@ -1223,6 +1258,7 @@ UFS keeps its fragment and block sizes and, unless
 .Ar density=
 is given, takes a bytes-per-inode value that gives every entry an inode
 and leaves few spare.
+littlefs keeps its block size, which belongs to the device.
 An exFAT volume may then exceed the recommended cluster count.
 Settings given with
 .Fl o
@@ -1259,7 +1295,9 @@ Allocation-unit size within the selected profile; for QNX6 the block size,
 512, 1024 (the default), 2048 or 4096; for HFS Plus and HFSX the allocation
 block size, a power of two from 512 to 65536, 4096 by default; for EROFS the
 block size, 512, 1024, 2048 or 4096 (the default); for UFS the fragment
-size, a power of two from 512 to 65536, 4096 by default; for ImageFS, which
+size, a power of two from 512 to 65536, 4096 by default; for littlefs the
+block size, a power of two from 512 to 4194304, 4096 by default, which must
+be the one the device is configured with; for ImageFS, which
 addresses bytes,
 1.
 .It Fl o Ar block=bytes
@@ -1275,6 +1313,13 @@ default two fragments.
 Other formats refuse it, and the common
 .Ar inodes=
 setting is refused for UFS.
+.It Fl o Ar inline=bytes
+The largest file a littlefs volume stores in its metadata rather than in
+blocks of its own, from 0 to the smaller of 1022 and an eighth of the block
+size; default 0.
+It must not exceed the cache size of a device running a littlefs release
+before 2.0.5, which crashes on a larger inline file.
+Other formats refuse it.
 .It Fl o Ar endian=little|big
 QNX6 and ImageFS on-disk byte order; default little.
 .It Fl o Ar case=insensitive|sensitive
@@ -1629,8 +1674,8 @@ The partition type: a name from the type list under
 or RFC 4122 text.
 Default basic data for FAT and exFAT, the QNX6 Power-Safe type for QNX6 and
 Apple HFS/HFS+ for HFS Plus and HFSX, Apple APFS for APFS, Linux
-filesystem for EROFS, and FreeBSD UFS for UFS1 and UFS2; QNX4 has no GPT type
-and must name one.
+filesystem for EROFS, and FreeBSD UFS for UFS1 and UFS2; QNX4 and littlefs
+have no GPT type and must name one.
 .It Fl o Ar gpt:name=text
 The partition name, at most 36 UTF-16 units; default the type's
 conventional name, such as
@@ -1645,7 +1690,8 @@ most 2^32 sectors (2 TiB).
 .It Fl o Ar mbr:type=name|0xNN
 The partition type byte; default 0x01 for FAT12, 0x06 for FAT16, 0x0c for
 FAT32, 0x07 for exFAT, 0xb2 for QNX6, 0x4d for QNX4, 0xaf for HFS Plus and
-HFSX, and 0x83 for EROFS; APFS has no MBR type and must name one.
+HFSX, and 0x83 for EROFS; APFS and littlefs have no MBR type and must name
+one.
 A volume
 .Nm
 identifies as UFS cannot be placed in an MBR partition, whatever its type.
@@ -2088,7 +2134,8 @@ An image entry of another kind, such as a symbolic link, FIFO, device or
 socket, fails the extraction and is named in the error, unless
 .Fl k
 skips it.
-So does an entry a QNX4, QNX6, ImageFS or ISO 9660 reader omits because
+So does an entry a QNX4, QNX6, ImageFS, ISO 9660, EROFS, UFS or littlefs
+reader omits because
 its name, though the format accepts it, lies outside the profile: strict
 UTF-8 without control bytes or DEL, unless
 .Fl k
@@ -2419,6 +2466,7 @@ fsimg cf boot.img -F fat32 -L BOOT -s 64M -C esp .
 fsimg cRf data.img -F exfat -C files .
 fsimg cWf data.img -F exfat -C esp . -C extra EFI
 fsimg cRf disk.img -F qnx6 -C rootfs @METALOG
+fsimg cWf lfs.img -F littlefs -o cluster=4K -s 1M -C data .
 fsimg cn -F exfat -R -m 64M -T /scratch -C files .
 fsimg cWf esp.img -F fat32/gpt -o gpt:type=esp -o gpt:name=EFI -C esp .
 fsimg cf sd.img -F fat32/mbr -o mbr:disk=4G -o mbr:active=yes -C boot .

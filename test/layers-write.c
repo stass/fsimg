@@ -1480,6 +1480,7 @@ test_wrap_settings(void)
 	options.case_sensitive = defaults.case_sensitive;
 	options.ufs_block_bytes = defaults.ufs_block_bytes;
 	options.ufs_bytes_per_inode = defaults.ufs_bytes_per_inode;
+	options.littlefs_inline_bytes = defaults.littlefs_inline_bytes;
 	options.layers = defaults.layers;
 	options.inputs = defaults.inputs;
 	bcopy(defaults.compression, options.compression,

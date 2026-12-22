@@ -202,7 +202,9 @@ static const fsimg_setting_choice_t xz_check_choices[] = {
  * block and density, the UFS block size and bytes per inode, are byte
  * quantities: the command accepts only the five block sizes, and a density
  * up to INT32_MAX; the UFS writer checks both against the fragment size,
- * allocation_unit_bytes, which no row can see.
+ * allocation_unit_bytes, which no row can see. inline, the largest file
+ * littlefs stores in its metadata, is a byte quantity too, which the writer
+ * also holds to an eighth of a block.
  */
 static const fsimg_setting_t filesystem_rows[] = {
 	{ .key = "sector", U32(RECORD_WRITE, sector_bytes),
@@ -319,7 +321,10 @@ static const fsimg_setting_t filesystem_rows[] = {
 	    .scope = FSIMG_SCOPE_WRITE, .support = FSIMG_SETTING_UFS },
 	{ .key = "density", U32(RECORD_WRITE, ufs_bytes_per_inode),
 	    .syntax = FSIMG_SYNTAX_BYTES, .max = INT32_MAX, .nonzero = true,
-	    .scope = FSIMG_SCOPE_WRITE, .support = FSIMG_SETTING_UFS }
+	    .scope = FSIMG_SCOPE_WRITE, .support = FSIMG_SETTING_UFS },
+	{ .key = "inline", U32(RECORD_WRITE, littlefs_inline_bytes),
+	    .syntax = FSIMG_SYNTAX_BYTES, .max = 1022,
+	    .scope = FSIMG_SCOPE_WRITE, .support = FSIMG_SETTING_LITTLEFS }
 };
 
 /*

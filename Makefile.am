@@ -13,7 +13,7 @@ AM_CPPFLAGS = -I$(top_srcdir)/include -I$(top_srcdir)/lib/core \
 	-I$(top_srcdir)/lib/formats/qnx6 -I$(top_srcdir)/lib/formats/qnx4 \
 	-I$(top_srcdir)/lib/formats/erofs -I$(top_srcdir)/lib/formats/ufs \
 	-I$(top_srcdir)/lib/formats/iso9660 -I$(top_srcdir)/lib/formats/hfsplus \
-	-I$(top_srcdir)/lib/formats/apfs \
+	-I$(top_srcdir)/lib/formats/apfs -I$(top_srcdir)/lib/formats/littlefs \
 	$(ZLIB_CFLAGS) $(ZSTD_CFLAGS) $(LZMA_CFLAGS) \
 	-I$(top_srcdir)/lib/formats/ifs \
 	-I$(top_srcdir)/lib/codec
@@ -129,6 +129,12 @@ libfsimg_core_la_SOURCES = lib/core/context.c lib/core/internal.h \
 	lib/formats/erofs/write-erofs.h lib/formats/erofs/write-plan.c \
 	lib/formats/erofs/write-dir.c lib/formats/erofs/write-emit.c \
 	lib/formats/erofs/write-lz4.c \
+	lib/formats/littlefs/littlefs.h lib/formats/littlefs/descriptor.c \
+	lib/formats/littlefs/codec.c lib/formats/littlefs/log.c \
+	lib/formats/littlefs/read.c lib/formats/littlefs/directory.c \
+	lib/formats/littlefs/content.c lib/formats/littlefs/verify.c \
+	lib/formats/littlefs/write-littlefs.h \
+	lib/formats/littlefs/write-plan.c lib/formats/littlefs/write-emit.c \
 	lib/formats/ufs/ufs.h lib/formats/ufs/codec.c \
 	lib/formats/ufs/super.c lib/formats/ufs/geometry.c \
 	lib/formats/ufs/group.c lib/formats/ufs/descriptor.c \
@@ -225,9 +231,10 @@ test_programs = test-core test-endian test-endian-unsigned-char \
 	test-sandbox test-sandbox-setup test-extract test-protocol test-worker test-staged-verify \
 	test-salvage-terminal test-exfat \
 	test-exfat-scale test-qnx6 test-qnx6-seam test-qnx6-write test-qnx4 test-qnx4-write \
-	test-ufs test-ufs-verify test-ufs-faults test-erofs test-erofs-verify \
+	test-ufs test-ufs-verify test-ufs-faults \
+	test-littlefs test-littlefs-verify test-littlefs-faults test-erofs test-erofs-verify \
 	test-erofs-faults test-erofs-fixtures \
-	test-erofs-write test-ufs-write \
+	test-erofs-write test-ufs-write test-littlefs-write \
 	test-lzfse test-decmpfs test-hfsplus-codec test-hfsplus \
 	test-apfs-codec test-apfs test-apfs-list test-apfs-content \
 	test-apfs-write-btree test-apfs-write test-apfs-spaceman \
@@ -247,7 +254,7 @@ test_programs = test-core test-endian test-endian-unsigned-char \
 check_PROGRAMS = $(test_programs) layers-compose hfsplus-marks hfsplus-write-gen \
 	test-iso9660-scale test-hfsplus-scale test-apfs-scale test-iso9660-write-scale \
 	test-erofs-scale
-QUICK_TESTS = $(test_programs) test/ufs-integration.sh test/hfsplus-integration.sh \
+QUICK_TESTS = $(test_programs) test/ufs-integration.sh test/littlefs-integration.sh test/hfsplus-integration.sh \
 	test/erofsdump.sh test/erofs-integration.sh \
 	test/ufsinspect.sh \
 	test/apfsdump.sh test/apfs-tools.sh test/apfs-integration.sh \
@@ -259,7 +266,7 @@ QUICK_TESTS = $(test_programs) test/ufs-integration.sh test/hfsplus-integration.
 	test/iso9660-corpus-check.sh test/iso9660-integration.sh \
 	test/iso9660-boot.sh test/iso9660-writer.sh
 TESTS = $(QUICK_TESTS) test/spec.sh
-nodist_check_SCRIPTS = test/ufs-integration.sh test/erofs-integration.sh test/apfs-integration.sh test/fat-integration.sh test/exfat-integration.sh \
+nodist_check_SCRIPTS = test/ufs-integration.sh test/littlefs-integration.sh test/erofs-integration.sh test/apfs-integration.sh test/fat-integration.sh test/exfat-integration.sh \
 	test/qnx6-integration.sh test/qnx4-integration.sh \
 	test/ifs-integration.sh \
 	test/layers-integration.sh test/containers-integration.sh \
@@ -369,6 +376,8 @@ test_erofs_write_SOURCES = test/erofs-write.c test/test.h
 test_erofs_write_LDADD = libfsimg-core.la
 test_ufs_write_SOURCES = test/ufs-write.c test/test.h
 test_ufs_write_LDADD = libfsimg-core.la
+test_littlefs_write_SOURCES = test/littlefs-write.c test/test.h
+test_littlefs_write_LDADD = libfsimg-core.la
 test_qnx6_SOURCES = test/qnx6.c test/test.h test/probe.h test/scale.h
 test_qnx6_LDADD = libfsimg-core.la
 # Include verify.c and bitmap.c to exercise their static scratch decoders.
@@ -488,7 +497,7 @@ test_fat_LDADD = libfsimg-core.la
 test_fat_write_SOURCES = test/fat-write.c test/test.h \
 	test/baseline.c test/baseline.h test/digest.c test/digest.h
 test_fat_write_LDADD = libfsimg-core.la
-test_driver_contracts_SOURCES = test/driver-contracts.c test/contract.c \
+test_driver_contracts_SOURCES = test/driver-contracts.c test/littlefs-gen.c test/littlefs-gen.h test/contract.c \
 	test/apfs-gen.c test/apfs-gen.h \
 	test/contract.h test/hfsplus-gen.c test/hfsplus-gen.h \
 	test/erofs-contract.c test/erofs-contract.h test/erofs-gen.c \
@@ -725,6 +734,7 @@ EXTRA_DIST = LICENSE README.md NEWS SECURITY.md TODO.md \
 	test/cli/sandbox_policy_test.rb \
 	test/cli/tree_at_depth_limit_test.rb \
 	test/cli/ufs_write_test.rb \
+	test/cli/littlefs_write_test.rb \
 	test/cli/verbose_names_test.rb test/cli/xz_test.rb \
 	test/cli/zstd_test.rb test/cli/compress_option_test.rb \
 	test/baseline.sh.in test/baseline.txt \
@@ -1023,3 +1033,13 @@ EXTRA_DIST += test/ufsinspect-test.rb test/ufscapture-test.rb test/ufsqualify-te
 EXTRA_DIST += test/fixtures/apfs/name-hashes.txt
 
 EXTRA_DIST += test/ufs-integration.sh.in test/ufs-integration.rb
+EXTRA_DIST += test/littlefs-integration.sh.in test/littlefs-integration.rb
+
+test_littlefs_SOURCES = test/littlefs.c test/littlefs-gen.c test/littlefs-gen.h test/littlefs-test.h test/test.h
+test_littlefs_LDADD = libfsimg-core.la
+
+test_littlefs_verify_SOURCES = test/littlefs-verify.c test/littlefs-gen.c test/littlefs-gen.h test/littlefs-test.h test/test.h
+test_littlefs_verify_LDADD = libfsimg-core.la
+
+test_littlefs_faults_SOURCES = test/littlefs-faults.c test/littlefs-gen.c test/littlefs-gen.h test/littlefs-test.h test/test.h
+test_littlefs_faults_LDADD = libfsimg-core.la

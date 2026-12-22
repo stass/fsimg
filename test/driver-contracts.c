@@ -24,6 +24,7 @@
 #include "meta.h"
 #include "reader.h"
 #include "ufs-gen.h"
+#include "littlefs-gen.h"
 
 /*
  * Common filesystem driver contracts.
@@ -286,6 +287,11 @@ static const contract_metadata_case_t exfat_metadata[] = {
 	    .created = TIME(Y2K, 0, FSIMG_TIME_UTC, 0) }, \
 	    .plan_status = FSIMG_EUNSUPPORTED }
 
+static const contract_metadata_case_t littlefs_metadata[] = {
+	OMITTED_CASES(FSIMG_META_ATTRIBUTES),
+	OMITTED_CASES(FSIMG_META_CREATED),
+};
+
 static const contract_metadata_case_t qnx6_metadata[] = {
 	QNX_EXACT_CASE,
 	QNX_FRACTION_CASE,
@@ -430,7 +436,20 @@ static fsimg_status_t materialize_erofs(contract_volume_t *, fsimg_error_t *);
 static fsimg_status_t materialize_ufs1(contract_volume_t *, fsimg_error_t *);
 static fsimg_status_t materialize_ufs2(contract_volume_t *, fsimg_error_t *);
 
+static fsimg_status_t materialize_littlefs(contract_volume_t *, fsimg_error_t *);
+
 static const contract_fs_profile_t fs_profiles[] = {
+	{ .id = "littlefs", .format = "littlefs", .coverage_profile = true,
+	    .metadata_cases = littlefs_metadata,
+	    .metadata_case_count = COUNT(littlefs_metadata),
+	    .expected_capabilities = ALL_CAPABILITIES,
+	    .write = { .flags = WRITE_FLAGS },
+	    .materialize = materialize_littlefs, .max_fixture_bytes = 4 * MIB },
+	{ .id = "littlefs-round-trip", .format = "littlefs",
+	    .metadata_cases = littlefs_metadata,
+	    .metadata_case_count = COUNT(littlefs_metadata),
+	    .expected_capabilities = ALL_CAPABILITIES,
+	    .write = { .flags = WRITE_FLAGS }, .max_fixture_bytes = 4 * MIB },
 	{ .id = "hfsplus", .format = "hfsplus", .coverage_profile = true,
 	    .expected_capabilities = ALL_CAPABILITIES,
 	    .write = { .flags = WRITE_FLAGS },
@@ -777,7 +796,33 @@ materialize_ufs2(contract_volume_t *volume, fsimg_error_t *error FSIMG_UNUSED)
 	return (materialize_ufs(volume, 2));
 }
 
-/* The EROFS generator takes the common tree and its byte oracle. Files are
+static fsimg_status_t
+materialize_littlefs(contract_volume_t *volume, fsimg_error_t *error FSIMG_UNUSED)
+{
+	littlefs_gen_entry_t entries[SOURCE_COUNT + 1] = {
+		{ .path = "/", .directory = true }
+	};
+	littlefs_gen_options_t options = {
+		.config = { .version = 0x00020000, .block_size = 4096,
+		    .block_count = 512 }, .entries_per_pair = 20, .super_pairs = 1
+	};
+	littlefs_gen_image_t image;
+
+	for (size_t i = 0; i < SOURCE_COUNT; i++)
+		entries[i + 1] = (littlefs_gen_entry_t){
+		    .path = source_tree[i].path,
+		    .directory = source_tree[i].kind == FSIMG_ENTRY_DIRECTORY,
+		    .size = source_tree[i].size };
+	littlefs_gen_build(&image, &options, entries, COUNT(entries),
+	    ufs_source_byte, NULL);
+	contract_volume_init(volume, image.length, 0);
+	bcopy(image.bytes, contract_volume_bytes(volume), image.length);
+	littlefs_gen_free(&image);
+	return (FSIMG_OK);
+}
+
+/* The EROFS generator
+ takes the common tree and its byte oracle. Files are
  * flat-inline, so the zero sources are stored as zero bytes: the format has
  * no holes.
  */
@@ -1549,6 +1594,9 @@ writer_source_consistency(const contract_fs_profile_t *profile)
 		fixture.eof_id = cases[i].eof_id;
 		fixture.fail_id = cases[i].fail_id;
 		status = emit_into(&fixture, &volume, &error);
+		if (!fixture.provider_fault_fired)
+			fprintf(stderr, "%s: %s: status %d: %s\n",
+			    profile->id, cases[i].phase, status, error.message);
 		CONTRACT_CHECK(fixture.provider_fault_fired);
 		check_emit_failed(&fixture, &volume, status, cases[i].expected,
 		    &error);

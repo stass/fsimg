@@ -90,6 +90,7 @@ extern const fsimg_format_t fsimg_iso9660_format;
 extern const fsimg_format_t fsimg_erofs_format;
 extern const fsimg_format_t fsimg_apfs_format;
 extern const fsimg_format_t fsimg_ufs_format;
+extern const fsimg_format_t fsimg_littlefs_format;
 
 /*
  * What a set of probes says about one input, under the one claim rule for

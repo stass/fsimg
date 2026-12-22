@@ -39,7 +39,8 @@ The public C11 API supports FAT12, FAT16, FAT32, ordinary one-FAT exFAT,
 classic QNX6 Power-Safe volumes in either byte order, QNX4 volumes, and
 nonbootable QNX ImageFS images in either byte order.
 It reads and creates HFS Plus and HFSX volumes, EROFS volumes, APFS
-containers and UFS2 volumes, and reads UFS1 volumes.
+containers, UFS2 volumes and littlefs version 2 volumes, and reads UFS1
+volumes.
 APFS reading opens an unencrypted container, bare or inside GPT, an Apple
 Partition Map or a DMG, and one volume of it; it lists, extracts and verifies
 files, directories, symbolic links, FIFOs and hard links, lists devices and
@@ -514,6 +515,12 @@ ufs_bytes_per_inode (zero, or from the fragment size to 2147483647) are
 declared by FSIMG_SETTING_UFS, with allocation_unit_bytes the fragment
 size; zero selects each default, and writer construction rejects a
 non-default value for any other format with FSIMG_EINVAL.
+The littlefs setting littlefs_inline_bytes, the largest file stored in
+metadata (from 0, the default, to the smaller of 1022 and an eighth of the
+block size), is declared by FSIMG_SETTING_LITTLEFS, with
+allocation_unit_bytes the block size (zero, selecting 4096, or a power of two
+from 512 to 4194304); writer construction rejects a non-default
+littlefs_inline_bytes for any other format with FSIMG_EINVAL.
 Under
 .Dv FSIMG_EROFS_METABOX_PLAIN
 or
@@ -540,7 +547,8 @@ FSIMG_WRITE_REPRODUCIBLE derives one from the epoch.
 UFS2 names the UUID alone and stores its bytes 0 to 3 and 8 to 11, each a
 little-endian word, as the two identifier words, under the same all-zero
 rule.
-QNX6, QNX4, HFS Plus, HFSX, APFS and UFS2 store no volume_serial and ignore it.
+QNX6, QNX4, HFS Plus, HFSX, APFS, UFS2 and littlefs store no volume_serial and
+ignore it.
 The setting case_sensitive under FSIMG_SETTING_CASE_SENSITIVE, the APFS
 volume personality, follows the same rule: false, the default, writes a
 volume that compares names case-insensitively, and true one that compares

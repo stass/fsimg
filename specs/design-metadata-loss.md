@@ -137,6 +137,9 @@ umask. Timestamp defaults follow the format's explicit policy:
 | EROFS | UTC host clock sampled once during planning, any signed 64-bit second count | Epoch, with zero nanoseconds |
 | UFS2 | UTC host clock sampled once during planning, any signed 64-bit second count | Epoch, with zero nanoseconds |
 
+littlefs stores no time, so it has neither fallback nor range: every
+metadata field is a counted loss.
+
 The seconds helpers do not sample a clock. Drivers resolve and validate the
 fallback once and use it for absent times, out-of-range optional times and
 format-owned records as their format design specifies. A host clock outside
