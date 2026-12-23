@@ -337,8 +337,8 @@ rules. Every other format refuses them unless at their library defaults:
 `compression=none` and `metabox=none` pass, while `addressing=` is refused
 whenever given, since the library's default is zero, as `level=` is for
 ISO 9660. The worker job carries each as eight bytes.
-littlefs takes `inline=bytes`, the largest file stored in metadata, and
-`cluster=` as its block size; the
+littlefs takes `inline=bytes`, the largest file stored in metadata,
+`version=2.0|2.1`, the disk version, and `cluster=` as its block size; the
 [littlefs design](design-littlefs.md#settings-and-sizing) states their rules.
 A qualified key targets one layer: `-o gpt:type=esp`,
 `-o gpt:name=EFI`, `-o dmg:compress=none`, `-o gzip:level=9`. A qualifier

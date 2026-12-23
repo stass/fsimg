@@ -1481,6 +1481,7 @@ test_wrap_settings(void)
 	options.ufs_block_bytes = defaults.ufs_block_bytes;
 	options.ufs_bytes_per_inode = defaults.ufs_bytes_per_inode;
 	options.littlefs_inline_bytes = defaults.littlefs_inline_bytes;
+	options.littlefs_minor_version = defaults.littlefs_minor_version;
 	options.layers = defaults.layers;
 	options.inputs = defaults.inputs;
 	bcopy(defaults.compression, options.compression,

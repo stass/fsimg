@@ -16,8 +16,9 @@ littlefs. fsimg lists, extracts, verifies and creates littlefs version 2
 volumes (-F littlefs), bare or in GPT or MBR under an explicit partition
 type. It reads disk versions 2.0 and 2.1, including a volume a power loss
 interrupted, which it never certifies, and refuses version 1 by name. A
-created volume is disk version 2.0; -o cluster= sets the block size, which
-must be the device's, and -o inline= the largest file stored in metadata.
+created volume is disk version 2.0, or 2.1 with -o version=2.1; -o cluster=
+sets the block size, which must be the device's, and -o inline= the largest
+file stored in metadata.
 Times, owners and modes are not stored, hard links become separate files,
 and symbolic links are refused.
 

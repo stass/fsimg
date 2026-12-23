@@ -231,7 +231,9 @@ User attributes only mark their entry as carrying extra data, and attributes
 on the root directory are not reported.
 A volume with a damaged pair on its metadata list does not open.
 A created littlefs volume is disk version 2.0, which every version 2 release
-mounts and later ones upgrade on their first write.
+mounts and later ones upgrade on their first write;
+.Fl o Ar version=2.1
+creates disk version 2.1, which releases before 2.6 refuse.
 .Fl o Ar cluster=
 is its block size, which must be the device's: a power of two from 512 to
 4194304, default 4096.
@@ -1320,6 +1322,11 @@ size; default 0.
 It must not exceed the cache size of a device running a littlefs release
 before 2.0.5, which crashes on a larger inline file.
 Other formats refuse it.
+.It Fl o Ar version=2.0|2.1
+The disk version of a littlefs volume; default 2.0.
+littlefs releases before 2.6 do not mount version 2.1.
+Every other format refuses
+.Ar version=2.1 .
 .It Fl o Ar endian=little|big
 QNX6 and ImageFS on-disk byte order; default little.
 .It Fl o Ar case=insensitive|sensitive

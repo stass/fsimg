@@ -419,7 +419,7 @@ help(fsimg_cli_display_t *display)
 		    "                    application, copyright, abstract, biblio,\n"
 		    "                    created, modified, expires, effective,\n"
 		    "                    compression, addressing, metabox, block,\n"
-		    "                    density, inline or place, or\n"
+		    "                    density, inline, version or place, or\n"
 		    "                    layer:key for a layer the stack or the\n"
 		    "                    compression selects, such as\n"
 		    "                    gpt:type=esp, dmg:compress=none or gzip:level=9\n"

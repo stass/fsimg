@@ -519,8 +519,11 @@ The littlefs setting littlefs_inline_bytes, the largest file stored in
 metadata (from 0, the default, to the smaller of 1022 and an eighth of the
 block size), is declared by FSIMG_SETTING_LITTLEFS, with
 allocation_unit_bytes the block size (zero, selecting 4096, or a power of two
-from 512 to 4194304); writer construction rejects a non-default
-littlefs_inline_bytes for any other format with FSIMG_EINVAL.
+from 512 to 4194304).
+The same bit declares littlefs_minor_version, 0 (the default) for disk
+version 2.0 or 1 for 2.1, which littlefs releases before 2.6 do not mount.
+Writer construction rejects a non-default value of either setting for any
+other format with FSIMG_EINVAL.
 Under
 .Dv FSIMG_EROFS_METABOX_PLAIN
 or

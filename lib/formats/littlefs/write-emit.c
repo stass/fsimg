@@ -128,7 +128,8 @@ commit_super(littlefs_commit_t *commit, const littlefs_plan_t *plan,
     fsimg_error_t *error)
 {
 	const littlefs_config_t config = {
-		.version = LITTLEFS_VERSION_2_0,
+		.version = LITTLEFS_VERSION_2_0 +
+		    commit->writer->options.littlefs_minor_version,
 		.block_bytes = plan->block_bytes,
 		.blocks = plan->blocks,
 		.name_max = LITTLEFS_NAME_DEFAULT,

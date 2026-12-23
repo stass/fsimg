@@ -118,6 +118,9 @@ runs came from scratch forerunners of these programs.
   4194304 passed `qualify.rb` on v2.0.0, v2.4.0, v2.5.1 and v2.11.3 with
   program and cache sizes 16 and 64, 256 and 256, and 512 and 512, with a pair
   filled to 253 entries, and inline limits 0 and above: 336 of 336.
+  At disk version 2.1 the same volumes passed on v2.11.3, 84 of 84. In a
+  separate run v2.0.0, v2.4.0 and v2.5.1 refused to mount one with error -22,
+  an invalid version: it has no forward CRC for them to take as damage.
 * **Inline files and caches.** With a 64-byte cache and inline files of up to
   512 bytes, v2.0.0 to v2.0.4 crashed listing the volume. v2.0.5, v2.1.4,
   v2.2.1, v2.3.0, v2.4.0, v2.4.2, v2.5.0, v2.5.1 and v2.11.3 listed it with

@@ -247,13 +247,15 @@ verification as corrupt after at most one volume's worth of payload.
 | --- | --- | --- |
 | `cluster=` | `allocation_unit_bytes` | The [block size](design-littlefs.md#settings-and-sizing) |
 | `inline=` | `littlefs_inline_bytes` | The largest inline file |
+| `version=` | `littlefs_minor_version` | `2.0` or `2.1`, the disk version |
 | `-s` | `volume_bytes` | 0 or an exact size |
 | `--free-space` | `min_free_bytes` | Free blocks beyond the plan |
 | `sector=` | `sector_bytes` | 0 or the block size, which validation resolves it to |
 | `-L`, `uuid=`, `inodes=` | | Refused: the format has none |
 
-`inline=` is a format-specific row of the
-[settings catalogue](design-settings.md), refused by every other format.
+`inline=` and `version=` are format-specific rows of the
+[settings catalogue](design-settings.md), refused by every other format
+unless at their defaults.
 `cluster=` is the key of `allocation_unit_bytes` in every format; the manual
 page says that for littlefs it is the device's block size.
 

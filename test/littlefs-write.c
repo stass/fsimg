@@ -38,6 +38,7 @@
 
 static uint32_t block_size = 4096;
 static uint32_t inline_limit;
+static uint32_t disk_minor_version;
 
 #define CHECK_CASE(condition, ...) do { \
 	if (!(condition)) { \
@@ -178,6 +179,7 @@ base_options(fsimg_write_options_t *options)
 {
 	fsimg_write_options_init(options);
 	options->littlefs_inline_bytes = inline_limit;
+	options->littlefs_minor_version = disk_minor_version;
 	options->allocation_unit_bytes = block_size;
 	
 	
@@ -637,6 +639,7 @@ check_layout(fixture_t *fixture, memory_sink_t *sink)
 			const unsigned char *raw = first + copy * block_size;
 			uint32_t previous = UINT32_MAX;
 			size_t offset = 4;
+			bool version_seen = false;
 
 			CHECK(fsimg_load_le32(raw) == copy + 1);
 			for (;;) {
@@ -658,6 +661,14 @@ check_layout(fixture_t *fixture, memory_sink_t *sink)
 					CHECK(offset == crc_offset);
 					offset += 4;
 					break;
+				}
+				if (pair == 0 && type == 0x201 &&
+				    ((tag >> 10) & 0x3ff) == 0) {
+					CHECK(!version_seen);
+					version_seen = true;
+					CHECK(length >= 4);
+					CHECK(fsimg_load_le32(raw + offset) ==
+					    0x00020000u + disk_minor_version);
 				}
 				if (type == 0x202) {
 					CHECK(length == 8);
@@ -706,6 +717,7 @@ check_layout(fixture_t *fixture, memory_sink_t *sink)
 				}
 				offset += length;
 			}
+			CHECK(version_seen == (pair == 0));
 			check_fill(raw + offset, block_size - offset, 0xff);
 		}
 		CHECK(tail == (pair + 1 < plan->pairs));
@@ -941,6 +953,74 @@ identity(void)
 	CHECK(rmdir(path) == 0);
 }
 
+/* Locate the only version-dependent bytes by decoding pair 0's XOR tags. */
+static void
+version_identity(void)
+{
+	fsimg_write_options_t options;
+	fixture_t fixture;
+	memory_sink_t images[2];
+
+	tree_reset();
+	for (unsigned i = 0; i < 300; i++)
+		add_file(i, "/file-%04u", i);
+	for (unsigned minor = 0; minor < 2; minor++) {
+		reproducible_options(&options);
+		options.littlefs_minor_version = minor;
+		plan_tree(&fixture, &options);
+		CHECK(fixture.plan->pairs > 1);
+		emit_tree(&fixture, &images[minor], POISON);
+		fixture_close(&fixture);
+	}
+	CHECK(images[0].length == images[1].length);
+	for (unsigned copy = 0; copy < 2; copy++) {
+		size_t positions[2][2] = { { 0 } };
+
+		for (unsigned minor = 0; minor < 2; minor++) {
+			unsigned char *raw = images[minor].bytes + copy * block_size;
+			uint32_t previous = UINT32_MAX;
+			size_t offset = 4;
+
+			for (;;) {
+				uint32_t tag, type, length;
+
+				CHECK(offset + 4 <= block_size);
+				tag = fsimg_load_be32(raw + offset) ^ previous;
+				previous = tag;
+				type = (tag >> 20) & 0x7ff;
+				length = tag & 0x3ff;
+				offset += 4;
+				CHECK(offset + length <= block_size);
+				if (type == 0x201 && ((tag >> 10) & 0x3ff) == 0) {
+					CHECK(length >= 4);
+					CHECK(positions[minor][0] == 0);
+					positions[minor][0] = offset;
+					CHECK(fsimg_load_le32(raw + offset) == 0x00020000u + minor);
+				}
+				if (type == 0x500) {
+					CHECK(length == 4);
+					CHECK(fsimg_load_le32(raw + offset) == crc_bytes(raw, offset));
+					positions[minor][1] = offset;
+					break;
+				}
+				offset += length;
+			}
+			CHECK(positions[minor][0] != 0);
+		}
+		for (unsigned field = 0; field < 2; field++) {
+			CHECK(positions[0][field] == positions[1][field]);
+			CHECK(bcmp(images[0].bytes + copy * block_size + positions[0][field],
+			    images[1].bytes + copy * block_size + positions[1][field], 4) != 0);
+			/* Normalize only the independently located version and CRC words. */
+			bzero(images[0].bytes + copy * block_size + positions[0][field], 4);
+			bzero(images[1].bytes + copy * block_size + positions[1][field], 4);
+		}
+	}
+	CHECK(bcmp(images[0].bytes, images[1].bytes, images[0].length) == 0);
+	free(images[0].bytes);
+	free(images[1].bytes);
+}
+
 static void
 refusals(void)
 {
@@ -961,7 +1041,7 @@ refusals(void)
 	snprintf(message, sizeof(message), "%ju", (uintmax_t)fitting);
 	CHECK(strstr(fixture.error.message, message) != NULL);
 	fixture_close(&fixture);
-	for (unsigned i = 0; i < 9; i++) {
+	for (unsigned i = 0; i < 10; i++) {
 		reproducible_options(&options);
 		switch (i) {
 		case 0: options.allocation_unit_bytes = 256; break;
@@ -973,6 +1053,7 @@ refusals(void)
 		case 6: options.label = "label"; break;
 		case 7: options.volume_uuid[0] = 1; break;
 		case 8: options.inode_capacity = 1; break;
+		case 9: options.littlefs_minor_version = 2; break;
 		}
 		fixture_open(&fixture);
 		CHECK_CASE(fixture_plan(&fixture, &options, false) ==
@@ -1150,6 +1231,10 @@ main(void)
 			    (block_size / 8 < 1022 ? block_size / 8 : 1022);
 			run_case("prefix names and skip-list boundaries", round_trip);
 		}
+		inline_limit = 64;
+		disk_minor_version = 1;
+		run_case("disk version 2.1", round_trip);
+		disk_minor_version = 0;
 	}
 	block_size = 65536;
 	run_case("empty and 253/254/600-entry directories", empty_and_wide);
@@ -1157,6 +1242,7 @@ main(void)
 	inline_limit = 0;
 	run_case("deep directories", deep_tree);
 	run_case("source order, budget and repeated planning", identity);
+	run_case("only superblock version and CRC change", version_identity);
 	run_case("settings, size and entry refusals", refusals);
 	run_case("allocation, scratch, write, flush and cancellation", faults);
 	run_case("changed source", changed_source);

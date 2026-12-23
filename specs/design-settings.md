@@ -135,6 +135,7 @@ Public option initialization and catalogue default tests agree on these values:
 | EROFS compression, addressing and metadata box | `FSIMG_EROFS_COMPRESSION_NONE`, zero requesting 32-bit addressing, and `FSIMG_EROFS_METABOX_NONE` |
 | UFS block size and bytes per inode | Zero each, requesting the format's defaults: a block of eight fragments, at most 32768 and at least the fragment, and two fragments per inode |
 | littlefs inline limit, `littlefs_inline_bytes` (key `inline`, littlefs only; `cluster=` is its block size) | Zero, storing every nonempty file in blocks |
+| littlefs disk version, `littlefs_minor_version` (key `version`, littlefs only) | Zero, disk version 2.0 |
 | File input | `NULL` |
 
 Default tests compare typed values. They never compare entire native structures
@@ -179,7 +180,7 @@ The finite syntax classes cover the existing grammar:
 | Decimal count | `inodes`, `root`, `volume`, `level`, `addressing=32\|48`, `bootload`, compression levels, `ifsboot:machine`; per-key zero allowance and range |
 | Hexadecimal 32-bit value | `mbr:id` and boot addresses; `0x` or `0X` and one through eight hexadecimal digits |
 | Boolean | Exactly `yes` or `no` |
-| Named choice | `endian=little|big`, `case=insensitive|sensitive`, `dmg:compress=zlib|none`, `ifsboot:compress=lzo|none`, `oem=cp437`, `view=auto|rockridge|joliet|primary`, `compression=none|lz4`, `metabox=none|plain|lz4` |
+| Named choice | `endian=little|big`, `case=insensitive|sensitive`, `dmg:compress=zlib|none`, `ifsboot:compress=lzo|none`, `oem=cp437`, `view=auto|rockridge|joliet|primary`, `compression=none|lz4`, `metabox=none|plain|lz4`, `version=2.0|2.1` |
 | UUID | RFC 4122 text converted to textual byte order; nil permitted for the filesystem UUID, refused for layer identifiers; the filesystem's own validation may still refuse nil, as APFS does outside reproducible mode |
 | Signed seconds | ISO `created`, `modified`, `expires` and `effective`; the `-e` epoch grammar, an optional leading minus and decimal digits, into an `int64_t` with its presence flag; the range is the owning format's |
 | Text | GPT type/name, MBR type, mountpoint, snapshot name, ISO `boot` and `efiboot` image paths and the ISO descriptor texts `volset`, `publisher`, `preparer`, `application`, `copyright`, `abstract` and `biblio`; checked destination capacity, with format meaning checked by its owner; the snapshot name is UTF-8 of 1 to 255 bytes, held in a 256-byte CLI slot and carried in the worker job as a length-prefixed field of at most 255 bytes; a boot image path holds at most 1024 bytes on the command line and travels in a 1025-byte job field with its own presence bit, since an empty path is a value the library refuses; a descriptor text holds at most 64 or 18 bytes, its capacity in the Joliet descriptor that mirrors it, and travels in a field of that width and a terminator with a presence bit, since an empty text is a value |

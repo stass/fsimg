@@ -96,8 +96,8 @@ dumper written from this document.
 
 | Profile | Reader contract | Writer contract |
 | --- | --- | --- |
-| Disk version 2.0 | Everything described here | Emitted: one layout |
-| Disk version 2.1 | As 2.0, with [forward CRCs](#the-commit-scan) | Never emitted; the reference upgrades a 2.0 volume on its first write [LFS] |
+| Disk version 2.0 | Everything described here | Emitted by default: one layout |
+| Disk version 2.1 | As 2.0, with [forward CRCs](#the-commit-scan) | Emitted on request, in the 2.0 layout and without forward CRCs ([version](#version-and-the-unwritten-tail)) |
 | Interrupted volumes | Read as the reference reads them, with an unfinished move's source hidden; reported; verification certifies none ([volume state](#volume-state)) | Never emitted |
 | User attributes | Validated and marked as extra data; contents not interpreted | Never emitted |
 | Later minor versions, other major versions | Recognized and refused, as the reference refuses them [LFS] | Never emitted |
@@ -654,27 +654,36 @@ for the first pair when it formats a volume [LFS].
 
 ### Version and the unwritten tail
 
-The writer emits disk version 2.0. Releases that know only 2.0 cannot mount
-a 2.1 volume: its forward CRC tags make them take the pair for corrupt.
-Later releases mount a 2.0 volume and upgrade it on their first write [LFS]
-(observed).
+The writer emits disk version 2.0 by default. Every release mounts it, and
+releases that know 2.1 upgrade it on their first write [LFS] (observed).
 
-The `FF` tail follows from that. Releases that know only 2.0 append a
-commit without erasing when the bytes after the last one read as an
+`littlefs_minor_version` 1 emits disk version 2.1, for a device or tool that
+expects it. Releases that know only 2.0 refuse such a volume. It differs
+from the 2.0 volume of the same tree only in the version field and the CRCs
+of the pair that holds it: a forward CRC is optional in a commit, and the
+reference itself leaves it out when no program fits after the commit [LFS].
+
+The `FF` tail serves releases that know only 2.0. They append a commit
+without erasing when the bytes after the last one read as an
 unwritten tag and the last commit ends on their program boundary. The tail
 must then really be in the erased state, which `FF` is on the media
-littlefs targets. Later releases require a forward CRC before they append;
-finding none, they rewrite the pair into its other block. A forward CRC
-would save that one erase per directory, but it must cover at least the
-device's program size, which the writer does not know, and it would make
-the volume unreadable to the older releases.
+littlefs targets. A 2.1 volume keeps the same tail, so that there is one
+layout.
+
+Later releases require a forward CRC before they append; finding none, they
+rewrite the pair into its other block. A forward CRC would save that one
+erase per directory, but it is used only when the commit ends on a program
+boundary, and proves the next program's bytes erased only when it covers the
+device's program size, which the writer does not know. No volume carries
+one, at either version.
 
 ### Superblock values
 
-Version `00020000`, the block size, the block count, a name maximum of 255,
-a file maximum of `2^31 - 1` and an attribute maximum of 1022: the
-reference's defaults. A device built with a smaller limit refuses to mount
-a volume that declares a larger one [LFS]; the manual page says so.
+Version `00020000`, or `00020001` for 2.1, the block size, the block count,
+a name maximum of 255, a file maximum of `2^31 - 1` and an attribute maximum
+of 1022: the reference's defaults. A device built with a smaller limit
+refuses to mount a volume that declares a larger one [LFS]; the manual page
+says so.
 
 ### Settings and sizing
 
@@ -682,6 +691,7 @@ a volume that declares a larger one [LFS]; the manual page says so.
 | --- | --- |
 | `allocation_unit_bytes` | The block size: 0, or a power of two from 512 to 4194304; 0 selects 4096. It must be the block size the device is configured with |
 | `littlefs_inline_bytes` | The largest file stored inline: from 0 to the smaller of 1022 and `B / 8`, the largest a device itself would write [LFS]; 0, the default, stores every nonempty file in blocks |
+| `littlefs_minor_version` | 0, the default, for disk version 2.0, or 1 for 2.1 |
 | `volume_bytes` | 0, or a multiple of the block size that holds the plan |
 | `min_free_bytes` | Free blocks beyond the plan, rounded up to a block |
 | `sector_bytes` | 0 or the block size, the unit a volume that fills a partition is rounded to |
@@ -718,7 +728,7 @@ with the capability they describe.
 | [Formats](design-formats.md) | Public name `littlefs`, one descriptor, a 65600-byte probe prefix, the [identity](#identity) above |
 | [Layers](design-layers.md) | Slot 1 name `littlefs`. No partition type: no registered GPT type or MBR byte denotes littlefs, so a scheme needs an explicit `type=`, as for QNX4 |
 | [Directories](design-directories.md#omitted-names) | Declares the portable name profile |
-| [Settings](design-settings.md) | `littlefs_inline_bytes`, key `inline`, littlefs only; `cluster=` is the block size |
+| [Settings](design-settings.md) | `littlefs_inline_bytes`, key `inline`, and `littlefs_minor_version`, key `version`, littlefs only; `cluster=` is the block size |
 | [Sizing](design-sizing.md) | Nothing searched: the volume is exactly its plan and the block size is the device's |
 | [Metadata loss](design-metadata-loss.md) | Stores no time; every metadata field is a loss |
 | [Placement](design-placement.md) | Not supported |
@@ -760,7 +770,7 @@ the rule under test.
 | Volume state | Every image of E4, each listing what the reference lists after its next write | A move naming a missing entry; an unknown move type; a list that loops |
 | Verification | Every clean image completes; every interrupted one is incomplete naming its reason | Two files sharing a block; a file in a pair's block; a directory missing from the list; a list pair missing from the tree; names out of order; a file whose blocks exceed the volume |
 | Torn commits | A log of three commits, on versions 2.0 and 2.1 | Each read as the state before the damage, with verification incomplete naming the pair: a data bit of the second commit flipped; bit 31 of the last commit's first tag flipped; the last commit cut after each whole tag, with `FF` after it; whole tags running to the block's end with no CRC. The bit 31 case is repeated in a pair of the superblock chain before the root |
-| Writer | Empty, small, deep, wide and large trees at every block size and several inline limits; names each a prefix of the next, over several pairs, every one of which the reference opens by name; byte identity across source order, budget and scratch; every unwritten byte of a pair `FF` and every free byte zero | Every setting out of range; a name of 256 bytes; a file one byte too large; a size one block too small, naming the size that fits; a source changed between planning and emission |
+| Writer | Empty, small, deep, wide and large trees at every block size, several inline limits and both disk versions; names each a prefix of the next, over several pairs, every one of which the reference opens by name; byte identity across source order, budget and scratch; every unwritten byte of a pair `FF` and every free byte zero | Every setting out of range; a name of 256 bytes; a file one byte too large; a size one block too small, naming the size that fits; a source changed between planning and emission |
 
 Oracles, in order of authority:
 
@@ -777,9 +787,9 @@ Oracles, in order of authority:
    sharing no code with the driver.
 
 The writer is registered only after every release of oracles 1 and 2 passes
-on every block size, on at least two program and cache configurations each,
-none with a cache smaller than the inline limit. Self round
-trips are necessary and never sufficient.
+on every block size, on each disk version the release knows, on at least two
+program and cache configurations each, none with a cache smaller than the
+inline limit. Self round trips are necessary and never sufficient.
 
 ## Sources
 

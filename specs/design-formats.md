@@ -403,8 +403,9 @@ power loss interrupted is read and never certified, nothing is repaired,
 and the reader declares the portable name profile. The
 [driver design](design-littlefs-driver.md) defines the code.
 
-The writer builds one deterministic disk version 2.0 layout. Qualification
-against the reference implementation gates the writer capability.
+The writer builds one deterministic layout, in disk version 2.0 or, on
+request, 2.1. Qualification against the reference implementation gates the
+writer capability.
 
 ## UDF
 

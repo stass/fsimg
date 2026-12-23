@@ -145,6 +145,9 @@ static const fsimg_setting_choice_t ufs_block_choices[] = {
 	{ "16384", { .u32 = 16384 } }, { "32768", { .u32 = 32768 } },
 	{ "65536", { .u32 = 65536 } }, { NULL, { 0 } }
 };
+static const fsimg_setting_choice_t littlefs_version_choices[] = {
+	{ "2.0", { .u32 = 0 } }, { "2.1", { .u32 = 1 } }, { NULL, { 0 } }
+};
 static const fsimg_setting_choice_t endian_choices[] = {
 	{ "little", { .byte_order = FSIMG_BYTE_ORDER_LITTLE } },
 	{ "big", { .byte_order = FSIMG_BYTE_ORDER_BIG } }, { NULL, { 0 } }
@@ -204,7 +207,8 @@ static const fsimg_setting_choice_t xz_check_choices[] = {
  * up to INT32_MAX; the UFS writer checks both against the fragment size,
  * allocation_unit_bytes, which no row can see. inline, the largest file
  * littlefs stores in its metadata, is a byte quantity too, which the writer
- * also holds to an eighth of a block.
+ * also holds to an eighth of a block. version, the littlefs disk version, is
+ * spelled in full and stored as its minor number.
  */
 static const fsimg_setting_t filesystem_rows[] = {
 	{ .key = "sector", U32(RECORD_WRITE, sector_bytes),
@@ -324,6 +328,9 @@ static const fsimg_setting_t filesystem_rows[] = {
 	    .scope = FSIMG_SCOPE_WRITE, .support = FSIMG_SETTING_UFS },
 	{ .key = "inline", U32(RECORD_WRITE, littlefs_inline_bytes),
 	    .syntax = FSIMG_SYNTAX_BYTES, .max = 1022,
+	    .scope = FSIMG_SCOPE_WRITE, .support = FSIMG_SETTING_LITTLEFS },
+	{ .key = "version", U32(RECORD_WRITE, littlefs_minor_version),
+	    .syntax = FSIMG_SYNTAX_CHOICE, .choices = littlefs_version_choices,
 	    .scope = FSIMG_SCOPE_WRITE, .support = FSIMG_SETTING_LITTLEFS }
 };
 
@@ -935,7 +942,7 @@ check_row(const fsimg_setting_t *row, const fsimg_setting_records_t *records,
 	    value.placements.count != 0 && value.placements.items == NULL)
 		return (row_error(row, operation, error,
 		    "list setting has a count but no array"));
-	/* An enum holds one of its named values. */
+	/* A named choice holds one of its values. */
 	if (row->syntax == FSIMG_SYNTAX_CHOICE && row->kind != FSIMG_KIND_NONE &&
 	    fsimg_setting_choice_of(row, &value) == NULL) {
 		fsimg_setting_choices_text(row, choices, sizeof(choices));

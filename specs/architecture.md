@@ -719,8 +719,9 @@ source of an unfinished move hidden, and is never certified. The
 [littlefs driver design](design-littlefs-driver.md) loads every pair through
 one bounded log replay, and walks the list once at open, because only the
 whole list shows that a move is unfinished. The writer emits one
-deterministic layout in disk version 2.0, and the reference implementation
-mounting, modifying and remounting its output gates it.
+deterministic layout, in disk version 2.0 or, on request, 2.1, and the
+reference implementation mounting, modifying and remounting its output gates
+it.
 
 The [UDF design](design-udf.md) defines the Universal Disk Format, revisions
 1.02 to 2.60: recognition at 32 KiB, anchors, redundant volume descriptor

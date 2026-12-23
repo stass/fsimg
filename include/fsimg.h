@@ -998,6 +998,11 @@ typedef struct fsimg_write_options {
 	 * Zero, the default, stores only empty files there.
 	 */
 	uint32_t	 littlefs_inline_bytes;
+	/* FSIMG_SETTING_LITTLEFS: the minor number of the disk version, 0 for
+	 * 2.0, the default, or 1 for 2.1, which littlefs releases before 2.6
+	 * cannot mount.
+	 */
+	uint32_t	 littlefs_minor_version;
 	/* FSIMG_SETTING_CASE_SENSITIVE: the volume's name comparison, the APFS
 	 * volume personality; false, the default, compares names
 	 * case-insensitively.
@@ -1324,7 +1329,7 @@ typedef struct fsimg_volume_info {
 #define FSIMG_SETTING_CASE_SENSITIVE 0x4000u
 /* ufs_block_bytes and ufs_bytes_per_inode. */
 #define FSIMG_SETTING_UFS 0x8000u
-/* littlefs_inline_bytes. */
+/* littlefs_inline_bytes and littlefs_minor_version. */
 #define FSIMG_SETTING_LITTLEFS 0x10000u
 
 typedef struct fsimg_format_info {

@@ -51,6 +51,23 @@ class LittlefsWriteTest < Minitest::Test
     end
   end
 
+  def test_disk_versions
+    image = create(name: "version-2.1", flags: ["-o", "version=2.1"])
+    verifies(image)
+    information = completed(invoke(arguments: ["i", "--json", "-S", "off", "-f", image]))
+    volume = information.find { _1.fetch("type") == "info" }
+    assert_equal("littlefs disk version 2.1", volume.fetch("profile"))
+    completed(invoke(arguments: ["x", "--json", "-S", "off", "-f", image]))
+    %w[dir/file empty].each do |path|
+      assert_equal((@source / path).binread, (@root / "version-2.1" / path).binread)
+    end
+    default = create(name: "version-default")
+    explicit = create(name: "version-2.0", flags: ["-o", "version=2.0"])
+    assert_equal(default.binread, explicit.binread)
+    refused(name: "version-invalid", flags: ["-o", "version=2.2"], exit_status: 2)
+    refused(name: "version-fat", variant: "fat12", flags: ["-o", "version=2.1"])
+  end
+
   def test_gpt_requires_an_explicit_type
     image = create(name: "partitioned", variant: "littlefs/gpt",
       flags: ["-o", "gpt:type=0fc63daf-8483-4772-8e79-3d69d8477de4"])

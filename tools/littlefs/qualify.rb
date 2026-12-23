@@ -11,7 +11,8 @@
 # Each LFSREF is a program build.sh made, one per release. SOURCE is one of:
 #
 #   --fsimg BIN      volumes fsimg creates from the source tree below, without
-#                    inline files and with the largest every device allows
+#                    inline files and with the largest every device allows,
+#                    at each disk version
 #   --reference BIN  volumes a release itself creates, which checks the
 #                    matrix rather than a writer; take the oldest release,
 #                    since later ones write a disk version it cannot read
@@ -59,6 +60,7 @@ module LfsQualify
   FULL_ENTRIES = 253
   FULL_BLOCK_SIZE = 16_384
   FREE_BLOCKS = 32
+  DISK_VERSIONS = %w[2.0 2.1].freeze
   # The smallest cache among the configurations bounds the inline files.
   INLINE_MAX = 64
   # The longest name of the directory of prefixes: 510 names of up to eight
@@ -169,10 +171,11 @@ module LfsQualify
       tree = source_tree(block_size, letters: WRITER_LETTERS)
       Dir.mktmpdir("tree-", dir) do |root|
         make_tree(tree, root)
-        [0, [INLINE_MAX, block_size / 8].min].each do |inline|
-          name = "fsimg-#{block_size}-inline-#{inline}"
+        [0, [INLINE_MAX, block_size / 8].min].product(DISK_VERSIONS).each do |inline, version|
+          name = "fsimg-#{block_size}-inline-#{inline}-disk-#{version}"
           image = File.join(dir, "#{name}.img")
           run(fsimg, "c", "-F", "littlefs", "-o", "cluster=#{block_size}", "-o", "inline=#{inline}",
+              "-o", "version=#{version}",
               "--free-space=#{FREE_BLOCKS * block_size}", "-f", image, "-C", root, ".")
           yield Volume.new(name:, image:, lines: tree.lines)
         end
