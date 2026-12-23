@@ -128,7 +128,7 @@ module InstalledPackage
       raise InstalledPackage::Error, "installed artifact is missing: #{relative}" unless (prefix / relative).file?
     end
 
-    shared = RUBY_PLATFORM.include?("darwin") ? "lib/libfsimg.0.dylib" : "lib/libfsimg.so.0"
+    shared = RUBY_PLATFORM.include?("darwin") ? "lib/libfsimg.1.dylib" : "lib/libfsimg.so.1"
     raise InstalledPackage::Error, "shared library is missing from the qualification build" unless (prefix / shared).file?
     version, status = Open3.capture2((prefix / "bin/fsimg").to_s, "-V")
     unless status.success? && version.strip.start_with?("fsimg ")

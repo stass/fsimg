@@ -27,9 +27,9 @@ needs C11 and C++ compilers, make and the zlib development files. Install
 libzstd and liblzma (5.2.9 or later) first for zstd and xz support:
 
 ```sh
-curl -LO https://github.com/stass/fsimg/releases/download/v0.1.0/fsimg-0.1.0.tar.xz
-tar xf fsimg-0.1.0.tar.xz
-cd fsimg-0.1.0
+curl -LO https://github.com/stass/fsimg/releases/download/v0.2.0/fsimg-0.2.0.tar.xz
+tar xf fsimg-0.2.0.tar.xz
+cd fsimg-0.2.0
 ./configure --prefix="$HOME/.local"
 make
 make install

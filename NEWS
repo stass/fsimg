@@ -1,4 +1,4 @@
-fsimg (unreleased)
+fsimg 0.2.0 (2026-12-23)
 
 Filesystems. fsimg lists, extracts and verifies FreeBSD UFS1 and UFS2
 volumes (little-endian, bare or in GPT; volumes with soft updates, journaled
@@ -21,6 +21,10 @@ sets the block size, which must be the device's, and -o inline= the largest
 file stored in metadata.
 Times, owners and modes are not stored, hard links become separate files,
 and symbolic links are refused.
+
+Library. fsimg_write_options_t gained the UFS and littlefs settings, which
+changes its size, so the shared library's ABI number is now 1. Rebuild
+programs that use libfsimg against the new header.
 
 fsimg 0.1.0 (2026-11-27)
 

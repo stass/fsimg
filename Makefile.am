@@ -198,7 +198,7 @@ endif
 if FSIMG_XZ
 libfsimg_core_la_SOURCES += lib/layers/xz.c
 endif
-libfsimg_la_LDFLAGS = -version-info 0:0:0 -no-undefined
+libfsimg_la_LDFLAGS = -version-info 1:0:0 -no-undefined
 bin_PROGRAMS = fsimg
 fsimg_SOURCES = cmd/fsimg/main.c cmd/fsimg/cli.h cmd/fsimg/options.c \
 	cmd/fsimg/display.c cmd/fsimg/paths.c cmd/fsimg/job.c cmd/fsimg/worker.h \
