@@ -690,7 +690,7 @@ check_layout(fixture_t *fixture, memory_sink_t *sink)
 						    (bcmp(last_name, name, common) == 0 ?
 						    strlen(last_name) > length :
 						    strcmp(last_name, name) < 0));
-						strlcpy(last_name, name, sizeof(last_name));
+						bcopy(name, last_name, length + 1);
 					}
 				}
 				if (type == 0x600 || type == 0x601) {
@@ -902,7 +902,7 @@ deep_tree(void)
 
 	tree_reset();
 	for (unsigned i = 0; i < 64; i++) {
-		strlcat(path, "/d", sizeof(path));
+		snprintf(path + 2 * i, sizeof(path) - 2 * i, "/d");
 		add_directory(path);
 		add_file(i, "%s/file", path);
 	}
