@@ -68,6 +68,21 @@ class LittlefsWriteTest < Minitest::Test
     refused(name: "version-fat", variant: "fat12", flags: ["-o", "version=2.1"])
   end
 
+  def test_fill_bytes
+    image = create(name: "fill-ff", flags: ["-o", "fill=0xff", "--free-space", "8192"])
+    verifies(image)
+    assert_equal("\xff".b * 8192, image.binread.byteslice(-8192, 8192))
+    completed(invoke(arguments: ["x", "--json", "-S", "off", "-f", image]))
+    %w[dir/file empty].each do |path|
+      assert_equal((@source / path).binread, (@root / "fill-ff" / path).binread)
+    end
+    default = create(name: "fill-default")
+    explicit = create(name: "fill-zero", flags: ["-o", "fill=0x00"])
+    assert_equal(default.binread, explicit.binread)
+    refused(name: "fill-invalid", flags: ["-o", "fill=0x01"], exit_status: 2)
+    refused(name: "fill-fat", variant: "fat12", flags: ["-o", "fill=0xff"])
+  end
+
   def test_gpt_requires_an_explicit_type
     image = create(name: "partitioned", variant: "littlefs/gpt",
       flags: ["-o", "gpt:type=0fc63daf-8483-4772-8e79-3d69d8477de4"])

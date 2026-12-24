@@ -1327,6 +1327,14 @@ The disk version of a littlefs volume; default 2.0.
 littlefs releases before 2.6 do not mount version 2.1.
 Every other format refuses
 .Ar version=2.1 .
+.It Fl o Ar fill=0x00|0xff
+The value of every byte a littlefs volume leaves unused: its free blocks and
+the end of each file's last block; default 0x00, which keeps the image sparse.
+0xff is the erased state of flash, so a programmer can skip those pages; free
+space then takes room on disk.
+The unused part of a metadata block is 0xff either way.
+Every other format refuses
+.Ar fill=0xff .
 .It Fl o Ar endian=little|big
 QNX6 and ImageFS on-disk byte order; default little.
 .It Fl o Ar case=insensitive|sensitive

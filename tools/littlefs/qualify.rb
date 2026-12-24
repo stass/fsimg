@@ -12,7 +12,7 @@
 #
 #   --fsimg BIN      volumes fsimg creates from the source tree below, without
 #                    inline files and with the largest every device allows,
-#                    at each disk version
+#                    at each disk version and with each fill byte
 #   --reference BIN  volumes a release itself creates, which checks the
 #                    matrix rather than a writer; take the oldest release,
 #                    since later ones write a disk version it cannot read
@@ -60,7 +60,8 @@ module LfsQualify
   FULL_ENTRIES = 253
   FULL_BLOCK_SIZE = 16_384
   FREE_BLOCKS = 32
-  DISK_VERSIONS = %w[2.0 2.1].freeze
+  # Disk version and fill byte of the volumes fsimg creates.
+  WRITER_PROFILES = [%w[2.0 0x00], %w[2.1 0x00], %w[2.0 0xff], %w[2.1 0xff]].freeze
   # The smallest cache among the configurations bounds the inline files.
   INLINE_MAX = 64
   # The longest name of the directory of prefixes: 510 names of up to eight
@@ -171,11 +172,11 @@ module LfsQualify
       tree = source_tree(block_size, letters: WRITER_LETTERS)
       Dir.mktmpdir("tree-", dir) do |root|
         make_tree(tree, root)
-        [0, [INLINE_MAX, block_size / 8].min].product(DISK_VERSIONS).each do |inline, version|
-          name = "fsimg-#{block_size}-inline-#{inline}-disk-#{version}"
+        [0, [INLINE_MAX, block_size / 8].min].product(WRITER_PROFILES).each do |inline, (version, fill)|
+          name = "fsimg-#{block_size}-inline-#{inline}-disk-#{version}-fill-#{fill}"
           image = File.join(dir, "#{name}.img")
           run(fsimg, "c", "-F", "littlefs", "-o", "cluster=#{block_size}", "-o", "inline=#{inline}",
-              "-o", "version=#{version}",
+              "-o", "version=#{version}", "-o", "fill=#{fill}",
               "--free-space=#{FREE_BLOCKS * block_size}", "-f", image, "-C", root, ".")
           yield Volume.new(name:, image:, lines: tree.lines)
         end

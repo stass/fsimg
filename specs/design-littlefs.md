@@ -605,8 +605,9 @@ other block.
   so pointer `x` of file block `j` is `a + j - 2^x` and the entry names
   block `a + m - 1`.
 * Free blocks, and the bytes after a file's last byte in its last block,
-  are zeros. littlefs erases a block before it programs it, so the content
-  of a free block has no meaning, and zeros keep the output file sparse.
+  hold the fill byte. littlefs erases a block before it programs it, so their
+  content has no meaning. Zeros, the default, keep the output file sparse;
+  `FF`, the erased state of flash, lets a programmer skip those pages.
 
 ### Directory pairs
 
@@ -692,6 +693,7 @@ says so.
 | `allocation_unit_bytes` | The block size: 0, or a power of two from 512 to 4194304; 0 selects 4096. It must be the block size the device is configured with |
 | `littlefs_inline_bytes` | The largest file stored inline: from 0 to the smaller of 1022 and `B / 8`, the largest a device itself would write [LFS]; 0, the default, stores every nonempty file in blocks |
 | `littlefs_minor_version` | 0, the default, for disk version 2.0, or 1 for 2.1 |
+| `littlefs_fill_byte` | 0, the default, or `FF`: the value of every unused byte ([layout](#layout)) |
 | `volume_bytes` | 0, or a multiple of the block size that holds the plan |
 | `min_free_bytes` | Free blocks beyond the plan, rounded up to a block |
 | `sector_bytes` | 0 or the block size, the unit a volume that fills a partition is rounded to |
@@ -728,7 +730,7 @@ with the capability they describe.
 | [Formats](design-formats.md) | Public name `littlefs`, one descriptor, a 65600-byte probe prefix, the [identity](#identity) above |
 | [Layers](design-layers.md) | Slot 1 name `littlefs`. No partition type: no registered GPT type or MBR byte denotes littlefs, so a scheme needs an explicit `type=`, as for QNX4 |
 | [Directories](design-directories.md#omitted-names) | Declares the portable name profile |
-| [Settings](design-settings.md) | `littlefs_inline_bytes`, key `inline`, and `littlefs_minor_version`, key `version`, littlefs only; `cluster=` is the block size |
+| [Settings](design-settings.md) | `littlefs_inline_bytes`, key `inline`, `littlefs_minor_version`, key `version`, and `littlefs_fill_byte`, key `fill`, littlefs only; `cluster=` is the block size |
 | [Sizing](design-sizing.md) | Nothing searched: the volume is exactly its plan and the block size is the device's |
 | [Metadata loss](design-metadata-loss.md) | Stores no time; every metadata field is a loss |
 | [Placement](design-placement.md) | Not supported |
@@ -770,7 +772,7 @@ the rule under test.
 | Volume state | Every image of E4, each listing what the reference lists after its next write | A move naming a missing entry; an unknown move type; a list that loops |
 | Verification | Every clean image completes; every interrupted one is incomplete naming its reason | Two files sharing a block; a file in a pair's block; a directory missing from the list; a list pair missing from the tree; names out of order; a file whose blocks exceed the volume |
 | Torn commits | A log of three commits, on versions 2.0 and 2.1 | Each read as the state before the damage, with verification incomplete naming the pair: a data bit of the second commit flipped; bit 31 of the last commit's first tag flipped; the last commit cut after each whole tag, with `FF` after it; whole tags running to the block's end with no CRC. The bit 31 case is repeated in a pair of the superblock chain before the root |
-| Writer | Empty, small, deep, wide and large trees at every block size, several inline limits and both disk versions; names each a prefix of the next, over several pairs, every one of which the reference opens by name; byte identity across source order, budget and scratch; every unwritten byte of a pair `FF` and every free byte zero | Every setting out of range; a name of 256 bytes; a file one byte too large; a size one block too small, naming the size that fits; a source changed between planning and emission |
+| Writer | Empty, small, deep, wide and large trees at every block size, several inline limits, both disk versions and both fill bytes; names each a prefix of the next, over several pairs, every one of which the reference opens by name; byte identity across source order, budget and scratch; every unwritten byte of a pair `FF` and every unused byte the fill byte | Every setting out of range; a name of 256 bytes; a file one byte too large; a size one block too small, naming the size that fits; a source changed between planning and emission |
 
 Oracles, in order of authority:
 

@@ -260,7 +260,7 @@ Standard input and decompression use a temporary spool, bounded by
 | APFS (experimental) | Yes | Unencrypted containers, bare or in GPT, APM or DMG; selects a volume with `-o volume=` and a snapshot with `-o snapshot=`, reads sealed volumes and compressed files; creates one-volume containers that macOS checks and mounts |
 | HFS Plus, HFSX | Yes | Reads volumes whose journal holds no transactions; creates clean, unjournaled volumes that macOS checks, mounts and modifies; reads files compressed with zlib, LZVN or LZFSE; a volume in an HFS wrapper reads as its embedded volume, the outer HFS volume unchecked and an initialized journal in it not supported |
 | UFS1, UFS2 | Yes; UFS1 is read only | FreeBSD's little-endian volumes; reads volumes with soft updates, journaled or not, without replaying the journal, and certifies only clean ones; creates clean UFS2 volumes without soft updates or a journal that `fsck_ffs` checks and FreeBSD mounts and modifies; not in an MBR partition |
-| littlefs | Yes | Version 2, disk versions 2.0 and 2.1; creates disk version 2.0 volumes, or 2.1 with `-o version=2.1`, with the device's block size given by `-o cluster=`; no times, owners, modes or symbolic links; in GPT or MBR only with an explicit partition type |
+| littlefs | Yes | Version 2, disk versions 2.0 and 2.1; creates disk version 2.0 volumes, or 2.1 with `-o version=2.1`, unused space zero or, with `-o fill=0xff`, erased flash, with the device's block size given by `-o cluster=`; no times, owners, modes or symbolic links; in GPT or MBR only with an explicit partition type |
 
 APFS is experimental: its verifier has known gaps and refuses at least one
 image other tools read, some of its rules are provisional, and `fsck_apfs`

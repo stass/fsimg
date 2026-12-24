@@ -105,7 +105,8 @@ static const member_t write_members[] = {
 	WRITE_MEMBER(ufs_block_bytes, uint32_t),
 	WRITE_MEMBER(ufs_bytes_per_inode, uint32_t),
 	WRITE_MEMBER(littlefs_inline_bytes, uint32_t),
-	WRITE_MEMBER(littlefs_minor_version, uint32_t)
+	WRITE_MEMBER(littlefs_minor_version, uint32_t),
+	WRITE_MEMBER(littlefs_fill_byte, uint64_t)
 };
 
 static const member_t read_members[] = {
@@ -1487,7 +1488,8 @@ test_registered_writers_refuse_unsupported_settings(void)
 		{ "density", FSIMG_SETTING_UFS,
 		    { .ufs_bytes_per_inode = 8192 } },
 		{ "inline", FSIMG_SETTING_LITTLEFS, { .littlefs_inline_bytes = 64 } },
-		{ "version", FSIMG_SETTING_LITTLEFS, { .littlefs_minor_version = 1 } }
+		{ "version", FSIMG_SETTING_LITTLEFS, { .littlefs_minor_version = 1 } },
+		{ "fill", FSIMG_SETTING_LITTLEFS, { .littlefs_fill_byte = 0xff } }
 	};
 	fsimg_ctx_t *ctx;
 	fsimg_writer_t *writer;
@@ -1536,6 +1538,7 @@ test_registered_writers_refuse_unsupported_settings(void)
 			    cases[i].options.ufs_bytes_per_inode;
 			options.littlefs_inline_bytes = cases[i].options.littlefs_inline_bytes;
 			options.littlefs_minor_version = cases[i].options.littlefs_minor_version;
+			options.littlefs_fill_byte = cases[i].options.littlefs_fill_byte;
 			status = fsimg_writer_new(ctx, info.name, &options,
 			    &writer, &error);
 			if (status != FSIMG_EINVAL ||
@@ -1659,11 +1662,63 @@ test_version_setting_storage_and_support(void)
 	CHECK(strcmp(error.path, "version") == 0);
 }
 
+static void
+test_fill_setting_storage_and_support(void)
+{
+	const fsimg_setting_t *row = fsimg_setting_find(
+	    &fsimg_filesystem_settings, "fill", 4);
+	fsimg_write_options_t options;
+	fsimg_setting_records_t records = { .write = &options };
+	fsimg_error_t error;
+
+	CHECK(row != NULL);
+	CHECK(row->support == FSIMG_SETTING_LITTLEFS);
+	CHECK(row->record == FSIMG_RECORD_WRITE);
+	CHECK(row->kind == FSIMG_KIND_U64);
+	CHECK(row->syntax == FSIMG_SYNTAX_CHOICE);
+	CHECK(row->offset == offsetof(fsimg_write_options_t, littlefs_fill_byte));
+	CHECK(row->initial.u64 == 0);
+	CHECK(strcmp(row->choices[0].spelling, "0x00") == 0);
+	CHECK(row->choices[0].value.u64 == 0);
+	CHECK(strcmp(row->choices[1].spelling, "0xff") == 0);
+	CHECK(row->choices[1].value.u64 == 0xff);
+	CHECK(row->choices[2].spelling == NULL);
+	fsimg_write_options_init(&options);
+	CHECK(options.littlefs_fill_byte == 0);
+	CHECK(fsimg_setting_is_default(row, &records));
+	options.littlefs_fill_byte = 0xff;
+	CHECK(!fsimg_setting_is_default(row, &records));
+	CHECK(fsimg_setting_check(row, &records, NULL) == FSIMG_OK);
+	options.littlefs_fill_byte = 1;
+	CHECK(fsimg_setting_check(row, &records, &error) == FSIMG_EINVAL);
+	CHECK(strcmp(error.path, "fill") == 0);
+}
+
+static void
+test_write_reserved_members_are_refused(void)
+{
+	fsimg_ctx_t *ctx;
+	fsimg_writer_t *writer;
+	fsimg_write_options_t options;
+
+	CHECK(fsimg_ctx_new(NULL, &ctx, NULL) == FSIMG_OK);
+	for (size_t i = 0; i < sizeof(options.reserved) /
+	    sizeof(options.reserved[0]); i++) {
+		fsimg_write_options_init(&options);
+		options.reserved[i] = 1;
+		CHECK(fsimg_writer_new(ctx, "littlefs", &options, &writer,
+		    NULL) == FSIMG_EINVAL);
+	}
+	fsimg_ctx_free(ctx);
+}
+
 int
 main(void)
 {
 	test_inline_setting_storage_and_support();
 	test_version_setting_storage_and_support();
+	test_fill_setting_storage_and_support();
+	test_write_reserved_members_are_refused();
 	test_placement_catalogue_defaults_storage_and_refusals();
 	test_iso_catalogue_and_defaults();
 	test_erofs_catalogue_and_defaults();

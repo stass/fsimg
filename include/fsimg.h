@@ -1021,7 +1021,13 @@ typedef struct fsimg_write_options {
 	 * this build cannot write FSIMG_EUNSUPPORTED naming it in error.layer.
 	 */
 	char		 compression[16];
-	uint64_t	 reserved[4];
+	/* FSIMG_SETTING_LITTLEFS: the value, 0 or 0xff, of every byte a littlefs
+	 * volume leaves unused: its free blocks and the end of each file's last
+	 * block. Zero, the default, keeps the output sparse; 0xff is the erased
+	 * state of flash.
+	 */
+	uint64_t	 littlefs_fill_byte;
+	uint64_t	 reserved[3];
 } fsimg_write_options_t;
 
 typedef struct fsimg_plan_info {
@@ -1329,7 +1335,7 @@ typedef struct fsimg_volume_info {
 #define FSIMG_SETTING_CASE_SENSITIVE 0x4000u
 /* ufs_block_bytes and ufs_bytes_per_inode. */
 #define FSIMG_SETTING_UFS 0x8000u
-/* littlefs_inline_bytes and littlefs_minor_version. */
+/* littlefs_inline_bytes, littlefs_minor_version and littlefs_fill_byte. */
 #define FSIMG_SETTING_LITTLEFS 0x10000u
 
 typedef struct fsimg_format_info {

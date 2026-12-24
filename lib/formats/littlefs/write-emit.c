@@ -4,7 +4,8 @@
 
 /*
  * Emitting a planned littlefs volume, which common code has zeroed: every
- * pair, by running the packer again, then every file's blocks.
+ * pair, by running the packer again, then every file's blocks, and last, when
+ * the fill byte is not zero, the free blocks.
  */
 
 #include "config.h"
@@ -50,6 +51,10 @@ static fsimg_status_t	commit_write(littlefs_commit_t *, fsimg_emit_t *,
 			    fsimg_error_t *);
 static fsimg_status_t	file_emit(littlefs_plan_t *, fsimg_emit_t *, uint64_t,
 			    const littlefs_row_t *, fsimg_error_t *);
+static fsimg_status_t	erased_fill(fsimg_emit_t *, uint64_t, uint64_t,
+			    fsimg_error_t *);
+static fsimg_status_t	unused_fill(const littlefs_plan_t *, fsimg_emit_t *,
+			    uint64_t, uint64_t, fsimg_error_t *);
 static fsimg_status_t	pair_emit(littlefs_packer_t *, littlefs_commit_t *,
 			    fsimg_emit_t *, fsimg_error_t *);
 static void		pair_encode(uint32_t, unsigned char *);
@@ -62,6 +67,7 @@ littlefs_write_emit(fsimg_writer_t *writer, fsimg_emit_t *emit,
     fsimg_error_t *error)
 {
 	littlefs_plan_t *plan = (littlefs_plan_t *)writer->plan;
+	const fsimg_plan_info_t *info = &plan->common.info;
 	littlefs_row_t row;
 	fsimg_status_t status;
 
@@ -71,6 +77,46 @@ littlefs_write_emit(fsimg_writer_t *writer, fsimg_emit_t *emit,
 		status = littlefs_row_get(plan, id, &row, error);
 		if (status == FSIMG_OK && row.blocks != 0)
 			status = file_emit(plan, emit, id, &row, error);
+	}
+	/* The free blocks follow everything allocated. */
+	if (status == FSIMG_OK)
+		status = unused_fill(plan, emit, info->allocated_bytes,
+		    info->free_bytes, error);
+	return (status);
+}
+
+/*
+ * Give length unused bytes at offset the fill byte the settings ask for. The
+ * settings check admits only 0, which common code has written, and 0xff.
+ */
+static fsimg_status_t
+unused_fill(const littlefs_plan_t *plan, fsimg_emit_t *emit, uint64_t offset,
+    uint64_t length, fsimg_error_t *error)
+{
+	if (plan->common.writer->options.littlefs_fill_byte == 0)
+		return (FSIMG_OK);
+	return (erased_fill(emit, offset, length, error));
+}
+
+/*
+ * Write length bytes of 0xff, the erased state, at offset. The transfer
+ * buffer is overwritten.
+ */
+static fsimg_status_t
+erased_fill(fsimg_emit_t *emit, uint64_t offset, uint64_t length,
+    fsimg_error_t *error)
+{
+	unsigned char *buffer = fsimg_emit_buffer(emit);
+	const uint64_t end = offset + length;
+	size_t batch = length < FSIMG_EMIT_BUFFER_BYTES ? (size_t)length :
+	    FSIMG_EMIT_BUFFER_BYTES;
+	fsimg_status_t status = FSIMG_OK;
+
+	memset(buffer, 0xff, batch);
+	for (; offset < end && status == FSIMG_OK; offset += batch) {
+		if (end - offset < batch)
+			batch = (size_t)(end - offset);
+		status = fsimg_emit_write(emit, offset, buffer, batch, error);
 	}
 	return (status);
 }
@@ -196,32 +242,25 @@ static fsimg_status_t
 commit_write(littlefs_commit_t *commit, fsimg_emit_t *emit,
     const littlefs_plan_t *plan, uint32_t pair, fsimg_error_t *error)
 {
-	unsigned char *fill = fsimg_emit_buffer(emit);
-	size_t crc_at = commit->length + LITTLEFS_TAG_BYTES, batch;
-	uint64_t offset, end;
+	size_t crc_at = commit->length + LITTLEFS_TAG_BYTES;
+	uint64_t offset;
 	uint32_t crc;
 	fsimg_status_t status;
 
 	/* The CRC's own tag is under it; its value is filled in below. */
 	status = commit_tag(commit, LITTLEFS_TYPE_CRC, LITTLEFS_ID_NONE,
 	    "\0\0\0", LITTLEFS_CRC_BYTES, error);
-	memset(fill, 0xff, FSIMG_EMIT_BUFFER_BYTES);
 	for (uint32_t i = 0; i < 2 && status == FSIMG_OK; i++) {
 		fsimg_store_le32(commit->bytes, i + 1);
 		crc = LITTLEFS_CRC_SEED;
 		crc = littlefs_crc(crc, commit->bytes, crc_at);
 		fsimg_store_le32(commit->bytes + crc_at, crc);
 		offset = ((uint64_t)2 * pair + i) * plan->block_bytes;
-		end = offset + plan->block_bytes;
 		status = fsimg_emit_write(emit, offset, commit->bytes,
 		    commit->length, error);
-		for (offset += commit->length; offset < end &&
-		    status == FSIMG_OK; offset += batch) {
-			batch = end - offset < FSIMG_EMIT_BUFFER_BYTES ?
-			    (size_t)(end - offset) : FSIMG_EMIT_BUFFER_BYTES;
-			status = fsimg_emit_write(emit, offset, fill, batch,
-			    error);
-		}
+		if (status == FSIMG_OK)
+			status = erased_fill(emit, offset + commit->length,
+			    plan->block_bytes - commit->length, error);
 	}
 	return (status);
 }
@@ -325,7 +364,8 @@ region_place(void *argument, uint64_t index, fsimg_emit_region_t *region)
 
 /*
  * Write a file: the pointers of each block after the first, which name blocks
- * of the same run, and then its content between them.
+ * of the same run, its content between them, and the fill byte in what the
+ * last block has left.
  */
 static fsimg_status_t
 file_emit(littlefs_plan_t *plan, fsimg_emit_t *emit, uint64_t id,
@@ -345,7 +385,7 @@ file_emit(littlefs_plan_t *plan, fsimg_emit_t *emit, uint64_t id,
 	};
 	unsigned char pointers[4 * LITTLEFS_LEVELS_MAX];
 	unsigned count;
-	uint32_t address;
+	uint32_t address, last_byte;
 	fsimg_status_t status;
 
 	for (uint32_t index = 1; index < row->blocks; index++) {
@@ -363,5 +403,11 @@ file_emit(littlefs_plan_t *plan, fsimg_emit_t *emit, uint64_t id,
 		if (status != FSIMG_OK)
 			return (status);
 	}
-	return (fsimg_emit_copy(emit, id, &payload, error));
+	status = fsimg_emit_copy(emit, id, &payload, error);
+	if (status != FSIMG_OK)
+		return (status);
+	address = placement.first + littlefs_skip_locate(plan->block_bytes,
+	    row->size - 1, &last_byte);
+	return (unused_fill(plan, emit, (uint64_t)address * plan->block_bytes +
+	    last_byte + 1, plan->block_bytes - last_byte - 1, error));
 }

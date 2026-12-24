@@ -1,3 +1,9 @@
+fsimg (unreleased)
+
+littlefs. -o fill=0xff sets every byte a created volume leaves unused, its
+free blocks and the end of each file's last block, to the erased state of
+flash instead of zero.
+
 fsimg 0.2.0 (2026-12-23)
 
 Filesystems. fsimg lists, extracts and verifies FreeBSD UFS1 and UFS2

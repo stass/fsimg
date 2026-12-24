@@ -21,19 +21,19 @@ enum {
 	 */
 	CASE_SENSITIVE = 1001,
 	INODE_CAPACITY = 1008,
-	PLACEMENT_COUNT = 5175,
-	PLACEMENT_RECORDS = 5183,
+	PLACEMENT_COUNT = 5183,
+	PLACEMENT_RECORDS = 5191,
 	PLACEMENT_RECORD_BYTES = 1033,
 	PLACEMENT_PATH_BYTES = 1025,
 	/* The read selection closes the record: the volume index, one byte of
 	 * presence bits, the snapshot name's length and its bytes.
 	 */
-	VOLUME_INDEX = 13447,
-	READ_FLAGS = 13455,
-	SNAPSHOT_LENGTH = 13456,
-	SNAPSHOT_NAME = 13457,
+	VOLUME_INDEX = 13455,
+	READ_FLAGS = 13463,
+	SNAPSHOT_LENGTH = 13464,
+	SNAPSHOT_NAME = 13465,
 	SNAPSHOT_NAME_BYTES = 255,
-	JOB_BYTES = 13712
+	JOB_BYTES = 13720
 };
 
 static void test_frame_splits(uint32_t);
@@ -1133,7 +1133,7 @@ test_job_mountpoint(void)
 	unsigned capabilities;
 
 	CHECK(PLACEMENT_COUNT == PRESENT + 8 + 6 * 8 + 2 + 6 + 24 + 2080 + 24 +
-	    357 + 3 * 8 + 4 * 8);
+	    357 + 3 * 8 + 5 * 8);
 	memset(longest, 'm', FIELD - 1);
 	memset(longer, 'm', FIELD);
 	fsimg_worker_request_init(&request);
@@ -2116,7 +2116,7 @@ test_image_records(void)
 static void
 test_job_device_input(void)
 {
-	enum { KIND = PLACEMENT_COUNT - 4 * 8 - 3 * 8 - 24 - 357, LENGTH = KIND + 8,
+	enum { KIND = PLACEMENT_COUNT - 5 * 8 - 3 * 8 - 24 - 357, LENGTH = KIND + 8,
 	    QUANTUM = LENGTH + 8, CAPABILITIES = 23 * 8 };
 	static const struct {
 		unsigned offset;
@@ -2346,7 +2346,7 @@ test_job_erofs_settings_roundtrip_and_reject_invalid_wire_values(void)
 	uint64_t selection;
 	unsigned capabilities;
 
-	CHECK(PLACEMENT_COUNT == METABOX + 5 * 8);
+	CHECK(PLACEMENT_COUNT == METABOX + 6 * 8);
 	fsimg_worker_request_init(&request);
 	request.kind = FSIMG_JOB_CREATE;
 	request.root_paths = image_root;
@@ -2384,25 +2384,27 @@ test_job_erofs_settings_roundtrip_and_reject_invalid_wire_values(void)
 }
 
 /* The UFS block size and bytes per inode follow the EROFS settings,
- * then the littlefs inline limit and minor version, all as 64-bit fields.
+ * then the littlefs inline limit, minor version and fill byte as 64-bit fields.
  */
 static void
 test_job_ufs_settings_roundtrip_and_reject_invalid_wire_values(void)
 {
-	enum { BLOCK = 5143, DENSITY = 5151 };
+	enum { BLOCK = 5143, DENSITY = 5151, FILL = 5175 };
 	static const struct {
 		uint32_t block;
 		uint32_t density;
+		uint64_t fill;
 	} cases[] = {
-		{ 0, 0 }, { 4096, 4096 }, { 65536, INT32_MAX },
-		{ UINT32_MAX, UINT32_MAX }
+		{ 0, 0, 0xff }, { 4096, 4096, UINT64_C(0x123456789abcdef0) },
+		{ 65536, INT32_MAX, UINT64_C(1) << 32 },
+		{ UINT32_MAX, UINT32_MAX, UINT64_MAX }
 	};
 	fsimg_worker_request_t request, decoded;
 	unsigned char raw[FSIMG_JOB_BYTES];
 	uint64_t selection;
 	unsigned capabilities;
 
-	CHECK(PLACEMENT_COUNT == DENSITY + 24);
+	CHECK(PLACEMENT_COUNT == DENSITY + 32);
 	fsimg_worker_request_init(&request);
 	request.kind = FSIMG_JOB_CREATE;
 	request.root_paths = image_root;
@@ -2412,8 +2414,10 @@ test_job_ufs_settings_roundtrip_and_reject_invalid_wire_values(void)
 		request.write.ufs_bytes_per_inode = cases[i].density;
 		request.write.littlefs_inline_bytes = cases[i].density;
 		request.write.littlefs_minor_version = cases[i].density ^ 1;
+		request.write.littlefs_fill_byte = cases[i].fill;
 		memset(raw, 0xa5, sizeof(raw));
 		CHECK(fsimg_job_encode(&request, raw, NULL) == FSIMG_OK);
+		CHECK(fsimg_load_le64(raw + FILL) == cases[i].fill);
 		CHECK(fsimg_load_le64(raw + BLOCK) == cases[i].block);
 		CHECK(fsimg_load_le64(raw + DENSITY) == cases[i].density);
 		CHECK(fsimg_load_le64(raw + DENSITY + 8) == cases[i].density);
@@ -2424,6 +2428,7 @@ test_job_ufs_settings_roundtrip_and_reject_invalid_wire_values(void)
 		CHECK(decoded.write.ufs_block_bytes == cases[i].block);
 		CHECK(decoded.write.ufs_bytes_per_inode == cases[i].density);
 		CHECK(decoded.write.littlefs_inline_bytes == cases[i].density);
+		CHECK(decoded.write.littlefs_fill_byte == cases[i].fill);
 		CHECK(decoded.write.littlefs_minor_version == (cases[i].density ^ 1));
 	}
 	CHECK(fsimg_job_encode(&request, raw, NULL) == FSIMG_OK);

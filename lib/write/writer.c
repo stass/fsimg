@@ -256,7 +256,8 @@ writer_new_stack(fsimg_ctx_t *ctx, const fsimg_stack_t *stack,
 	    selected.volume_bytes != 0)
 		return (fsimg_error_set(error, FSIMG_EINVAL, 0,
 		    FSIMG_OP_WRITER, "minimization conflicts with an exact volume size"));
-	for (size_t i = 0; i < 4; i++) {
+	for (size_t i = 0; i < sizeof(selected.reserved) /
+	    sizeof(selected.reserved[0]); i++) {
 		if (selected.reserved[i] != 0)
 			return (fsimg_error_set(error, FSIMG_EINVAL, 0,
 			    FSIMG_OP_WRITER, "nonzero reserved write option"));

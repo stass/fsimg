@@ -191,7 +191,8 @@ check_mode(const fsimg_stack_t *stack, const fsimg_write_options_t *options,
 	    options->min_free_bytes == defaults.min_free_bytes &&
 	    options->label == defaults.label &&
 	    options->volume_serial == defaults.volume_serial;
-	for (unsigned i = 0; i < 4; i++)
+	for (size_t i = 0; i < sizeof(options->reserved) /
+	    sizeof(options->reserved[0]); i++)
 		volume_defaults = volume_defaults && options->reserved[i] == 0;
 	if (!volume_defaults)
 		return (fsimg_error_set(error, FSIMG_EINVAL, 0, FSIMG_OP_IMAGE,

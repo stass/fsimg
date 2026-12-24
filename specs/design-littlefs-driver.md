@@ -248,12 +248,13 @@ verification as corrupt after at most one volume's worth of payload.
 | `cluster=` | `allocation_unit_bytes` | The [block size](design-littlefs.md#settings-and-sizing) |
 | `inline=` | `littlefs_inline_bytes` | The largest inline file |
 | `version=` | `littlefs_minor_version` | `2.0` or `2.1`, the disk version |
+| `fill=` | `littlefs_fill_byte` | `0x00` or `0xff`, the value of unused bytes |
 | `-s` | `volume_bytes` | 0 or an exact size |
 | `--free-space` | `min_free_bytes` | Free blocks beyond the plan |
 | `sector=` | `sector_bytes` | 0 or the block size, which validation resolves it to |
 | `-L`, `uuid=`, `inodes=` | | Refused: the format has none |
 
-`inline=` and `version=` are format-specific rows of the
+`inline=`, `version=` and `fill=` are format-specific rows of the
 [settings catalogue](design-settings.md), refused by every other format
 unless at their defaults.
 `cluster=` is the key of `allocation_unit_bytes` in every format; the manual
@@ -295,7 +296,7 @@ Planning opens no source.
 ## Emission
 
 Emission runs after the common writer has zeroed the volume, so every byte
-it does not write is already the zero the layout requires.
+it does not write is already zero, the default fill byte.
 
 1. **Pairs**, in number order, by running the packer again over the
    directories. The entries of one pair are encoded into the commit buffer,
@@ -308,7 +309,8 @@ it does not write is already the zero the layout requires.
 2. **Files**, in ID order. Write each block's pointers, then copy the
    content with one [placed copy](design-emission.md#placed-copy) whose
    callback yields one region per block: a pure function of the row and the
-   index.
+   index. With a fill byte of `FF`, write it to the rest of the last block.
+3. **Free blocks**, which follow the files, only with a fill byte of `FF`.
 
 The commit buffer holds the largest commit the packer can form, 318 KiB, or
 one block when that is smaller. It is charged when emission starts.

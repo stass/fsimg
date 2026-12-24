@@ -39,6 +39,7 @@
 static uint32_t block_size = 4096;
 static uint32_t inline_limit;
 static uint32_t disk_minor_version;
+static unsigned char fill_byte;
 
 #define CHECK_CASE(condition, ...) do { \
 	if (!(condition)) { \
@@ -80,6 +81,8 @@ typedef struct memory_sink {
 	uint64_t	 length;
 	uint64_t	 writes;
 	uint64_t	 written_bytes;
+	uint64_t	 watch_offset;	/* nonzero offset whose latest write is recorded */
+	uint64_t	 watch_write;
 	bool		 mapped;	/* fresh anonymous mapping, initially zero */
 	uint64_t	 fail_write_at;	/* 1-based; 0 for none */
 	bool		 fail_flush;
@@ -180,6 +183,7 @@ base_options(fsimg_write_options_t *options)
 	fsimg_write_options_init(options);
 	options->littlefs_inline_bytes = inline_limit;
 	options->littlefs_minor_version = disk_minor_version;
+	options->littlefs_fill_byte = fill_byte;
 	options->allocation_unit_bytes = block_size;
 	
 	
@@ -371,6 +375,9 @@ memory_write(void *argument, uint64_t offset, const void *buffer,
 	*transferred = 0;
 	sink->writes++;
 	sink->written_bytes += length;
+	if (sink->watch_offset != 0 && offset <= sink->watch_offset &&
+	    sink->watch_offset - offset < length)
+		sink->watch_write = sink->writes;
 	if (sink->writes == sink->fail_write_at)
 		return (FSIMG_EIO);
 	CHECK(offset <= sink->length && length <= sink->length - offset);
@@ -589,7 +596,7 @@ check_fill(const unsigned char *bytes, size_t length, unsigned char value)
 /* Derive the run from the on-disk head and size, without consulting plan rows. */
 static void
 decode_file(const memory_sink_t *sink, uint32_t pairs,
-    const unsigned char *structure)
+    const unsigned char *structure, unsigned char *padding)
 {
 	uint32_t head = fsimg_load_le32(structure);
 	uint64_t size = fsimg_load_le32(structure + 4), capacity = 0;
@@ -614,7 +621,10 @@ decode_file(const memory_sink_t *sink, uint32_t pairs,
 		for (unsigned level = 0; level < pointers; level++)
 			CHECK(fsimg_load_le32(raw + 4 * level) ==
 			    first + index - (UINT32_C(1) << level));
-		check_fill(raw + 4 * pointers + bytes, available - bytes, 0);
+		check_fill(raw + 4 * pointers + bytes, available - bytes, fill_byte);
+		if (padding != NULL)
+			memset(padding + ((uint64_t)first + index) * block_size +
+			    4 * pointers + bytes, 1, available - bytes);
 		size -= bytes;
 	}
 	CHECK(size == 0);
@@ -672,7 +682,7 @@ check_layout(fixture_t *fixture, memory_sink_t *sink)
 				}
 				if (type == 0x202) {
 					CHECK(length == 8);
-					decode_file(sink, plan->pairs, raw + offset);
+					decode_file(sink, plan->pairs, raw + offset, NULL);
 				}
 				if (copy == 0 && type < 0x100) {
 					entries++;
@@ -746,14 +756,14 @@ check_layout(fixture_t *fixture, memory_sink_t *sink)
 				CHECK(fsimg_load_le32(raw + 4 * x) ==
 				    used + j - (UINT32_C(1) << x));
 			check_fill(raw + 4 * pointers + bytes,
-			    capacity - bytes, 0);
+			    capacity - bytes, fill_byte);
 			remaining -= bytes;
 		}
 		CHECK(remaining == 0);
 		used += row.blocks;
 	}
 	check_fill(sink->bytes + used * block_size,
-	    sink->length - used * block_size, 0);
+	    sink->length - used * block_size, fill_byte);
 }
 
 static void
@@ -1021,6 +1031,84 @@ version_identity(void)
 	free(images[1].bytes);
 }
 
+/* Decode file tags to locate padding; metadata and logical content stay equal. */
+static void
+fill_identity(void)
+{
+	fsimg_write_options_t options;
+	fixture_t fixture;
+	memory_sink_t images[2];
+	unsigned char *padding;
+	uint64_t used, differences = 0;
+	uint32_t pairs = 0;
+
+	tree_reset();
+	add_file(17, "/inline");
+	add_file(block_size, "/exact-block");
+	add_file(2 * block_size, "/partial-block");
+	add_file(block_size + 1, "/zero")->zero = true;
+	for (unsigned i = 0; i < 2; i++) {
+		fill_byte = i == 0 ? 0 : 0xff;
+		reproducible_options(&options);
+		options.littlefs_inline_bytes = 64;
+		options.min_free_bytes = 2 * block_size;
+		plan_tree(&fixture, &options);
+		emit_tree(&fixture, &images[i], POISON);
+		check_round_trip(&fixture, &images[i]);
+		pairs = fixture.plan->pairs;
+		fixture_close(&fixture);
+	}
+	fill_byte = 0;
+	CHECK(images[0].length == images[1].length);
+	padding = calloc((size_t)images[0].length, 1);
+	CHECK(padding != NULL);
+	used = 2 * pairs;
+	for (uint32_t pair = 0; pair < pairs; pair++) {
+		const unsigned char *raw = images[0].bytes +
+		    (uint64_t)2 * pair * block_size;
+		uint32_t previous = UINT32_MAX;
+		size_t offset = 4;
+
+		for (;;) {
+			uint32_t tag, type, length;
+
+			CHECK(offset + 4 <= block_size);
+			tag = fsimg_load_be32(raw + offset) ^ previous;
+			previous = tag;
+			type = (tag >> 20) & 0x7ff;
+			length = tag & 0x3ff;
+			offset += 4;
+			CHECK(offset + length <= block_size);
+			if (type == 0x500)
+				break;
+			if (type == 0x202) {
+				uint64_t end = (uint64_t)fsimg_load_le32(raw + offset) + 1;
+
+				CHECK(length == 8);
+				decode_file(&images[0], pairs, raw + offset, padding);
+				if (end > used)
+					used = end;
+			}
+			offset += length;
+		}
+	}
+	CHECK(used * block_size < images[0].length);
+	memset(padding + used * block_size, 1,
+	    images[0].length - used * block_size);
+	for (uint64_t i = 0; i < images[0].length; i++) {
+		if (images[0].bytes[i] == images[1].bytes[i])
+			continue;
+		CHECK(padding[i] == 1);
+		CHECK(images[0].bytes[i] == 0);
+		CHECK(images[1].bytes[i] == 0xff);
+		differences++;
+	}
+	CHECK(differences != 0);
+	free(padding);
+	free(images[0].bytes);
+	free(images[1].bytes);
+}
+
 static void
 refusals(void)
 {
@@ -1041,7 +1129,7 @@ refusals(void)
 	snprintf(message, sizeof(message), "%ju", (uintmax_t)fitting);
 	CHECK(strstr(fixture.error.message, message) != NULL);
 	fixture_close(&fixture);
-	for (unsigned i = 0; i < 10; i++) {
+	for (unsigned i = 0; i < 11; i++) {
 		reproducible_options(&options);
 		switch (i) {
 		case 0: options.allocation_unit_bytes = 256; break;
@@ -1054,6 +1142,7 @@ refusals(void)
 		case 7: options.volume_uuid[0] = 1; break;
 		case 8: options.inode_capacity = 1; break;
 		case 9: options.littlefs_minor_version = 2; break;
+		case 10: options.littlefs_fill_byte = 1; break;
 		}
 		fixture_open(&fixture);
 		CHECK_CASE(fixture_plan(&fixture, &options, false) ==
@@ -1177,6 +1266,58 @@ faults(void)
 }
 
 static void
+fill_faults(void)
+{
+	static const fsimg_status_t expected[] = {
+		FSIMG_OK, FSIMG_EIO, FSIMG_ECANCELLED, FSIMG_EIO
+	};
+	fsimg_write_options_t options;
+	fsimg_options_t context;
+	fixture_t fixture;
+	memory_sink_t sink;
+	uint64_t last_write = 0, tail_write = 0;
+	bool cancel = false;
+
+	tree_reset();
+	add_file(block_size + 1, "/partial-block");
+	reproducible_options(&options);
+	options.min_free_bytes = 128 * 1024 + block_size;
+	fsimg_options_init(&context);
+	context.cancelled = cancelled;
+	context.cancel_argument = &cancel;
+	/* Measure success, then fail/cancel free fill and fail tail fill. */
+	for (unsigned i = 0; i < ARRAY_SIZE(expected); i++) {
+		fsimg_status_t status;
+
+		cancel = false;
+		fixture_open_with(&fixture, &context, 0);
+		CHECK_CASE(fixture_plan(&fixture, &options, false) == FSIMG_OK,
+		    "fill fault %u: %s", i, fixture.error.message);
+		sink_open(&fixture, &sink, POISON);
+		/* The single file ends in the last allocated block. */
+		sink.watch_offset = fixture.plan->common.info.allocated_bytes - 1;
+		if (i == 1)
+			sink.fail_write_at = last_write;
+		else if (i == 2) {
+			sink.cancel = &cancel;
+			sink.cancel_write_at = last_write;
+		} else if (i == 3)
+			sink.fail_write_at = tail_write;
+		status = emit_into(&fixture, &sink);
+		CHECK(status == expected[i]);
+		if (i == 0) {
+			last_write = sink.writes;
+			/* Keep the fill write, which supersedes the initial zeroing. */
+			tail_write = sink.watch_write;
+			CHECK(tail_write != 0 && tail_write < last_write);
+			CHECK(sink.bytes[sink.watch_offset] == 0xff);
+		}
+		free(sink.bytes);
+		fixture_close(&fixture);
+	}
+}
+
+static void
 changed_source(void)
 {
 	fsimg_write_options_t options;
@@ -1235,6 +1376,9 @@ main(void)
 		disk_minor_version = 1;
 		run_case("disk version 2.1", round_trip);
 		disk_minor_version = 0;
+		fill_byte = 0xff;
+		run_case("erased fill and ZERO sources", round_trip);
+		fill_byte = 0;
 	}
 	block_size = 65536;
 	run_case("empty and 253/254/600-entry directories", empty_and_wide);
@@ -1243,8 +1387,12 @@ main(void)
 	run_case("deep directories", deep_tree);
 	run_case("source order, budget and repeated planning", identity);
 	run_case("only superblock version and CRC change", version_identity);
+	run_case("only free blocks and file tails change", fill_identity);
 	run_case("settings, size and entry refusals", refusals);
+	fill_byte = 0xff;
 	run_case("allocation, scratch, write, flush and cancellation", faults);
+	run_case("file tail and free fill faults", fill_faults);
+	fill_byte = 0;
 	run_case("changed source", changed_source);
 	return (failed != 0);
 }

@@ -148,6 +148,9 @@ static const fsimg_setting_choice_t ufs_block_choices[] = {
 static const fsimg_setting_choice_t littlefs_version_choices[] = {
 	{ "2.0", { .u32 = 0 } }, { "2.1", { .u32 = 1 } }, { NULL, { 0 } }
 };
+static const fsimg_setting_choice_t littlefs_fill_choices[] = {
+	{ "0x00", { .u64 = 0 } }, { "0xff", { .u64 = 0xff } }, { NULL, { 0 } }
+};
 static const fsimg_setting_choice_t endian_choices[] = {
 	{ "little", { .byte_order = FSIMG_BYTE_ORDER_LITTLE } },
 	{ "big", { .byte_order = FSIMG_BYTE_ORDER_BIG } }, { NULL, { 0 } }
@@ -208,7 +211,8 @@ static const fsimg_setting_choice_t xz_check_choices[] = {
  * allocation_unit_bytes, which no row can see. inline, the largest file
  * littlefs stores in its metadata, is a byte quantity too, which the writer
  * also holds to an eighth of a block. version, the littlefs disk version, is
- * spelled in full and stored as its minor number.
+ * spelled in full and stored as its minor number. fill is the byte the
+ * littlefs writer leaves in unused space.
  */
 static const fsimg_setting_t filesystem_rows[] = {
 	{ .key = "sector", U32(RECORD_WRITE, sector_bytes),
@@ -331,6 +335,9 @@ static const fsimg_setting_t filesystem_rows[] = {
 	    .scope = FSIMG_SCOPE_WRITE, .support = FSIMG_SETTING_LITTLEFS },
 	{ .key = "version", U32(RECORD_WRITE, littlefs_minor_version),
 	    .syntax = FSIMG_SYNTAX_CHOICE, .choices = littlefs_version_choices,
+	    .scope = FSIMG_SCOPE_WRITE, .support = FSIMG_SETTING_LITTLEFS },
+	{ .key = "fill", U64(RECORD_WRITE, littlefs_fill_byte),
+	    .syntax = FSIMG_SYNTAX_CHOICE, .choices = littlefs_fill_choices,
 	    .scope = FSIMG_SCOPE_WRITE, .support = FSIMG_SETTING_LITTLEFS }
 };
 
