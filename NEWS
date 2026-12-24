@@ -1,8 +1,11 @@
-fsimg (unreleased)
+fsimg 0.2.1 (2026-12-23)
 
 littlefs. -o fill=0xff sets every byte a created volume leaves unused, its
 free blocks and the end of each file's last block, to the erased state of
 flash instead of zero.
+
+Library. fsimg_write_options_t gives one reserved member a meaning,
+littlefs_fill_byte. Programs built against 0.2.0 keep working unchanged.
 
 fsimg 0.2.0 (2026-12-23)
 
